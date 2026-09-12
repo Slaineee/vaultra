@@ -2,7 +2,7 @@
 
 ## 当前状态
 
-当前阶段：M0 已完成，M1 本地 MVP 已具备完整界面；2026-09 完成封面墙 UI 重构。
+当前阶段：M0 已完成，M1 本地 MVP 已具备完整界面并完成封面墙重构；**M2 刮削已实现 v1（JavBus 实测通过 / JavLibrary 待可用网络）**。
 
 已完成：
 
@@ -35,6 +35,12 @@
 - 开发期演示数据：`VITE_VAULTRA_DEMO=1`（配合 `.env.demo` 与 `npm run dev -- --mode demo`）可在纯浏览器里检查封面墙，生产构建不生效。
 - Rust 测试 23 项全部通过；`npm run build` 与 `npm run tauri build -- --debug --no-bundle` 均通过。
 - **应用图标（2026-09）**：用 `app-icon-gen` skill 直接语义授权出图标 —— 深色舞台 + 两张横版封面卡（后卡 slate、前卡冰青蓝）+ 前卡上的深色播放三角。交付目录 `design/vaultra-icon/`（`vaultra-icon.preview.svg/png` 圆角预览、`vaultra-icon.svg/png` 未圆角源、`layers/01-stage|02-back-cover|03-front-cover|04-play-glyph.svg`、`tmp/reports/style-report.json`）。平台图标由 Tauri 生成：`npx tauri icon design/vaultra-icon/vaultra-icon.png` → `src-tauri/icons/`（含 `icon.ico`、`icon.png`、`Square*Logo.png`），生成时删除多余的 `android/`、`ios/` 目录（本项目仅 Windows）。窗口 favicon 指向 `public/vaultra-icon.svg`。
+- **M2 刮削 v1（2026-09）**：新增 `src-tauri/src/scraper/`（`mod.rs` 类型与工具、`http.rs` 客户端、`javbus.rs`、`javlibrary.rs`、`pipeline.rs` 编排）。JavBus 走 `{base}/{番号}`，字段来自 `p > span.header` 七个标签，标题 `h3`、封面 `a.bigImage img`、预览 `a.sample-box`、演员 `#avatar-waterfall a.avatar-box`；JavLibrary 走 `vl_searchbyid.php`（带 `over18=1` cookie），按 `#video_*` id 选择器解析。写入策略：默认只填空字段，`force` 才覆盖；番号永不改写；失败写 `movies.scrape_error`。缓存 `scrape_cache`（番号+来源，默认 7 天）。设置项：`scrape_source`(javbus/javlibrary/auto)、`scrape_fallback`、`scrape_base_javbus`、`scrape_base_javlibrary`、`scrape_proxy`、`scrape_cache_days`、`scrape_delay_ms`、`scrape_timeout_secs`。界面：工具栏「刮削」菜单（缺失/全部重刮/设置）+ 详情面板单部刮削 + `scrape-progress` 进度条。
+- 刮削相关命令：`scrape_movie(movie_id, force)`、`scrape_library(library_id, only_missing, force)`；迁移 v3 增加 `movies.scrape_error`。
+- 测试 37 项通过（新增 14 项：解析、URL/日期/时长工具、来源顺序、缓存 TTL、设置校验、迁移 v3）；另有 3 个 `#[ignore]` 真实网络测试，其中 `live_scrape_end_to_end` 已实测通过（真实站点 → 9 个字段 + 11 类别 + 1 演员 + 封面落盘 + 入库）。
+- **日志系统（2026-09，为实机测试加）**：`src-tauri/src/logger.rs` 写 `<数据目录>\logs\vaultra.log`（本地时间戳；超过 4MB 轮转为 `vaultra.log.1`）。记录启动上下文（版本/exe/数据目录/刮削设置/代理/Mica 结果/schema 版本）、扫描与入库统计、每部刮削（来源/缓存/URL/填充与跳过字段/封面/错误）、封面生成与上传、panic；前端 `error`/`unhandledrejection` 通过 `log_frontend` 命令回传。界面入口：「刮削」→ 刮削设置… → 打开日志文件夹（`open_log_folder`）。日志只记录路径、状态与错误，不记录刮削到的标题/演员。
+- **便携版（免安装）**：`npm run tauri build -- --no-bundle` 产出 `src-tauri/target/release/vaultra.exe`，连同 `使用说明.txt` 打包为 `dist-portable/Vaultra-0.2.1-portable.zip`（`dist-portable/` 已加入 .gitignore）。数据默认落在 exe 同级 `data\`，整包可拷贝/U 盘运行。当前版本号 0.2.1（含 Tauri 参数名修复，package.json / Cargo.toml / tauri.conf.json 三处保持一致）。
+- 实机冒烟结果（release 便携版）：启动日志写入正常、`mica backdrop requested ok=true`（本机 Win11 生效）、`db self test: sqlite ok, schema_version=3`。
 
 尚未完成：
 
@@ -149,6 +155,32 @@ AV 封面存在竖版(147×200)与横版(800×535)两种形态，单张封面无
 ### app-icon-gen 的 `author-icon` 在 Windows 上必然失败
 
 `scripts/author_icon.mjs` 的输出目录深度保护写的是 `canonical.split("/")`，而 Node 在 Windows 上 `realpath()` 返回反斜杠路径，任何 Windows 绝对路径拆分后长度都是 1 → 恒报 `refusing to replace shallow output directory`。已把该行改为 `canonical.split(/[\\/]/)`（其余 `split("/")` 都作用于脚本自身的相对路径，不能改）。若将来重新安装/同步该 skill，需要重新打这个补丁。
+
+### 本机开着系统代理（127.0.0.1:10878），reqwest 默认不走
+
+PowerShell/.NET 自动使用系统代理，所以命令行能抓到 javbus，而 reqwest 直接连接失败并报 `error sending request`。解决：给 reqwest 开 `system-proxy` feature，并按需叠加 `scrape_proxy` 设置。以后遇到"命令行能访问、应用访问不了"，先查 `HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings` 的 `ProxyEnable/ProxyServer`。
+
+### JavBus 封面有防盗链
+
+封面图 `pics/cover/*_b.jpg` 直接下载返回 403。必须带 `Referer`（用影片详情页 URL）与图片 `Accept` 头；已在 `http::fetch_bytes` 支持 referer 参数。
+
+### JavLibrary 对本机脚本请求返回 403
+
+带浏览器 UA、`over18=1` cookie、并经过系统代理后仍然是 403（Cloudflare 类防护，不尝试绕过）。provider 已按 id 选择器写好并用合成夹具覆盖；等有可用镜像域名（设置里的 `scrape_base_javlibrary`）或浏览器级代理后再实测，届时只需改 `javlibrary.rs` 的选择器。
+
+### `actors` 表没有 UNIQUE(name)
+
+用 `ON CONFLICT(name)` 会直接报错。`upsert_named` 统一改成 `INSERT ... SELECT ?1 WHERE NOT EXISTS (...)`，对 tags/series/studios/actors 都成立。
+
+### 全角冒号切片会 panic
+
+`split_label` 最初用 `text[index + 1..]`，遇到全角 `：`（3 字节）会切在字符中间 panic。改成按 `char_indices` 找到分隔符并用 `len_utf8()` 前进；该 bug 由单测捕获。
+
+### 【严重】Tauri v2 命令参数在 JS 侧是 camelCase
+
+2026-09-13 实机测试暴露：点「扫描文件夹」「添加视频」全部失败，而后端日志里连一行 `scan start` 都没有。原因：`tauri-macros 2.6.3` 的 `WrapperAttributes::parse` 默认 `argument_case: ArgumentCase::Camel`，Rust 参数 `library_id` 在 JS 侧必须写成 `libraryId`。此前 `api.ts` 一直传蛇形键，于是所有带下划线参数的命令（`scan_library`、`add_video_files`、`get_movie`、`get_movie_files`、`open_movie`、`set_favorite`、`extract_movie_cover`、`set_movie_cover`、`generate_missing_covers`、`get_library_stats`、`update_movie_meta`、`scrape_movie`、`scrape_library`）都在 IPC 层被拦下；单字参数命令与 `Option<T>` 参数的命令看起来正常，所以界面"一半能用"。
+
+修复：`src/lib/api.ts` 全部改为 camelCase 键（`libraryId`/`movieId`/`sourcePath`/`onlyMissing`/`releaseDate`/`myRating`），并在 `call()` 的 catch 里把 IPC 层失败写入 `log_frontend`，消除"命令没执行、日志空白"的盲区。教训：M1 的"已完成"此前只靠构建与单测，第一次真点界面才暴露。
 
 ## 用户纠正
 

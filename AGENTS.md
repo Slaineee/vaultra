@@ -168,3 +168,21 @@ Recommended dials:
   limited to `$EXE/data/covers/**` and do not broaden it to arbitrary paths.
 - Prefer bundled SQLite and local storage over external services.
 - Keep remote-scraper work in Rust, not the webview, once metadata scraping is added.
+
+## Metadata Scraping (M2)
+
+- Network access lives in `src-tauri/src/scraper/` only. One file per source (`javbus.rs`, `javlibrary.rs`): keep pure parsing functions (`parse_detail`, `parse_search`) separate from the fetch function so a markup change is a one-file fix.
+- Unit tests use **synthetic fixtures** written by hand. Never commit a scraped page or scraped titles/cast into the repo; live checks stay behind `#[ignore = "network: ..."]` and print counts/booleans only.
+- Live checks: `cargo test --lib live_ -- --ignored --nocapture` (javbus must pass; javlibrary reports its blocking status).
+- Providers return `ScrapedMovie`; `pipeline.rs` owns source order, caching, cover download and persistence. Storage policy is **fill empty fields only** unless `force` is set, because hand-edited metadata outranks a source. The movie code is never rewritten by scraping.
+- Covers are downloaded into `data/covers/<code>_landscape.<ext>` (hotlink-protected sources need a `Referer` header), thumbnails stay best-effort. Media folders stay untouched.
+- `reqwest` uses the OS proxy by default (`system-proxy` feature) and additionally honours the `scrape_proxy` setting; scraping settings live in the `settings` table (`scrape_source`, `scrape_fallback`, `scrape_base_*`, `scrape_proxy`, `scrape_cache_days`, `scrape_delay_ms`, `scrape_timeout_secs`).
+- `actors` has no UNIQUE constraint on `name`, so upserts there use `INSERT ... SELECT ... WHERE NOT EXISTS`, not `ON CONFLICT`.
+
+## Logging & Portable Builds
+
+- **Tauri v2 command arguments are camelCase on the JS side.** `ArgumentCase::Camel` is the macro default, so a Rust parameter named `library_id` must be sent as `{ libraryId }`. Sending `library_id` fails at the IPC layer with `invalid args ... missing required key libraryId`, the Rust command body never runs, and nothing is written to the log. `src/lib/api.ts` is the only place allowed to build argument objects - keep it camelCase while Rust parameters stay snake_case. `Option<T>` parameters silently accept a missing key, so a wrong name can hide for a long time.
+- `src-tauri/src/logger.rs` appends to `<data dir>/logs/vaultra.log` (local timestamps, 4MB rotation to `vaultra.log.1`). Log start-up context, scans, imports, scrapes, cover work, and errors. Never log scraped titles/cast or file contents - paths, counts, statuses and error text only.
+- Frontend errors are forwarded through the `log_frontend` command from the window error handlers in `main.tsx`; there is no webview console in a packaged build.
+- Users open the log from 「刮削」→ 刮削设置… → 打开日志文件夹 (`open_log_folder`).
+- Portable build (no installer): `npm run tauri build -- --no-bundle` → `src-tauri/target/release/vaultra.exe`, then copy the exe plus `使用说明.txt` into `dist-portable/` and zip it. `dist-portable/` is gitignored. Data lives next to the exe, so the folder is fully portable; `VAULTRA_DATA_DIR` can move the data elsewhere.

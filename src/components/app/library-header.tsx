@@ -8,7 +8,9 @@ import {
   LayoutGrid,
   Link2,
   List,
+  Sparkles,
   Search,
+  Settings2,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -41,6 +43,7 @@ import {
 } from "@/lib/covers";
 import { formatCount } from "@/lib/format";
 import type { Library, ScanProgress, UiSettings } from "@/lib/types";
+import type { ScrapeProgress } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 export type GroupFilter = {
@@ -58,6 +61,12 @@ type LibraryHeaderProps = {
   studioOptions: string[];
   settings: UiSettings;
   progress: ScanProgress | null;
+  scrapeProgress: ScrapeProgress | null;
+  scrapeBusy: boolean;
+  pendingScrapeCount: number;
+  onOpenScrapeSettings: () => void;
+  onScrapeMissing: () => void;
+  onScrapeAll: () => void;
   onQueryChange: (value: string) => void;
   onGroupChange: (value: GroupFilter) => void;
   onSettingsChange: <K extends keyof UiSettings>(key: K, value: UiSettings[K]) => void;
@@ -80,6 +89,12 @@ export const LibraryHeader = forwardRef<HTMLElement, LibraryHeaderProps>(
       studioOptions,
       settings,
       progress,
+      scrapeProgress,
+      scrapeBusy,
+      pendingScrapeCount,
+      onOpenScrapeSettings,
+      onScrapeMissing,
+      onScrapeAll,
       onQueryChange,
       onGroupChange,
       onSettingsChange,
@@ -170,6 +185,34 @@ export const LibraryHeader = forwardRef<HTMLElement, LibraryHeaderProps>(
                 <DropdownMenuItem onSelect={onGenerateCovers}>
                   <ImageDown className="size-4" aria-hidden />
                   补齐缺失封面
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button disabled={scrapeBusy} variant="secondary">
+                  <Sparkles className="size-4" aria-hidden />
+                  {scrapeBusy ? "刮削中…" : "刮削"}
+                  <ChevronDown className="size-3.5 opacity-60" aria-hidden />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-60">
+                <DropdownMenuItem
+                  disabled={pendingScrapeCount === 0}
+                  onSelect={onScrapeMissing}
+                >
+                  <Sparkles className="size-4" aria-hidden />
+                  刮削缺失元数据（{pendingScrapeCount}）
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={onScrapeAll}>
+                  <ImageDown className="size-4" aria-hidden />
+                  全部重新刮削（覆盖）
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={onOpenScrapeSettings}>
+                  <Settings2 className="size-4" aria-hidden />
+                  刮削设置…
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -343,6 +386,29 @@ export const LibraryHeader = forwardRef<HTMLElement, LibraryHeaderProps>(
                   ? "正在导入"
                   : "正在扫描"}
               {progress.total > 0 ? ` ${progress.current}/${progress.total}` : ""}
+            </span>
+          </div>
+        ) : null}
+
+        {scrapeProgress ? (
+          <div className="flex items-center gap-3 px-6 pb-3">
+            <Progress
+              className="h-1.5 flex-1"
+              value={
+                scrapeProgress.total > 0
+                  ? Math.round((scrapeProgress.current / scrapeProgress.total) * 100)
+                  : 0
+              }
+            />
+            <span className="min-w-0 truncate text-xs text-muted-foreground">
+              {scrapeProgress.phase === "finished"
+                ? "刮削完成"
+                : scrapeProgress.message
+                  ? `${scrapeProgress.code} ${scrapeProgress.message}`
+                  : `正在刮削 ${scrapeProgress.code}`}
+            </span>
+            <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+              {scrapeProgress.current}/{scrapeProgress.total}
             </span>
           </div>
         ) : null}

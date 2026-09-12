@@ -19,6 +19,8 @@ export type MovieSummary = {
   my_rating: number | null;
   series: string | null;
   studio: string | null;
+  scraped_at: string | null;
+  scrape_error: string | null;
   file_count: number;
 };
 
@@ -37,6 +39,11 @@ export type MovieDetail = {
   series: string | null;
   studio: string | null;
   category: string | null;
+  director: string | null;
+  source: string | null;
+  scraped_at: string | null;
+  scrape_error: string | null;
+  actors: string | null;
 };
 
 export type MovieFile = {
@@ -91,6 +98,45 @@ export type UiSettings = {
   cover_size_landscape: number;
   view_mode: ViewMode;
   sort_key: SortKey;
+  scrape_source: ScrapeSource;
+  scrape_fallback: boolean;
+  scrape_base_javbus: string;
+  scrape_base_javlibrary: string;
+  scrape_proxy: string;
+  scrape_cache_days: number;
+  scrape_delay_ms: number;
+  scrape_timeout_secs: number;
+};
+
+export type ScrapeSource = "javbus" | "javlibrary" | "auto";
+
+export type ScrapeProgress = {
+  phase: string;
+  current: number;
+  total: number;
+  code: string;
+  message: string;
+};
+
+export type ScrapeOutcome = {
+  movie_id: number;
+  source: string;
+  title: string | null;
+  cover_saved: boolean;
+  from_cache: boolean;
+  filled: string[];
+  skipped: string[];
+  tags: number;
+  actors: number;
+  warnings: string[];
+};
+
+export type ScrapeBatchStats = {
+  total: number;
+  succeeded: number;
+  failed: number;
+  stopped: boolean;
+  errors: string[];
 };
 
 export type MovieMetaInput = {

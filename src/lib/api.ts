@@ -10,6 +10,8 @@ import type {
   MovieFile,
   MovieMetaInput,
   MovieSummary,
+  ScrapeBatchStats,
+  ScrapeOutcome,
   UiSettings,
 } from "./types";
 
@@ -20,9 +22,22 @@ function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   if (isDemoMode) {
     return invokeMock<T>(command, args);
   }
-  return invoke<T>(command, args);
+  return invoke<T>(command, args).catch((error) => {
+    // Argument-name and permission failures happen before the Rust command
+    // body runs, so the Rust logger never sees them. Record them here.
+    if (command !== "log_frontend") {
+      void invoke("log_frontend", {
+        level: "error",
+        message: `invoke ${command} failed: ${String(error)}`,
+      }).catch(() => {});
+    }
+    throw error;
+  });
 }
 
+// Tauri v2 converts Rust parameter names to camelCase for the JS side
+// (ArgumentCase::Camel is the macro default), so every argument below is
+// camelCase even though the Rust parameters stay snake_case.
 export const api = {
   dbSelfTest: () => call<string>("db_self_test"),
 
@@ -31,39 +46,64 @@ export const api = {
     call<number>("add_library", { name, path }),
 
   listMovies: (libraryId: number | null) =>
-    call<MovieSummary[]>("list_movies", { library_id: libraryId }),
-  getMovie: (movieId: number) => call<MovieDetail>("get_movie", { movie_id: movieId }),
+    call<MovieSummary[]>("list_movies", { libraryId }),
+  getMovie: (movieId: number) => call<MovieDetail>("get_movie", { movieId }),
   getMovieFiles: (movieId: number) =>
-    call<MovieFile[]>("get_movie_files", { movie_id: movieId }),
+    call<MovieFile[]>("get_movie_files", { movieId }),
   updateMovieMeta: (input: MovieMetaInput) =>
-    call<void>("update_movie_meta", { ...input }),
+    call<void>("update_movie_meta", {
+      movieId: input.movie_id,
+      title: input.title,
+      code: input.code,
+      description: input.description,
+      category: input.category,
+      series: input.series,
+      studio: input.studio,
+      releaseDate: input.release_date,
+      duration: input.duration,
+      myRating: input.my_rating,
+    }),
 
-  openMovie: (movieId: number) => call<string>("open_movie", { movie_id: movieId }),
+  openMovie: (movieId: number) => call<string>("open_movie", { movieId }),
   setFavorite: (movieId: number, favorite: boolean) =>
-    call<void>("set_favorite", { movie_id: movieId, favorite }),
+    call<void>("set_favorite", { movieId, favorite }),
 
   scanLibrary: (libraryId: number) =>
-    call<ImportStats>("scan_library", { library_id: libraryId }),
+    call<ImportStats>("scan_library", { libraryId }),
   addVideoFiles: (libraryId: number, paths: string[]) =>
-    call<ImportStats>("add_video_files", { library_id: libraryId, paths }),
+    call<ImportStats>("add_video_files", { libraryId, paths }),
 
   extractMovieCover: (movieId: number) =>
-    call<string>("extract_movie_cover", { movie_id: movieId }),
+    call<string>("extract_movie_cover", { movieId }),
   setMovieCover: (movieId: number, kind: CoverKind, sourcePath: string | null) =>
     call<string | null>("set_movie_cover", {
-      movie_id: movieId,
+      movieId,
       kind,
-      source_path: sourcePath,
+      sourcePath,
     }),
   generateMissingCovers: (libraryId: number | null) =>
-    call<CoverGenerationStats>("generate_missing_covers", { library_id: libraryId }),
+    call<CoverGenerationStats>("generate_missing_covers", { libraryId }),
 
   getLibraryStats: (libraryId: number | null) =>
-    call<LibraryStats>("get_library_stats", { library_id: libraryId }),
+    call<LibraryStats>("get_library_stats", { libraryId }),
+
+  scrapeMovie: (movieId: number, force: boolean) =>
+    call<ScrapeOutcome>("scrape_movie", { movieId, force }),
+  scrapeLibrary: (libraryId: number | null, onlyMissing: boolean, force: boolean) =>
+    call<ScrapeBatchStats>("scrape_library", {
+      libraryId,
+      onlyMissing,
+      force,
+    }),
 
   getUiSettings: () => call<UiSettings>("get_ui_settings"),
   setUiSetting: (key: keyof UiSettings, value: string) =>
     call<void>("set_ui_setting", { key, value }),
 
   enableWindowBackdrop: () => call<boolean>("enable_window_backdrop"),
+
+  logFrontend: (level: "info" | "warn" | "error", message: string) =>
+    call<void>("log_frontend", { level, message }),
+  logFilePath: () => call<string | null>("log_file_path"),
+  openLogFolder: () => call<string>("open_log_folder"),
 };

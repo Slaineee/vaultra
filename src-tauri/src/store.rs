@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS movies (
     description TEXT,
     cover_portrait TEXT,
     cover_landscape TEXT,
+    scrape_error TEXT,
     thumb_sprite TEXT,
     source TEXT,
     scraped_at TEXT,
@@ -152,7 +153,7 @@ CREATE INDEX IF NOT EXISTS idx_movie_actors_actor_id ON movie_actors(actor_id);
 CREATE INDEX IF NOT EXISTS idx_unmatched_files_library_id ON unmatched_files(library_id);
 "#;
 
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 
 pub fn migrate(conn: &Connection) -> Result<()> {
     conn.execute_batch("PRAGMA foreign_keys = ON;")?;
@@ -161,8 +162,20 @@ pub fn migrate(conn: &Connection) -> Result<()> {
     if previous < 2 {
         migrate_to_v2(conn)?;
     }
+    if previous < 3 {
+        migrate_to_v3(conn)?;
+    }
     if previous != SCHEMA_VERSION {
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+    }
+    Ok(())
+}
+
+/// v3 records the last scrape failure next to the movie so the UI can offer a
+/// retry instead of silently showing incomplete metadata.
+fn migrate_to_v3(conn: &Connection) -> Result<()> {
+    if !column_exists(conn, "movies", "scrape_error")? {
+        conn.execute_batch("ALTER TABLE movies ADD COLUMN scrape_error TEXT;")?;
     }
     Ok(())
 }
@@ -239,6 +252,8 @@ pub struct MovieSummary {
     pub my_rating: Option<i64>,
     pub series: Option<String>,
     pub studio: Option<String>,
+    pub scraped_at: Option<String>,
+    pub scrape_error: Option<String>,
     pub file_count: i64,
 }
 
@@ -269,6 +284,42 @@ pub struct MovieDetail {
     pub series: Option<String>,
     pub studio: Option<String>,
     pub category: Option<String>,
+    pub director: Option<String>,
+    pub source: Option<String>,
+    pub scraped_at: Option<String>,
+    pub scrape_error: Option<String>,
+    pub actors: Option<String>,
+}
+
+/// Metadata handed to [`apply_scraped_metadata`].
+pub struct ScrapedMeta<'a> {
+    pub source: &'a str,
+    pub code: &'a str,
+    pub title: Option<&'a str>,
+    pub release_date: Option<&'a str>,
+    pub duration_secs: Option<i64>,
+    pub director: Option<&'a str>,
+    pub studio: Option<&'a str>,
+    pub series: Option<&'a str>,
+    pub genres: &'a [String],
+    pub actors: &'a [String],
+    pub cover_landscape: Option<&'a str>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct ApplySummary {
+    pub filled: Vec<String>,
+    pub skipped: Vec<String>,
+    pub tags: usize,
+    pub actors: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ScrapeTarget {
+    pub id: i64,
+    pub code: String,
+    pub scraped_at: Option<String>,
+    pub scrape_error: Option<String>,
 }
 
 /// Which cover slot a write targets.
@@ -317,6 +368,14 @@ pub struct UiSettings {
     pub cover_size_landscape: i64,
     pub view_mode: String,
     pub sort_key: String,
+    pub scrape_source: String,
+    pub scrape_fallback: bool,
+    pub scrape_base_javbus: String,
+    pub scrape_base_javlibrary: String,
+    pub scrape_proxy: String,
+    pub scrape_cache_days: i64,
+    pub scrape_delay_ms: i64,
+    pub scrape_timeout_secs: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -503,7 +562,9 @@ fn query_movies(
         conditions.push("(m.cover_landscape IS NULL OR m.cover_landscape = '')");
     }
     if library_id.is_some() {
-        conditions.push("EXISTS (SELECT 1 FROM files f2 WHERE f2.movie_id = m.id AND f2.library_id = ?1)");
+        conditions.push(
+            "EXISTS (SELECT 1 FROM files f2 WHERE f2.movie_id = m.id AND f2.library_id = ?1)",
+        );
     }
     let where_clause = if conditions.is_empty() {
         String::new()
@@ -513,7 +574,8 @@ fn query_movies(
     let sql = format!(
         "SELECT m.id, m.code, m.title, m.duration, m.favorite,
                 m.watched_at, m.cover_portrait, m.cover_landscape,
-                m.created_at, m.my_rating, s.name, st.name, COUNT(f.id)
+                m.created_at, m.my_rating, s.name, st.name,
+                m.scraped_at, m.scrape_error, COUNT(f.id)
          FROM movies m
          LEFT JOIN series s ON s.id = m.series_id
          LEFT JOIN studios st ON st.id = m.studio_id
@@ -522,9 +584,7 @@ fn query_movies(
          GROUP BY m.id
          ORDER BY m.created_at DESC, m.id DESC"
     );
-    let mut statement = conn
-        .prepare(&sql)
-        .map_err(|error| error.to_string())?;
+    let mut statement = conn.prepare(&sql).map_err(|error| error.to_string())?;
     let rows = match library_id {
         Some(id) => statement.query_map([id], map_movie_summary),
         None => statement.query_map([], map_movie_summary),
@@ -550,7 +610,9 @@ fn map_movie_summary(row: &rusqlite::Row<'_>) -> Result<MovieSummary> {
         my_rating: row.get(9)?,
         series: row.get(10)?,
         studio: row.get(11)?,
-        file_count: row.get(12)?,
+        scraped_at: row.get(12)?,
+        scrape_error: row.get(13)?,
+        file_count: row.get(14)?,
     })
 }
 
@@ -597,9 +659,11 @@ pub fn library_stats(
 
     let total_files = match library_id {
         Some(id) => conn
-            .query_row("SELECT COUNT(*) FROM files WHERE library_id = ?1", [id], |row| {
-                row.get::<_, i64>(0)
-            })
+            .query_row(
+                "SELECT COUNT(*) FROM files WHERE library_id = ?1",
+                [id],
+                |row| row.get::<_, i64>(0),
+            )
             .map_err(|error| error.to_string())?,
         None => conn
             .query_row("SELECT COUNT(*) FROM files", [], |row| row.get::<_, i64>(0))
@@ -655,7 +719,12 @@ pub fn get_movie(conn: &Connection, movie_id: i64) -> std::result::Result<MovieD
                 (SELECT GROUP_CONCAT(t.name, ', ')
                    FROM movie_tags mt
                    JOIN tags t ON t.id = mt.tag_id
-                  WHERE mt.movie_id = m.id)
+                  WHERE mt.movie_id = m.id),
+                m.director, m.source, m.scraped_at, m.scrape_error,
+                (SELECT GROUP_CONCAT(a.name, ', ')
+                   FROM movie_actors ma
+                   JOIN actors a ON a.id = ma.actor_id
+                  WHERE ma.movie_id = m.id)
          FROM movies m
          LEFT JOIN series s ON s.id = m.series_id
          LEFT JOIN studios st ON st.id = m.studio_id
@@ -677,6 +746,11 @@ pub fn get_movie(conn: &Connection, movie_id: i64) -> std::result::Result<MovieD
                 series: row.get(11)?,
                 studio: row.get(12)?,
                 category: row.get(13)?,
+                director: row.get(14)?,
+                source: row.get(15)?,
+                scraped_at: row.get(16)?,
+                scrape_error: row.get(17)?,
+                actors: row.get(18)?,
             })
         },
     )
@@ -807,7 +881,11 @@ fn apply_optional_text(
         return Ok(());
     };
     let trimmed = raw.trim();
-    let stored: Option<&str> = if trimmed.is_empty() { None } else { Some(trimmed) };
+    let stored: Option<&str> = if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed)
+    };
     let statement = format!("UPDATE movies SET {column} = ?2 WHERE id = ?1");
     conn.execute(&statement, params![movie_id, stored])
         .map_err(|error| error.to_string())?;
@@ -824,7 +902,12 @@ fn upsert_named(
         return Ok(None);
     }
     conn.execute(
-        &format!("INSERT INTO {table} (name) VALUES (?1) ON CONFLICT(name) DO NOTHING"),
+        // `actors` has no unique constraint on name, so guard with a subquery
+        // instead of ON CONFLICT.
+        &format!(
+            "INSERT INTO {table} (name)
+             SELECT ?1 WHERE NOT EXISTS (SELECT 1 FROM {table} WHERE name = ?1)"
+        ),
         [trimmed],
     )
     .map_err(|error| error.to_string())?;
@@ -883,12 +966,26 @@ fn set_movie_category(
     Ok(())
 }
 
-const UI_SETTING_VALUES: [(&str, &[&str]); 5] = [
+const ENUM_SETTING_VALUES: [(&str, &[&str]); 6] = [
     ("cover_mode", &["portrait", "landscape"]),
     ("cover_size_portrait", &["0", "1", "2", "3"]),
     ("cover_size_landscape", &["0", "1", "2", "3"]),
     ("view_mode", &["grid", "list"]),
     ("sort_key", &["added", "code", "title"]),
+    ("scrape_source", &["javbus", "javlibrary", "auto"]),
+];
+
+const NUMBER_SETTING_RANGES: [(&str, i64, i64); 3] = [
+    ("scrape_cache_days", 0, 365),
+    ("scrape_delay_ms", 0, 10_000),
+    ("scrape_timeout_secs", 5, 120),
+];
+
+const BOOLEAN_SETTINGS: [&str; 1] = ["scrape_fallback"];
+const TEXT_SETTINGS: [&str; 3] = [
+    "scrape_proxy",
+    "scrape_base_javbus",
+    "scrape_base_javlibrary",
 ];
 
 pub fn get_ui_settings(conn: &Connection) -> std::result::Result<UiSettings, String> {
@@ -910,11 +1007,17 @@ pub fn get_ui_settings(conn: &Connection) -> std::result::Result<UiSettings, Str
             .map(|(_, value)| value.clone())
     };
 
-    let cover_size = |key: &str| {
+    let number = |key: &str, fallback: i64| {
         lookup(key)
             .and_then(|value| value.parse::<i64>().ok())
-            .filter(|value| (0..=3).contains(value))
-            .unwrap_or(1)
+            .unwrap_or(fallback)
+    };
+    let cover_size = |key: &str| number(key, 1).clamp(0, 3);
+    let text = |key: &str, fallback: &str| {
+        lookup(key)
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty() || fallback.is_empty())
+            .unwrap_or_else(|| fallback.to_string())
     };
 
     Ok(UiSettings {
@@ -923,6 +1026,16 @@ pub fn get_ui_settings(conn: &Connection) -> std::result::Result<UiSettings, Str
         cover_size_landscape: cover_size("cover_size_landscape"),
         view_mode: lookup("view_mode").unwrap_or_else(|| "grid".to_string()),
         sort_key: lookup("sort_key").unwrap_or_else(|| "added".to_string()),
+        scrape_source: lookup("scrape_source").unwrap_or_else(|| "javbus".to_string()),
+        scrape_fallback: lookup("scrape_fallback")
+            .map(|value| value == "1")
+            .unwrap_or(true),
+        scrape_base_javbus: text("scrape_base_javbus", "https://www.javbus.com"),
+        scrape_base_javlibrary: text("scrape_base_javlibrary", "https://www.javlibrary.com"),
+        scrape_proxy: lookup("scrape_proxy").unwrap_or_default(),
+        scrape_cache_days: number("scrape_cache_days", 7).clamp(0, 365),
+        scrape_delay_ms: number("scrape_delay_ms", 1200).clamp(0, 10_000),
+        scrape_timeout_secs: number("scrape_timeout_secs", 20).clamp(5, 120),
     })
 }
 
@@ -931,12 +1044,38 @@ pub fn set_ui_setting(
     key: &str,
     value: &str,
 ) -> std::result::Result<(), String> {
-    let allowed = UI_SETTING_VALUES
+    if let Some((_, allowed)) = ENUM_SETTING_VALUES.iter().find(|(name, _)| *name == key) {
+        if !allowed.contains(&value) {
+            return Err(format!("设置项 {key} 不接受取值：{value}"));
+        }
+    } else if let Some((_, min, max)) = NUMBER_SETTING_RANGES
         .iter()
-        .find(|(name, _)| *name == key)
-        .ok_or_else(|| format!("不支持的设置项：{key}"))?;
-    if !allowed.1.contains(&value) {
-        return Err(format!("设置项 {key} 不接受取值：{value}"));
+        .find(|(name, _, _)| *name == key)
+    {
+        let parsed: i64 = value
+            .trim()
+            .parse()
+            .map_err(|_| format!("设置项 {key} 需要整数"))?;
+        if parsed < *min || parsed > *max {
+            return Err(format!("设置项 {key} 需在 {min}-{max} 之间"));
+        }
+    } else if BOOLEAN_SETTINGS.contains(&key) {
+        if !matches!(value, "0" | "1") {
+            return Err(format!("设置项 {key} 只能是 0 或 1"));
+        }
+    } else if TEXT_SETTINGS.contains(&key) {
+        let trimmed = value.trim();
+        if trimmed.chars().count() > 300 {
+            return Err(format!("设置项 {key} 过长"));
+        }
+        if key != "scrape_proxy"
+            && !trimmed.is_empty()
+            && !(trimmed.starts_with("http://") || trimmed.starts_with("https://"))
+        {
+            return Err(format!("设置项 {key} 需要以 http:// 或 https:// 开头"));
+        }
+    } else {
+        return Err(format!("不支持的设置项：{key}"));
     }
     conn.execute(
         "INSERT INTO settings (key, value) VALUES (?1, ?2)
@@ -945,6 +1084,371 @@ pub fn set_ui_setting(
     )
     .map_err(|error| error.to_string())?;
     Ok(())
+}
+
+/// Cached provider payload, only when it is younger than `max_age_days`.
+pub fn scrape_cache_get(
+    conn: &Connection,
+    code: &str,
+    source: &str,
+    max_age_days: i64,
+) -> std::result::Result<Option<String>, String> {
+    if max_age_days <= 0 {
+        return Ok(None);
+    }
+    conn.query_row(
+        "SELECT payload_json
+           FROM scrape_cache
+          WHERE code = ?1
+            AND source = ?2
+            AND payload_json IS NOT NULL
+            AND fetched_at IS NOT NULL
+            AND (julianday('now') - julianday(fetched_at)) <= ?3",
+        params![code, source, max_age_days as f64],
+        |row| row.get::<_, String>(0),
+    )
+    .optional()
+    .map_err(|error| error.to_string())
+}
+
+pub fn scrape_cache_put(
+    conn: &Connection,
+    code: &str,
+    source: &str,
+    payload_json: &str,
+) -> std::result::Result<(), String> {
+    conn.execute(
+        "INSERT INTO scrape_cache (code, source, payload_json, fetched_at)
+         VALUES (?1, ?2, ?3, CURRENT_TIMESTAMP)
+         ON CONFLICT(code, source) DO UPDATE SET
+            payload_json = excluded.payload_json,
+            fetched_at = CURRENT_TIMESTAMP",
+        params![code, source, payload_json],
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+pub fn mark_scrape_failure(
+    conn: &Connection,
+    movie_id: i64,
+    message: &str,
+) -> std::result::Result<(), String> {
+    conn.execute(
+        "UPDATE movies SET scrape_error = ?2 WHERE id = ?1",
+        params![movie_id, message],
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+/// Movies worth scraping: everything in the library, or only never-scraped ones.
+pub fn list_scrape_targets(
+    conn: &Connection,
+    library_id: Option<i64>,
+    only_missing: bool,
+) -> std::result::Result<Vec<ScrapeTarget>, String> {
+    let mut statement = conn
+        .prepare(
+            "SELECT m.id, m.code, m.scraped_at, m.scrape_error
+               FROM movies m
+              WHERE (?1 IS NULL OR EXISTS (
+                        SELECT 1 FROM files f
+                         WHERE f.movie_id = m.id AND f.library_id = ?1))
+                AND (?2 = 0 OR m.scraped_at IS NULL)
+              ORDER BY m.created_at DESC, m.id DESC",
+        )
+        .map_err(|error| error.to_string())?;
+    let targets = statement
+        .query_map(params![library_id, only_missing as i64], |row| {
+            Ok(ScrapeTarget {
+                id: row.get(0)?,
+                code: row.get(1)?,
+                scraped_at: row.get(2)?,
+                scrape_error: row.get(3)?,
+            })
+        })
+        .map_err(|error| error.to_string())?
+        .collect::<Result<Vec<_>>>()
+        .map_err(|error| error.to_string())?;
+    Ok(targets)
+}
+
+fn fill_text_column(
+    conn: &Connection,
+    movie_id: i64,
+    column: &str,
+    value: Option<&str>,
+    force: bool,
+    label: &str,
+    summary: &mut ApplySummary,
+) -> std::result::Result<(), String> {
+    let Some(value) = value.map(str::trim).filter(|item| !item.is_empty()) else {
+        return Ok(());
+    };
+    let statement = format!(
+        "UPDATE movies
+            SET {column} = ?2
+          WHERE id = ?1
+            AND (?3 = 1 OR {column} IS NULL OR {column} = '')"
+    );
+    let changed = conn
+        .execute(&statement, params![movie_id, value, force as i64])
+        .map_err(|error| error.to_string())?;
+    if changed > 0 {
+        summary.filled.push(label.to_string());
+    } else {
+        summary.skipped.push(format!("{label}·已有内容"));
+    }
+    Ok(())
+}
+
+fn fill_number_column(
+    conn: &Connection,
+    movie_id: i64,
+    column: &str,
+    value: Option<i64>,
+    force: bool,
+    label: &str,
+    summary: &mut ApplySummary,
+) -> std::result::Result<(), String> {
+    let Some(value) = value.filter(|item| *item > 0) else {
+        return Ok(());
+    };
+    let statement = format!(
+        "UPDATE movies
+            SET {column} = ?2
+          WHERE id = ?1
+            AND (?3 = 1 OR {column} IS NULL OR {column} = 0)"
+    );
+    let changed = conn
+        .execute(&statement, params![movie_id, value, force as i64])
+        .map_err(|error| error.to_string())?;
+    if changed > 0 {
+        summary.filled.push(label.to_string());
+    } else {
+        summary.skipped.push(format!("{label}·已有内容"));
+    }
+    Ok(())
+}
+
+fn fill_named_fk(
+    conn: &Connection,
+    movie_id: i64,
+    column: &str,
+    table: &str,
+    value: Option<&str>,
+    force: bool,
+    label: &str,
+    summary: &mut ApplySummary,
+) -> std::result::Result<(), String> {
+    let Some(value) = value.map(str::trim).filter(|item| !item.is_empty()) else {
+        return Ok(());
+    };
+    let needs_write: i64 = conn
+        .query_row(
+            &format!("SELECT CASE WHEN ?2 = 1 OR {column} IS NULL THEN 1 ELSE 0 END FROM movies WHERE id = ?1"),
+            params![movie_id, force as i64],
+            |row| row.get(0),
+        )
+        .map_err(|error| error.to_string())?;
+    if needs_write == 0 {
+        summary.skipped.push(format!("{label}·已有内容"));
+        return Ok(());
+    }
+    let id = upsert_named(conn, table, value)?;
+    conn.execute(
+        &format!("UPDATE movies SET {column} = ?2 WHERE id = ?1"),
+        params![movie_id, id],
+    )
+    .map_err(|error| error.to_string())?;
+    summary.filled.push(label.to_string());
+    Ok(())
+}
+
+fn fill_relation(
+    conn: &Connection,
+    movie_id: i64,
+    relation_table: &str,
+    relation_column: &str,
+    parent_table: &str,
+    names: &[String],
+    force: bool,
+    label: &str,
+    summary: &mut ApplySummary,
+) -> std::result::Result<usize, String> {
+    if names.is_empty() {
+        return Ok(0);
+    }
+    let existing: i64 = conn
+        .query_row(
+            &format!("SELECT COUNT(*) FROM {relation_table} WHERE movie_id = ?1"),
+            [movie_id],
+            |row| row.get(0),
+        )
+        .map_err(|error| error.to_string())?;
+    if existing > 0 && !force {
+        summary.skipped.push(format!("{label}·已有内容"));
+        return Ok(0);
+    }
+
+    conn.execute(
+        &format!("DELETE FROM {relation_table} WHERE movie_id = ?1"),
+        [movie_id],
+    )
+    .map_err(|error| error.to_string())?;
+
+    let mut written = 0;
+    for name in names {
+        let Some(parent_id) = upsert_named(conn, parent_table, name)? else {
+            continue;
+        };
+        conn.execute(
+            &format!(
+                "INSERT OR IGNORE INTO {relation_table} (movie_id, {relation_column})
+                 VALUES (?1, ?2)"
+            ),
+            params![movie_id, parent_id],
+        )
+        .map_err(|error| error.to_string())?;
+        written += 1;
+    }
+    summary.filled.push(format!("{label}×{written}"));
+    Ok(written)
+}
+
+/// Write scraped metadata into the database.
+///
+/// Default policy: fill empty fields only, so hand-edited values survive a
+/// re-scrape. `force` overwrites everything the source provides.
+pub fn apply_scraped_metadata(
+    conn: &Connection,
+    movie_id: i64,
+    meta: &ScrapedMeta<'_>,
+    force: bool,
+) -> std::result::Result<ApplySummary, String> {
+    let exists: Option<i64> = conn
+        .query_row("SELECT id FROM movies WHERE id = ?1", [movie_id], |row| {
+            row.get(0)
+        })
+        .optional()
+        .map_err(|error| error.to_string())?;
+    if exists.is_none() {
+        return Err(format!("找不到影片：{movie_id}"));
+    }
+
+    let mut summary = ApplySummary::default();
+
+    // The code is the user's identity for the file: never rewrite it here.
+    fill_text_column(
+        conn,
+        movie_id,
+        "title",
+        meta.title,
+        force,
+        "标题",
+        &mut summary,
+    )?;
+    fill_text_column(
+        conn,
+        movie_id,
+        "release_date",
+        meta.release_date,
+        force,
+        "发行日期",
+        &mut summary,
+    )?;
+    fill_text_column(
+        conn,
+        movie_id,
+        "director",
+        meta.director,
+        force,
+        "导演",
+        &mut summary,
+    )?;
+    fill_number_column(
+        conn,
+        movie_id,
+        "duration",
+        meta.duration_secs,
+        force,
+        "时长",
+        &mut summary,
+    )?;
+    fill_named_fk(
+        conn,
+        movie_id,
+        "studio_id",
+        "studios",
+        meta.studio,
+        force,
+        "发行商",
+        &mut summary,
+    )?;
+    fill_named_fk(
+        conn,
+        movie_id,
+        "series_id",
+        "series",
+        meta.series,
+        force,
+        "系列",
+        &mut summary,
+    )?;
+
+    summary.tags = fill_relation(
+        conn,
+        movie_id,
+        "movie_tags",
+        "tag_id",
+        "tags",
+        meta.genres,
+        force,
+        "类别",
+        &mut summary,
+    )?;
+    summary.actors = fill_relation(
+        conn,
+        movie_id,
+        "movie_actors",
+        "actor_id",
+        "actors",
+        meta.actors,
+        force,
+        "演员",
+        &mut summary,
+    )?;
+
+    if let Some(cover) = meta
+        .cover_landscape
+        .filter(|value| !value.trim().is_empty())
+    {
+        let needs_cover: i64 = conn
+            .query_row(
+                "SELECT CASE WHEN ?2 = 1 OR cover_landscape IS NULL OR cover_landscape = '' THEN 1 ELSE 0 END
+                   FROM movies WHERE id = ?1",
+                params![movie_id, force as i64],
+                |row| row.get(0),
+            )
+            .map_err(|error| error.to_string())?;
+        if needs_cover == 1 {
+            set_movie_cover(conn, movie_id, CoverKind::Landscape, Some(cover))?;
+            summary.filled.push("横版封面".to_string());
+        } else {
+            summary.skipped.push("横版封面·已有内容".to_string());
+        }
+    }
+
+    conn.execute(
+        "UPDATE movies
+            SET source = ?2, scraped_at = CURRENT_TIMESTAMP, scrape_error = NULL
+          WHERE id = ?1",
+        params![movie_id, meta.source],
+    )
+    .map_err(|error| error.to_string())?;
+
+    Ok(summary)
 }
 
 fn ensure_movie(conn: &Connection, code: &str) -> std::result::Result<(i64, bool), String> {
@@ -1068,6 +1572,70 @@ pub fn self_test() -> std::result::Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Diagnostic: replay the scan → import chain against a *copy* of a real
+    /// portable database. Never touches the original file.
+    #[test]
+    #[ignore = "diagnostic: needs a real database copy"]
+    fn diagnose_real_library_import() {
+        let source = std::path::PathBuf::from(r"F:\AVLIBRARY\dist-portable\data\vaultra.db");
+        if !source.exists() {
+            println!("skip: no portable database at {}", source.display());
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("vaultra-diag-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::copy(&source, dir.join("vaultra.db")).unwrap();
+        std::env::set_var("VAULTRA_DATA_DIR", &dir);
+
+        let conn = match open_app() {
+            Ok(conn) => conn,
+            Err(error) => {
+                println!("open_app FAILED: {error}");
+                return;
+            }
+        };
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        let libraries = list_libraries(&conn).unwrap();
+        println!("user_version={version} libraries={}", libraries.len());
+        for library in &libraries {
+            println!(
+                "  id={} name_len={} path_len={} movies={}",
+                library.id,
+                library.name.chars().count(),
+                library.path.chars().count(),
+                library.movie_count
+            );
+        }
+
+        let folder = r"F:\测试影片库";
+        match crate::scanner::scan_directory(folder) {
+            Ok(files) => {
+                println!(
+                    "scan_dir ok: files={} with_code={}",
+                    files.len(),
+                    files.iter().filter(|file| file.code.is_some()).count()
+                );
+                if let Some(library) = libraries.first() {
+                    match import_scan(&conn, library.id, &files, true) {
+                        Ok(stats) => println!(
+                            "import ok: matched={} unmatched={} movies_created={} files_inserted={}",
+                            stats.matched, stats.unmatched, stats.movies_created, stats.files_inserted
+                        ),
+                        Err(error) => println!("import FAILED: {error}"),
+                    }
+                    let movies = list_movies(&conn, Some(library.id)).unwrap();
+                    println!("movies_in_library={}", movies.len());
+                }
+            }
+            Err(error) => println!("scan_directory FAILED: {error}"),
+        }
+
+        drop(conn);
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn migrates_and_reads_back_data() {
@@ -1271,12 +1839,20 @@ mod tests {
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 code TEXT NOT NULL UNIQUE,
                 title TEXT,
+                orig_title TEXT,
                 release_date TEXT,
                 duration INTEGER,
+                rating REAL,
+                rating_count INTEGER,
                 series_id INTEGER,
                 studio_id INTEGER,
+                director TEXT,
                 description TEXT,
                 cover TEXT,
+                thumb_sprite TEXT,
+                source TEXT,
+                scraped_at TEXT,
+                locked_fields TEXT,
                 favorite INTEGER NOT NULL DEFAULT 0,
                 my_rating INTEGER,
                 watched_at TEXT,
@@ -1297,8 +1873,9 @@ mod tests {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 2);
+        assert_eq!(version, 3);
         assert!(!column_exists(&conn, "movies", "cover").unwrap());
+        assert!(column_exists(&conn, "movies", "scrape_error").unwrap());
 
         let movies = list_movies(&conn, None).unwrap();
         assert_eq!(movies.len(), 1);

@@ -10,6 +10,7 @@ import { LibraryHeader, type GroupFilter } from "@/components/app/library-header
 import { ManualPathDialog } from "@/components/app/manual-path-dialog";
 import { MovieDetailSheet } from "@/components/app/movie-detail-sheet";
 import { MovieList } from "@/components/app/movie-list";
+import { ScrapeDialog } from "@/components/app/scrape-dialog";
 import { StatsDialog } from "@/components/app/stats-dialog";
 import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/sonner";
@@ -19,6 +20,7 @@ import { useElementHeight } from "@/hooks/use-element-height";
 import { useLibraries } from "@/hooks/use-libraries";
 import { useMovies } from "@/hooks/use-movies";
 import { useScanProgress } from "@/hooks/use-scan-progress";
+import { useScrapeProgress } from "@/hooks/use-scrape-progress";
 import { useUiSettings } from "@/hooks/use-ui-settings";
 import { api, isDemoMode } from "@/lib/api";
 import { clampCoverSize } from "@/lib/covers";
@@ -30,6 +32,7 @@ import type {
   MovieFile,
   MovieMetaInput,
   MovieSummary,
+  UiSettings,
 } from "@/lib/types";
 
 function uniqueValues(values: Array<string | null>): string[] {
@@ -101,6 +104,10 @@ function App() {
   const { movies, loading: moviesLoading, refresh: refreshMovies } = useMovies(selectedId);
   const { settings, update: updateSetting } = useUiSettings();
   const { progress, setProgress, clear: clearProgress } = useScanProgress();
+  const {
+    progress: scrapeProgress,
+    clear: clearScrapeProgress,
+  } = useScrapeProgress();
 
   const [dbReady, setDbReady] = useState(false);
   const [query, setQuery] = useState("");
@@ -115,6 +122,9 @@ function App() {
   const [statsLoading, setStatsLoading] = useState(false);
   const [libraryDialogOpen, setLibraryDialogOpen] = useState(false);
   const [manualDialogOpen, setManualDialogOpen] = useState(false);
+  const [scrapeDialogOpen, setScrapeDialogOpen] = useState(false);
+  const [scrapeBusy, setScrapeBusy] = useState(false);
+  const [logPath, setLogPath] = useState<string | null>(null);
   const [headerRef, headerHeight] = useElementHeight<HTMLElement>();
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -125,6 +135,13 @@ function App() {
       .dbSelfTest()
       .then(() => setDbReady(true))
       .catch(() => setDbReady(false));
+  }, []);
+
+  useEffect(() => {
+    api
+      .logFilePath()
+      .then(setLogPath)
+      .catch(() => setLogPath(null));
   }, []);
 
   useEffect(() => {
@@ -444,6 +461,72 @@ function App() {
     [createLibrary],
   );
 
+  const pendingScrapeCount = useMemo(
+    () => movies.filter((movie) => !movie.scraped_at).length,
+    [movies],
+  );
+
+  const scrapeOne = useCallback(
+    async (movie: MovieDetail, force: boolean) => {
+      setScrapeBusy(true);
+      try {
+        const outcome = await api.scrapeMovie(movie.id, force);
+        const filled =
+          outcome.filled.length > 0
+            ? `填充 ${outcome.filled.join("、")}`
+            : "没有新增字段";
+        toast.success(
+          `刮削完成（${outcome.source}）：${filled}；类别 ${outcome.tags}，演员 ${outcome.actors}${
+            outcome.cover_saved ? "，已更新封面" : ""
+          }`,
+        );
+        outcome.warnings.forEach((warning) => toast.warning(warning));
+        await Promise.all([refreshMovies(), loadDetail(movie.id)]);
+      } catch (error) {
+        toast.error(`刮削失败：${error}`);
+        await loadDetail(movie.id);
+      } finally {
+        setScrapeBusy(false);
+      }
+    },
+    [loadDetail, refreshMovies],
+  );
+
+  const scrapeBatch = useCallback(
+    async (onlyMissing: boolean, force: boolean) => {
+      if (selectedId === null) {
+        return;
+      }
+      setScrapeDialogOpen(false);
+      setScrapeBusy(true);
+      try {
+        const stats = await api.scrapeLibrary(selectedId, onlyMissing, force);
+        toast.success(
+          `刮削完成：成功 ${stats.succeeded} / ${stats.total}，失败 ${stats.failed}`,
+        );
+        stats.errors.forEach((error) => toast.error(error));
+        await Promise.all([refreshMovies(), refreshLibraries()]);
+      } catch (error) {
+        toast.error(`批量刮削失败：${error}`);
+      } finally {
+        setScrapeBusy(false);
+        clearScrapeProgress();
+      }
+    },
+    [clearScrapeProgress, refreshLibraries, refreshMovies, selectedId],
+  );
+
+  const saveScrapeSettings = useCallback(
+    (values: Partial<UiSettings>) => {
+      Object.entries(values).forEach(([key, value]) => {
+        if (value !== undefined) {
+          updateSetting(key as keyof UiSettings, value as never);
+        }
+      });
+    },
+    [updateSetting],
+  );
+
   const coverSizeIndex = clampCoverSize(
     settings.cover_mode === "portrait"
       ? settings.cover_size_portrait
@@ -478,6 +561,12 @@ function App() {
                 onScan={() => void scanLibrary()}
                 onSettingsChange={updateSetting}
                 progress={progress}
+                scrapeProgress={scrapeProgress}
+                scrapeBusy={scrapeBusy}
+                pendingScrapeCount={pendingScrapeCount}
+                onOpenScrapeSettings={() => setScrapeDialogOpen(true)}
+                onScrapeMissing={() => void scrapeBatch(true, false)}
+                onScrapeAll={() => void scrapeBatch(false, true)}
                 query={query}
                 seriesOptions={seriesOptions}
                 settings={settings}
@@ -560,6 +649,7 @@ function App() {
             }
           }}
           onPlay={(movie) => void playMovie(movie.id)}
+          onScrape={(movie, force) => void scrapeOne(movie, force)}
           onSaveMeta={saveMeta}
           onToggleFavorite={(movie) => void toggleFavorite(movie.id, !movie.favorite)}
           onUploadCover={(kind) => void uploadCover(kind)}
@@ -570,6 +660,24 @@ function App() {
           open={statsOpen}
           stats={stats}
           onOpenChange={setStatsOpen}
+        />
+
+        <ScrapeDialog
+          busy={scrapeBusy}
+          logPath={logPath}
+          open={scrapeDialogOpen}
+          pendingCount={pendingScrapeCount}
+          settings={settings}
+          onOpenChange={setScrapeDialogOpen}
+          onOpenLogFolder={() => {
+            void api
+              .openLogFolder()
+              .then((path) => toast.success(`已打开日志目录：${path}`))
+              .catch((error) => toast.error(`打开日志目录失败：${error}`));
+          }}
+          onSave={saveScrapeSettings}
+          onScrapeAll={() => void scrapeBatch(false, true)}
+          onScrapeMissing={() => void scrapeBatch(true, false)}
         />
 
         <LibraryDialog

@@ -1,13 +1,15 @@
+mod logger;
 mod media;
 mod player;
 mod scanner;
+mod scraper;
 mod store;
 
 use std::path::Path;
 
-use tauri::Emitter;
 #[cfg(target_os = "windows")]
 use tauri::window::{Effect, EffectsBuilder};
+use tauri::Emitter;
 
 /// Windows file names cannot contain these characters.
 fn sanitize_file_stem(value: &str) -> String {
@@ -52,6 +54,38 @@ struct ScanProgress {
     total: usize,
 }
 
+#[derive(Clone, serde::Serialize)]
+struct ScrapeProgress {
+    phase: String,
+    current: usize,
+    total: usize,
+    code: String,
+    message: String,
+}
+
+#[derive(serde::Serialize)]
+struct ScrapeOutcome {
+    movie_id: i64,
+    source: String,
+    title: Option<String>,
+    cover_saved: bool,
+    from_cache: bool,
+    filled: Vec<String>,
+    skipped: Vec<String>,
+    tags: usize,
+    actors: usize,
+    warnings: Vec<String>,
+}
+
+#[derive(Default, serde::Serialize)]
+struct ScrapeBatchStats {
+    total: usize,
+    succeeded: usize,
+    failed: usize,
+    stopped: bool,
+    errors: Vec<String>,
+}
+
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 #[tauri::command]
 fn greet(name: &str) -> String {
@@ -76,7 +110,9 @@ fn probe_media_file(path: String) -> Result<media::MediaInfo, String> {
 #[tauri::command]
 fn add_library(name: String, path: String) -> Result<i64, String> {
     let conn = store::open_app()?;
-    store::add_library(&conn, &name, &path)
+    let id = store::add_library(&conn, &name, &path)?;
+    logger::info(&format!("add_library id={id} path={path}"));
+    Ok(id)
 }
 
 #[tauri::command]
@@ -89,6 +125,10 @@ fn list_libraries() -> Result<Vec<store::Library>, String> {
 fn scan_library(app: tauri::AppHandle, library_id: i64) -> Result<store::ImportStats, String> {
     let conn = store::open_app()?;
     let library = store::get_library(&conn, library_id)?;
+    logger::info(&format!(
+        "scan start library={} ({}) path={}",
+        library.name, library.id, library.path
+    ));
     let _ = app.emit(
         "scan-progress",
         ScanProgress {
@@ -126,17 +166,31 @@ fn scan_library(app: tauri::AppHandle, library_id: i64) -> Result<store::ImportS
             total,
         },
     );
+    logger::info(&format!(
+        "scan done library={library_id} matched={} unmatched={} movies_created={} files_inserted={}",
+        stats.matched, stats.unmatched, stats.movies_created, stats.files_inserted
+    ));
     Ok(stats)
 }
 
 #[tauri::command]
 fn add_video_files(library_id: i64, paths: Vec<String>) -> Result<store::ImportStats, String> {
     let conn = store::open_app()?;
+    logger::info(&format!(
+        "add_video_files library={library_id} count={} first={:?}",
+        paths.len(),
+        paths.first()
+    ));
     let files = paths
         .iter()
         .map(|path| scanner::scan_file(path))
         .collect::<Result<Vec<_>, _>>()?;
-    store::import_scan(&conn, library_id, &files, true)
+    let stats = store::import_scan(&conn, library_id, &files, true)?;
+    logger::info(&format!(
+        "add_video_files done matched={} unmatched={} files_inserted={}",
+        stats.matched, stats.unmatched, stats.files_inserted
+    ));
+    Ok(stats)
 }
 
 #[tauri::command]
@@ -197,6 +251,10 @@ fn extract_movie_cover(movie_id: i64) -> Result<String, String> {
         .ok_or_else(|| "封面目录路径不是有效文本".to_string())?;
     let output_name = format!("{}_landscape", sanitize_file_stem(&movie.code));
     let cover_path = media::extract_cover(&primary_file.path, covers_dir_text, &output_name)?;
+    logger::info(&format!(
+        "cover extracted movie={movie_id} file={}",
+        primary_file.path
+    ));
     store::set_movie_cover(
         &conn,
         movie_id,
@@ -249,6 +307,11 @@ fn set_movie_cover(
     );
     let destination = covers_dir.join(format!("{file_stem}.{extension}"));
     std::fs::copy(source, &destination).map_err(|error| format!("复制封面失败：{error}"))?;
+    logger::info(&format!(
+        "cover uploaded kind={} movie={movie_id} source={}",
+        cover_kind.suffix(),
+        source.display()
+    ));
     let destination_text = destination
         .to_str()
         .ok_or_else(|| "封面输出路径不是有效文本".to_string())?
@@ -374,7 +437,7 @@ fn update_movie_meta(
     my_rating: Option<i64>,
 ) -> Result<(), String> {
     let conn = store::open_app()?;
-    store::update_movie_meta(
+    let result = store::update_movie_meta(
         &conn,
         movie_id,
         title.as_deref(),
@@ -386,7 +449,12 @@ fn update_movie_meta(
         release_date.as_deref(),
         duration,
         my_rating,
-    )
+    );
+    match &result {
+        Ok(()) => logger::info(&format!("movie meta updated id={movie_id}")),
+        Err(error) => logger::error(&format!("movie meta update failed id={movie_id}: {error}")),
+    }
+    result
 }
 
 #[tauri::command]
@@ -410,9 +478,11 @@ fn set_ui_setting(key: String, value: String) -> Result<(), String> {
 #[cfg(target_os = "windows")]
 #[tauri::command]
 fn enable_window_backdrop(window: tauri::Window) -> Result<bool, String> {
-    window
+    let result = window
         .set_effects(EffectsBuilder::new().effect(Effect::Mica).build())
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| error.to_string());
+    logger::info(&format!("mica backdrop requested ok={}", result.is_ok()));
+    result?;
     Ok(true)
 }
 
@@ -424,14 +494,277 @@ fn enable_window_backdrop(_window: tauri::Window) -> Result<bool, String> {
 
 #[tauri::command]
 fn db_self_test() -> Result<String, String> {
-    store::self_test()
+    match store::self_test() {
+        Ok(report) => {
+            logger::info(&format!("db self test: {report}"));
+            Ok(report)
+        }
+        Err(error) => {
+            logger::error(&format!("db self test failed: {error}"));
+            Err(error)
+        }
+    }
+}
+
+#[tauri::command]
+fn log_frontend(level: String, message: String) {
+    let line = format!("webview {message}");
+    match level.as_str() {
+        "error" => logger::error(&line),
+        "warn" => logger::warn(&line),
+        _ => logger::info(&line),
+    }
+}
+
+#[tauri::command]
+fn log_file_path() -> Option<String> {
+    logger::log_path().map(|path| path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn open_log_folder() -> Result<String, String> {
+    let directory = store::app_data_dir()?.join("logs");
+    std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+
+    #[cfg(target_os = "windows")]
+    std::process::Command::new("explorer")
+        .arg(&directory)
+        .spawn()
+        .map_err(|error| format!("无法打开日志目录：{error}"))?;
+
+    logger::info("log folder opened");
+    Ok(directory.to_string_lossy().to_string())
+}
+
+/// Fetch, download and persist metadata for a single movie.
+async fn scrape_one(
+    client: &reqwest::Client,
+    settings: &scraper::pipeline::ScrapeSettings,
+    movie_id: i64,
+    code: &str,
+    force: bool,
+) -> Result<ScrapeOutcome, String> {
+    let mut warnings = Vec::new();
+
+    let fetched = scraper::pipeline::fetch_metadata(client, settings, code, !force)
+        .await
+        .map_err(|error| {
+            logger::warn(&format!(
+                "scrape failed movie={movie_id} code={code} not_found={} error={}",
+                error.not_found, error.message
+            ));
+            if let Ok(conn) = store::open_app() {
+                let _ = store::mark_scrape_failure(&conn, movie_id, &error.message);
+            }
+            error.message
+        })?;
+
+    logger::info(&format!(
+        "scrape fetched movie={movie_id} code={code} source={} cache={} pages={}",
+        fetched.movie.source, fetched.from_cache, fetched.movie.source_url
+    ));
+
+    // A cover that fails to download must not sink the whole scrape.
+    let cover = match scraper::pipeline::download_cover(client, &fetched.movie).await {
+        Ok(path) => path,
+        Err(error) => {
+            logger::warn(&format!("cover download failed code={code}: {error}"));
+            warnings.push(format!("封面下载失败：{error}"));
+            None
+        }
+    };
+
+    let (summary, source) = {
+        let conn = store::open_app()?;
+        let summary =
+            scraper::pipeline::persist(&conn, movie_id, &fetched.movie, cover.as_deref(), force)?;
+        logger::info(&format!(
+            "scrape applied movie={movie_id} code={code} source={} force={force} filled={:?} skipped={:?} tags={} actors={} cover={}",
+            fetched.movie.source,
+            summary.filled,
+            summary.skipped,
+            summary.tags,
+            summary.actors,
+            cover.is_some()
+        ));
+        (summary, fetched.movie.source.clone())
+    };
+
+    Ok(ScrapeOutcome {
+        movie_id,
+        source,
+        title: fetched.movie.title.clone(),
+        cover_saved: cover.is_some(),
+        from_cache: fetched.from_cache,
+        filled: summary.filled,
+        skipped: summary.skipped,
+        tags: summary.tags,
+        actors: summary.actors,
+        warnings,
+    })
+}
+
+#[tauri::command]
+async fn scrape_movie(movie_id: i64, force: bool) -> Result<ScrapeOutcome, String> {
+    let (settings, code) = {
+        let conn = store::open_app()?;
+        (
+            scraper::pipeline::ScrapeSettings::from_conn(&conn)?,
+            store::get_movie(&conn, movie_id)?.code,
+        )
+    };
+    let client = settings.client()?;
+    logger::info(&format!(
+        "scrape requested movie={movie_id} code={code} force={force} source={} fallback={} proxy={}",
+        settings.source,
+        settings.fallback,
+        settings.proxy.is_some()
+    ));
+    scrape_one(&client, &settings, movie_id, &code, force).await
+}
+
+#[tauri::command]
+async fn scrape_library(
+    app: tauri::AppHandle,
+    library_id: Option<i64>,
+    only_missing: bool,
+    force: bool,
+) -> Result<ScrapeBatchStats, String> {
+    let (settings, targets) = {
+        let conn = store::open_app()?;
+        (
+            scraper::pipeline::ScrapeSettings::from_conn(&conn)?,
+            store::list_scrape_targets(&conn, library_id, only_missing)?,
+        )
+    };
+
+    let client = settings.client()?;
+    let total = targets.len();
+    logger::info(&format!(
+        "scrape batch start library={library_id:?} only_missing={only_missing} force={force} total={total} source={} fallback={}",
+        settings.source, settings.fallback
+    ));
+    let mut stats = ScrapeBatchStats {
+        total,
+        ..ScrapeBatchStats::default()
+    };
+
+    for (index, target) in targets.iter().enumerate() {
+        let _ = app.emit(
+            "scrape-progress",
+            ScrapeProgress {
+                phase: "fetching".to_string(),
+                current: index,
+                total,
+                code: target.code.clone(),
+                message: String::new(),
+            },
+        );
+
+        if index > 0 {
+            settings.pause().await;
+        }
+
+        let (phase_message, error) =
+            match scrape_one(&client, &settings, target.id, &target.code, force).await {
+                Ok(outcome) => {
+                    stats.succeeded += 1;
+                    (
+                        outcome.title.clone().unwrap_or_else(|| target.code.clone()),
+                        None,
+                    )
+                }
+                Err(error) => {
+                    stats.failed += 1;
+                    if stats.errors.len() < 8 {
+                        stats.errors.push(format!("{}：{error}", target.code));
+                    }
+                    (error.clone(), Some(error))
+                }
+            };
+
+        let _ = app.emit(
+            "scrape-progress",
+            ScrapeProgress {
+                phase: if error.is_some() { "failed" } else { "applied" }.to_string(),
+                current: index + 1,
+                total,
+                code: target.code.clone(),
+                message: phase_message,
+            },
+        );
+    }
+
+    let _ = app.emit(
+        "scrape-progress",
+        ScrapeProgress {
+            phase: "finished".to_string(),
+            current: total,
+            total,
+            code: String::new(),
+            message: String::new(),
+        },
+    );
+
+    logger::info(&format!(
+        "scrape batch done total={} succeeded={} failed={} errors={:?}",
+        stats.total, stats.succeeded, stats.failed, stats.errors
+    ));
+    Ok(stats)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let default_panic_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        logger::error(&format!("panic: {info}"));
+        default_panic_hook(info);
+    }));
+
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .setup(|_app| {
+            match store::app_data_dir() {
+                Ok(data_dir) => {
+                    if let Some(path) = logger::init(&data_dir) {
+                        let exe = std::env::current_exe()
+                            .map(|value| value.display().to_string())
+                            .unwrap_or_else(|_| "unknown".to_string());
+                        logger::info(&format!(
+                            "Vaultra {} start exe={} data={} log={}",
+                            env!("CARGO_PKG_VERSION"),
+                            exe,
+                            data_dir.display(),
+                            path.display()
+                        ));
+                        // Remember which network route the tester is on.
+                        if let Ok(conn) = store::open_app() {
+                            match store::get_ui_settings(&conn) {
+                                Ok(settings) => logger::info(&format!(
+                                    "scrape settings source={} fallback={} javbus={} javlibrary={} proxy={} cache_days={} delay_ms={} timeout_s={}",
+                                    settings.scrape_source,
+                                    settings.scrape_fallback,
+                                    settings.scrape_base_javbus,
+                                    settings.scrape_base_javlibrary,
+                                    if settings.scrape_proxy.trim().is_empty() {
+                                        "system".to_string()
+                                    } else {
+                                        settings.scrape_proxy.clone()
+                                    },
+                                    settings.scrape_cache_days,
+                                    settings.scrape_delay_ms,
+                                    settings.scrape_timeout_secs
+                                )),
+                                Err(error) => logger::warn(&format!("settings unreadable: {error}")),
+                            }
+                        }
+                    }
+                }
+                Err(error) => eprintln!("data dir unavailable: {error}"),
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             greet,
             parse_video_code,
@@ -455,6 +788,11 @@ pub fn run() {
             get_ui_settings,
             set_ui_setting,
             enable_window_backdrop,
+            scrape_movie,
+            scrape_library,
+            log_frontend,
+            log_file_path,
+            open_log_folder,
             db_self_test
         ])
         .run(tauri::generate_context!())

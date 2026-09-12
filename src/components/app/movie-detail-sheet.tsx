@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Clock, Film, Pencil, Play, Star, X } from "lucide-react";
+import { Clock, Film, Pencil, Play, Sparkles, Star, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -35,6 +35,7 @@ type MovieDetailSheetProps = {
   onUploadCover: (kind: CoverKind) => void;
   onClearCover: (kind: CoverKind) => void;
   onExtractCover: (detail: MovieDetail) => void;
+  onScrape: (detail: MovieDetail, force: boolean) => void;
 };
 
 type MetaForm = {
@@ -79,6 +80,7 @@ export function MovieDetailSheet({
   onUploadCover,
   onClearCover,
   onExtractCover,
+  onScrape,
 }: MovieDetailSheetProps) {
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState<MetaForm | null>(null);
@@ -163,6 +165,14 @@ export function MovieDetailSheet({
                 >
                   <Pencil className="size-4" aria-hidden />
                   编辑
+                </Button>
+                <Button
+                  disabled={busy}
+                  variant="secondary"
+                  onClick={() => onScrape(detail, false)}
+                >
+                  <Sparkles className="size-4" aria-hidden />
+                  刮削元数据
                 </Button>
               </div>
 
@@ -332,6 +342,8 @@ export function MovieDetailSheet({
                     ["类别", detail.category],
                     ["系列", detail.series],
                     ["发行商", detail.studio],
+                    ["导演", detail.director],
+                    ["演员", detail.actors],
                     ["发行日期", formatDate(detail.release_date)],
                     ["时长", formatDuration(detail.duration)],
                     [
@@ -348,6 +360,20 @@ export function MovieDetailSheet({
                   ))}
                 </dl>
               )}
+
+              <section className="rounded-lg border border-border bg-card/60 p-3 text-xs">
+                <p className="text-muted-foreground">
+                  刮削来源：{detail.source ?? "未刮削"}
+                </p>
+                <p className="mt-1 text-muted-foreground">
+                  上次成功：{detail.scraped_at ?? "从未"}
+                </p>
+                {detail.scrape_error ? (
+                  <p className="mt-1 text-destructive">
+                    上次失败：{detail.scrape_error}
+                  </p>
+                ) : null}
+              </section>
 
               {!editing && detail.description ? (
                 <p className="text-sm leading-relaxed text-muted-foreground">
