@@ -1,0 +1,119 @@
+{
+  "mode": "icon-spec-authoring",
+  "layout": "delivery",
+  "spec": "F:\\AVLIBRARY\\design\\vaultra-icon\\tmp\\work\\spec.json",
+  "work_spec": "tmp/work/spec.json",
+  "name": "VaultraIcon",
+  "canvas": 1024,
+  "target_platforms": [
+    "Windows"
+  ],
+  "deliverable_type": null,
+  "source_reference": "written brief: Vaultra is a local-first Windows video library that manages covers without touching media files",
+  "brief": "Direct semantic authoring (no source artwork). A dark cinematic stage carries a stack of two covers in the app's own landscape cover ratio (800x535): a quiet slate card tucked behind, and the ice-blue front card with a dark play glyph cut into it. The stack reads as 'your library', the front card as 'the cover you are playing'.",
+  "renderer": "@resvg/resvg-js",
+  "generated_files": [
+    "vaultra-icon.preview.svg",
+    "vaultra-icon.preview.png",
+    "vaultra-icon.svg",
+    "vaultra-icon.png",
+    "layers/01-stage.svg",
+    "layers/02-back-card.svg",
+    "layers/03-front-card.svg",
+    "layers/04-play-glyph.svg",
+    "tmp/README.md",
+    "tmp/reports/style-report.json",
+    "tmp/reports/package-verification.json",
+    "tmp/reports/reference-diff.png",
+    "tmp/reports/reference-overlay.png",
+    "tmp/reports/reference-side-by-side.png",
+    "tmp/reports/visual-review.json"
+  ],
+  "generated_directories": [
+    "tmp/reports",
+    "layers",
+    "tmp"
+  ],
+  "preview_svg": "vaultra-icon.preview.svg",
+  "preview_png": "vaultra-icon.preview.png",
+  "app_svg": "vaultra-icon.svg",
+  "app_png": "vaultra-icon.png",
+  "layers": [
+    "layers/01-stage.svg",
+    "layers/02-back-card.svg",
+    "layers/03-front-card.svg",
+    "layers/04-play-glyph.svg"
+  ],
+  "apple_adapter": null,
+  "preview_background_layers": [],
+  "icon_composer_layer_decisions": [],
+  "background_mode": "spec",
+  "semantic_review": {
+    "status": "exact-enough",
+    "identity_risk": "low",
+    "basis": "the mark is authored in this task for Vaultra; it reproduces no external brand mark, logo, or font",
+    "route": "semantic-svg",
+    "notes": "Flat editable layers only: stage gradient, slate back card, ice-blue front card, opaque dark play overlay. No bevel, glow, highlight stroke, or baked material."
+  },
+  "source_analysis": {
+    "fidelity_target": "preserve the app's palette (near-black cool stage, single ice-blue accent) and the landscape cover ratio used by the cover wall",
+    "identity_risk": "low",
+    "route": "semantic-svg",
+    "must_preserve": [
+      "ice-blue accent used as the single hero color",
+      "two-card stack so the mark reads as a library, not a lone player button",
+      "landscape cover frame at the app's 800x535 cover ratio",
+      "play glyph with soft corners, sized at about 45% of the card height and centred with a slight optical offset",
+      "large quiet dark margin so the mark survives a 64px render"
+    ],
+    "must_not_add": [
+      "text, letters, watermark, or version label",
+      "bevel, glow, inner shadow, highlight stroke, or glass simulation",
+      "a blurred drop-shadow in place of the deliberate second card",
+      "rounded platform mask baked into the unrounded app canvas",
+      "extra decorative symbols such as film strips, shelves, or sparkles"
+    ],
+    "components": [
+      {
+        "id": "back-card",
+        "layer": "back card",
+        "format": "svg",
+        "spec_constraints": [
+          "one flat slate rounded rectangle, offset up and left of the front card",
+          "no stroke, gradient, opacity, or shadow geometry"
+        ]
+      },
+      {
+        "id": "front-card",
+        "layer": "front card",
+        "format": "svg",
+        "spec_constraints": [
+          "one flat ice-blue rounded rectangle",
+          "no stroke, gradient, opacity, or material helper geometry"
+        ]
+      },
+      {
+        "id": "play-glyph",
+        "layer": "play glyph",
+        "format": "svg",
+        "spec_constraints": [
+          "one continuous filled play path with quadratic rounded corners",
+          "apparent cutout is an opaque overlay layer, not a mask or boolean hole",
+          "no stroke, shadow, or transparency"
+        ]
+      }
+    ],
+    "acceptance_checks": [
+      "the unrounded app canvas has no platform mask and no rounded frame",
+      "package verification reports no svg_material_warnings",
+      "the mark still reads as a playable cover at 64px"
+    ]
+  },
+  "warnings": [],
+  "claims": [
+    "spec-driven reusable cross-platform icon source package",
+    "semantic source layers retained",
+    "rounded preview PNG rendered by @resvg/resvg-js",
+    "unrounded app/source canvas outputs retained separately from preview masking"
+  ]
+}

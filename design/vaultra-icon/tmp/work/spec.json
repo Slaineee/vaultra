@@ -1,0 +1,114 @@
+{
+  "name": "VaultraIcon",
+  "canvas": 1024,
+  "target_platforms": ["Windows"],
+  "source_reference": "written brief: Vaultra is a local-first Windows video library that manages covers without touching media files",
+  "brief": "Direct semantic authoring (no source artwork). A dark cinematic stage carries a stack of two covers in the app's own landscape cover ratio (800x535): a quiet slate card tucked behind, and the ice-blue front card with a dark play glyph cut into it. The stack reads as 'your library', the front card as 'the cover you are playing'.",
+  "semantic_review": {
+    "status": "exact-enough",
+    "identity_risk": "low",
+    "basis": "the mark is authored in this task for Vaultra; it reproduces no external brand mark, logo, or font",
+    "route": "semantic-svg",
+    "notes": "Flat editable layers only: stage gradient, slate back card, ice-blue front card, opaque dark play overlay. No bevel, glow, highlight stroke, or baked material."
+  },
+  "source_analysis": {
+    "fidelity_target": "preserve the app's palette (near-black cool stage, single ice-blue accent) and the landscape cover ratio used by the cover wall",
+    "identity_risk": "low",
+    "route": "semantic-svg",
+    "must_preserve": [
+      "ice-blue accent used as the single hero color",
+      "two-card stack so the mark reads as a library, not a lone player button",
+      "landscape cover frame at the app's 800x535 cover ratio",
+      "play glyph with soft corners, sized at about 45% of the card height and centred with a slight optical offset",
+      "large quiet dark margin so the mark survives a 64px render"
+    ],
+    "must_not_add": [
+      "text, letters, watermark, or version label",
+      "bevel, glow, inner shadow, highlight stroke, or glass simulation",
+      "a blurred drop-shadow in place of the deliberate second card",
+      "rounded platform mask baked into the unrounded app canvas",
+      "extra decorative symbols such as film strips, shelves, or sparkles"
+    ],
+    "components": [
+      {
+        "id": "back-card",
+        "layer": "back card",
+        "format": "svg",
+        "spec_constraints": [
+          "one flat slate rounded rectangle, offset up and left of the front card",
+          "no stroke, gradient, opacity, or shadow geometry"
+        ]
+      },
+      {
+        "id": "front-card",
+        "layer": "front card",
+        "format": "svg",
+        "spec_constraints": [
+          "one flat ice-blue rounded rectangle",
+          "no stroke, gradient, opacity, or material helper geometry"
+        ]
+      },
+      {
+        "id": "play-glyph",
+        "layer": "play glyph",
+        "format": "svg",
+        "spec_constraints": [
+          "one continuous filled play path with quadratic rounded corners",
+          "apparent cutout is an opaque overlay layer, not a mask or boolean hole",
+          "no stroke, shadow, or transparency"
+        ]
+      }
+    ],
+    "acceptance_checks": [
+      "the unrounded app canvas has no platform mask and no rounded frame",
+      "package verification reports no svg_material_warnings",
+      "the mark still reads as a playable cover at 64px"
+    ]
+  },
+  "fill": {
+    "linear-gradient": [
+      "extended-srgb:0.08627 0.12549 0.16863 1",
+      "extended-srgb:0.04314 0.05882 0.08627 1"
+    ],
+    "orientation": {
+      "start": { "x": 0.5, "y": 0 },
+      "stop": { "x": 0.5, "y": 1 }
+    }
+  },
+  "layers": [
+    {
+      "name": "stage",
+      "svg": {
+        "content": "<rect width=\"1024\" height=\"1024\" fill=\"url(#vaultra-stage)\"/>",
+        "defs": "<linearGradient id=\"vaultra-stage\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"#16202B\"/><stop offset=\"1\" stop-color=\"#0B0F16\"/></linearGradient>"
+      },
+      "composer": {
+        "include": false
+      }
+    },
+    {
+      "name": "back card",
+      "svg": "<rect x=\"216\" y=\"302\" width=\"520\" height=\"348\" rx=\"70\" fill=\"#33475A\"/>",
+      "composer": {
+        "format": "svg",
+        "reason": "flat editable second card that expresses a collection without a drop shadow"
+      }
+    },
+    {
+      "name": "front card",
+      "svg": "<rect x=\"288\" y=\"374\" width=\"520\" height=\"348\" rx=\"70\" fill=\"#5FC0DD\"/>",
+      "composer": {
+        "format": "svg",
+        "reason": "flat editable cover card; the ice-blue accent is the app's single accent color"
+      }
+    },
+    {
+      "name": "play glyph",
+      "svg": "<path d=\"M473 518 L473 578 Q473 626 516.6 606 L593.9 570.5 Q643 548 593.9 525.5 L516.6 490 Q473 470 473 518 Z\" fill=\"#101820\"/>",
+      "composer": {
+        "format": "svg",
+        "reason": "opaque overlay draws the apparent play cutout without a mask or boolean hole"
+      }
+    }
+  ]
+}

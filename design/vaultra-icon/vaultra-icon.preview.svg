@@ -1,0 +1,7 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg">
+<defs><linearGradient id="vaultra-stage" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#16202B"/><stop offset="1" stop-color="#0B0F16"/></linearGradient><clipPath id="vaultraicon-clip"><rect width="1024" height="1024" rx="224"/></clipPath></defs>
+<g clip-path="url(#vaultraicon-clip)"><rect width="1024" height="1024" fill="url(#vaultra-stage)"/>
+<rect x="216" y="302" width="520" height="348" rx="70" fill="#33475A"/>
+<rect x="288" y="374" width="520" height="348" rx="70" fill="#5FC0DD"/>
+<path d="M473 518 L473 578 Q473 626 516.6 606 L593.9 570.5 Q643 548 593.9 525.5 L516.6 490 Q473 470 473 518 Z" fill="#101820"/></g>
+</svg>
