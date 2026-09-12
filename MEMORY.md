@@ -45,7 +45,7 @@
 - 审计脚本 `audit-tauri-windows-glass.mjs` 报 TWG203，属静态文本误报（见踩坑记录）。
 - M1 体验项已基本齐备；后续重点是继续打磨 App 本体，再补 ffmpeg/ffprobe sidecar。
 - 用户已要求暂停 release/安装包工作；在 App 完善前不要继续 release 打包测试。
-- 尚未创建首次 Git commit。
+- 首次 Git 提交已完成（`1c39ba9`，108 个文件），并推送到 GitHub 私有仓库 `Slaineee/vaultra`（`origin`，分支 `main`）。
 
 ## 架构决策
 
@@ -161,6 +161,7 @@ AV 封面存在竖版(147×200)与横版(800×535)两种形态，单张封面无
 ## 外部资源
 
 - 产品规划：`F:\AVLIBRARY\PLAN.md`
+- GitHub 仓库（私有）：https://github.com/Slaineee/vaultra （`origin` = `https://github.com/Slaineee/vaultra.git`）
 - 竞品/参考：
   - Stash
   - Javinizer
