@@ -1227,6 +1227,57 @@ pub fn list_scrape_targets(
     Ok(targets)
 }
 
+/// Scrape targets for an explicit selection (batch-select mode).
+pub fn list_scrape_targets_by_ids(
+    conn: &Connection,
+    movie_ids: &[i64],
+) -> std::result::Result<Vec<ScrapeTarget>, String> {
+    let mut targets = Vec::new();
+    for movie_id in movie_ids {
+        let target = conn
+            .query_row(
+                "SELECT id, code, scraped_at, scrape_error FROM movies WHERE id = ?1",
+                [movie_id],
+                |row| {
+                    Ok(ScrapeTarget {
+                        id: row.get(0)?,
+                        code: row.get(1)?,
+                        scraped_at: row.get(2)?,
+                        scrape_error: row.get(3)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(|error| error.to_string())?;
+        if let Some(target) = target {
+            targets.push(target);
+        }
+    }
+    Ok(targets)
+}
+
+/// Remove one movie and every row derived from it (tags, cast, files, covers).
+///
+/// Video files are never touched: `files` only records where they live. The
+/// caller deletes the cover images, which are app data.
+pub fn delete_movie(
+    conn: &Connection,
+    movie_id: i64,
+) -> std::result::Result<Option<String>, String> {
+    let code: Option<String> = conn
+        .query_row("SELECT code FROM movies WHERE id = ?1", [movie_id], |row| {
+            row.get(0)
+        })
+        .optional()
+        .map_err(|error| error.to_string())?;
+    let Some(code) = code else {
+        return Ok(None);
+    };
+    conn.execute("DELETE FROM movies WHERE id = ?1", [movie_id])
+        .map_err(|error| error.to_string())?;
+    Ok(Some(code))
+}
+
 fn fill_text_column(
     conn: &Connection,
     movie_id: i64,
@@ -2148,5 +2199,63 @@ mod tests {
         assert_eq!(summary.code, "ABC-124");
         assert_eq!(summary.studio.as_deref(), Some("发行商Y"));
         assert_eq!(summary.maker.as_deref(), None);
+    }
+
+    #[test]
+    fn deletes_a_movie_with_its_scraped_relations() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        let (movie_id, _) = ensure_movie(&conn, "ABC-123").unwrap();
+        set_movie_cover(
+            &conn,
+            movie_id,
+            CoverKind::Landscape,
+            Some("covers/abc-123_landscape.jpg"),
+        )
+        .unwrap();
+        update_movie_meta(
+            &conn,
+            movie_id,
+            Some("标题"),
+            None,
+            None,
+            Some("标签A"),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some("演员甲"),
+        )
+        .unwrap();
+
+        let deleted = delete_movie(&conn, movie_id).unwrap();
+        assert_eq!(deleted.as_deref(), Some("ABC-123"));
+        assert!(list_movies(&conn, None).unwrap().is_empty());
+        let tags: i64 = conn
+            .query_row("SELECT COUNT(*) FROM movie_tags", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(tags, 0, "tags of the deleted movie are gone");
+        let cast: i64 = conn
+            .query_row("SELECT COUNT(*) FROM movie_actors", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(cast, 0, "cast rows of the deleted movie are gone");
+        // Deleting an unknown movie reports nothing instead of failing.
+        assert!(delete_movie(&conn, movie_id).unwrap().is_none());
+    }
+
+    #[test]
+    fn lists_scrape_targets_for_a_selection() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        let (first, _) = ensure_movie(&conn, "AAA-001").unwrap();
+        let (second, _) = ensure_movie(&conn, "BBB-002").unwrap();
+
+        let targets = list_scrape_targets_by_ids(&conn, &[second, first, 999]).unwrap();
+        assert_eq!(targets.len(), 2, "unknown ids are skipped");
+        assert_eq!(targets[0].id, second);
+        assert_eq!(targets[0].code, "BBB-002");
+        assert_eq!(targets[1].id, first);
     }
 }

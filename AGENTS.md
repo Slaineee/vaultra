@@ -124,6 +124,19 @@ line in `MEMORY.md`.
   live below them. The scrape menu offers only the two scrape actions.
 - When one code matches several works (JavBus reuses codes), the scrape stops and
   opens a candidate `Dialog`; never auto-pick the first hit.
+- Right-clicking a cover or a list row opens the movie context menu: 播放 /
+  刮削信息 / 修改信息 / 打开位置 / 查看封面（竖版・横版子菜单，缺图时该项禁用）/
+  删除. 删除 is the only destructive entry and uses the destructive variant.
+- Deleting a movie removes the library row, the scraped metadata (tags, cast,
+  files rows) and its cover files in `data/covers`; it must never touch the video
+  file, and it always asks for confirmation first in a `Dialog` whose confirm
+  button is destructive.
+- Batch select: the `批量选择` toolbar toggle turns card clicks into selection
+  (checkbox + primary ring) and reveals a selection bar with 已选 N /
+  全选当前结果 / 清空选择 / 刮削信息 / 删除; `Esc` leaves the mode.
+- Keep at least 12px between the toolbar's bottom edge and the first row of the
+  wall, and give the toolbar the denser `--glass-tint-strong` tint so scrolling
+  cover art never reads as if it overlaps the controls.
 
 ### Visual Language
 
@@ -221,7 +234,13 @@ line in `MEMORY.md`.
 - Removing or replacing a cover deletes the previous cover and its thumbnail from `data/covers` (`remove_cover_files`); paths are canonicalised and checked against the covers folder first.
 - `reqwest` uses the OS proxy by default (`system-proxy` feature) and additionally honours the `scrape_proxy` setting; scraping settings live in the `settings` table (`scrape_source`, `scrape_base_*`, `scrape_proxy`, `scrape_cache_days`, `scrape_delay_ms`, `scrape_timeout_secs`).
 - "Missing metadata" batches target movies that were never scraped, failed, or still lack a title/cover, so one run can repair an incomplete library.
+- `scrape_movies(movie_ids, force)` scrapes an explicit selection for batch mode and shares the batch loop (`run_scrape_batch`) with `scrape_library`; ambiguous codes are reported as failures there because a batch cannot ask.
 - `actors` has no UNIQUE constraint on `name`, so upserts there use `INSERT ... SELECT ... WHERE NOT EXISTS`, not `ON CONFLICT`.
+
+## Library Actions
+
+- `open_movie_location(movie_id)` reveals the primary file in the system file browser, `open_cover_file(movie_id, kind)` opens the stored cover with the system image viewer. Both use the `tauri-plugin-opener` Rust API (`app.opener()`), which is not subject to the webview ACL - do not add `opener:allow-open-path` permissions for them.
+- `delete_movies(movie_ids)` is the only destructive library command: it deletes rows (`store::delete_movie` cascades to tags/cast/files) and the cover files, logs what it removed, and never deletes media. Keep the confirmation dialog in front of it.
 
 ## Logging & Portable Builds
 

@@ -146,3 +146,15 @@ export type MovieMetaInput = {
   maker: string | null;
   actors: string | null;
 };
+
+/** Everything the wall and the list offer for a single movie. */
+export type MovieActions = {
+  open: (movie: MovieSummary) => void;
+  /** Open the detail sheet directly in edit mode. */
+  edit: (movie: MovieSummary) => void;
+  play: (movie: MovieSummary) => void;
+  scrape: (movie: MovieSummary) => void;
+  revealLocation: (movie: MovieSummary) => void;
+  openCover: (movie: MovieSummary, kind: CoverKind) => void;
+  remove: (movie: MovieSummary) => void;
+};

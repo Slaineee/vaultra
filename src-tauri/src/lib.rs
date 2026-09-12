@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 #[cfg(target_os = "windows")]
 use tauri::window::{Effect, EffectsBuilder};
 use tauri::{Emitter, Manager};
+use tauri_plugin_opener::OpenerExt;
 
 /// Windows file names cannot contain these characters.
 fn sanitize_file_stem(value: &str) -> String {
@@ -300,6 +301,92 @@ fn get_movie(movie_id: i64) -> Result<store::MovieDetail, String> {
 #[tauri::command]
 fn open_movie(movie_id: i64) -> Result<String, String> {
     player::open_movie(movie_id)
+}
+
+/// Reveal the movie's primary file in the system file browser.
+#[tauri::command]
+fn open_movie_location(app: tauri::AppHandle, movie_id: i64) -> Result<String, String> {
+    let conn = store::open_app()?;
+    let files = store::get_movie_files(&conn, movie_id)?;
+    let file = files
+        .iter()
+        .find(|file| file.is_primary)
+        .or_else(|| files.first())
+        .ok_or_else(|| "该影片没有已入库的文件".to_string())?;
+    if !Path::new(&file.path).exists() {
+        return Err(format!("文件不存在：{}", file.path));
+    }
+
+    app.opener()
+        .reveal_item_in_dir(&file.path)
+        .map_err(|error| format!("无法打开文件位置：{error}"))?;
+    logger::info(&format!("movie location opened id={movie_id}"));
+    Ok(file.path.clone())
+}
+
+/// Open one stored cover with the system image viewer (the original file, not
+/// the wall thumbnail).
+#[tauri::command]
+fn open_cover_file(app: tauri::AppHandle, movie_id: i64, kind: String) -> Result<String, String> {
+    let conn = store::open_app()?;
+    let movie = store::get_movie(&conn, movie_id)?;
+    let cover_kind = store::CoverKind::parse(&kind)?;
+    let stored = match cover_kind {
+        store::CoverKind::Portrait => movie.cover_portrait,
+        store::CoverKind::Landscape => movie.cover_landscape,
+    };
+    let label = match cover_kind {
+        store::CoverKind::Portrait => "竖版",
+        store::CoverKind::Landscape => "横版",
+    };
+    let path = stored
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| format!("该影片没有{label}封面"))?;
+    if !Path::new(&path).exists() {
+        return Err(format!("封面文件不存在：{path}"));
+    }
+
+    app.opener()
+        .open_path(path.clone(), None::<&str>)
+        .map_err(|error| format!("无法打开封面：{error}"))?;
+    logger::info(&format!(
+        "cover opened kind={} movie={movie_id}",
+        cover_kind.suffix()
+    ));
+    Ok(path)
+}
+
+/// Remove movies from the library: database rows, scraped metadata and the
+/// cover images in `data/covers`. Video files are never touched.
+#[tauri::command]
+fn delete_movies(movie_ids: Vec<i64>) -> Result<usize, String> {
+    let conn = store::open_app()?;
+    let mut deleted = 0usize;
+
+    for movie_id in movie_ids {
+        let Ok(movie) = store::get_movie(&conn, movie_id) else {
+            continue;
+        };
+        let mut covers_removed = 0usize;
+        for cover in [
+            movie.cover_portrait.as_deref(),
+            movie.cover_landscape.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            covers_removed += remove_cover_files(cover);
+        }
+
+        if let Some(code) = store::delete_movie(&conn, movie_id)? {
+            logger::info(&format!(
+                "movie deleted id={movie_id} code={code} covers_removed={covers_removed}"
+            ));
+            deleted += 1;
+        }
+    }
+
+    Ok(deleted)
 }
 
 #[tauri::command]
@@ -741,11 +828,32 @@ async fn scrape_library(
     };
 
     let client = settings.client()?;
-    let total = targets.len();
     logger::info(&format!(
-        "scrape batch start library={library_id:?} only_missing={only_missing} force={force} total={total} source={}",
+        "scrape batch start library={library_id:?} only_missing={only_missing} force={force} total={} source={}",
+        targets.len(),
         settings.source
     ));
+    let stats = run_scrape_batch(&app, &client, &settings, &targets, force).await;
+
+    logger::info(&format!(
+        "scrape batch done total={} succeeded={} failed={} errors={:?}",
+        stats.total, stats.succeeded, stats.failed, stats.errors
+    ));
+    Ok(stats)
+}
+
+/// Scrape a list of movies, reporting progress and collecting errors.
+///
+/// Shared by the library-wide batch and the "scrape the selected movies"
+/// action: both need identical pausing, progress events and error handling.
+async fn run_scrape_batch(
+    app: &tauri::AppHandle,
+    client: &reqwest::Client,
+    settings: &scraper::pipeline::ScrapeSettings,
+    targets: &[store::ScrapeTarget],
+    force: bool,
+) -> ScrapeBatchStats {
+    let total = targets.len();
     let mut stats = ScrapeBatchStats {
         total,
         ..ScrapeBatchStats::default()
@@ -768,32 +876,22 @@ async fn scrape_library(
         }
 
         let (phase_message, error) =
-            match scrape_one(&client, &settings, target.id, &target.code, force, None).await {
-                Ok(outcome) => {
-                    if !outcome.candidates.is_empty() {
-                        // A batch cannot ask which work is meant; report it and
-                        // let the user scrape that movie on its own.
-                        let message = format!(
-                            "{}：有 {} 部同番号作品，请单独刮削并选择",
-                            target.code,
-                            outcome.candidates.len()
-                        );
-                        stats.failed += 1;
-                        if stats.errors.len() < 8 {
-                            stats.errors.push(message.clone());
-                        }
-                        let _ = app.emit(
-                            "scrape-progress",
-                            ScrapeProgress {
-                                phase: "failed".to_string(),
-                                current: index + 1,
-                                total,
-                                code: target.code.clone(),
-                                message: message.clone(),
-                            },
-                        );
-                        continue;
+            match scrape_one(client, settings, target.id, &target.code, force, None).await {
+                Ok(outcome) if !outcome.candidates.is_empty() => {
+                    // A batch cannot ask which work is meant; report it and let
+                    // the user scrape that movie on its own.
+                    let message = format!(
+                        "{}：有 {} 部同番号作品，请单独刮削并选择",
+                        target.code,
+                        outcome.candidates.len()
+                    );
+                    stats.failed += 1;
+                    if stats.errors.len() < 8 {
+                        stats.errors.push(message.clone());
                     }
+                    (message, Some(String::new()))
+                }
+                Ok(outcome) => {
                     stats.succeeded += 1;
                     (
                         outcome.title.clone().unwrap_or_else(|| target.code.clone()),
@@ -832,8 +930,34 @@ async fn scrape_library(
         },
     );
 
+    stats
+}
+
+/// Scrape only the movies the user selected in batch mode.
+#[tauri::command]
+async fn scrape_movies(
+    app: tauri::AppHandle,
+    movie_ids: Vec<i64>,
+    force: bool,
+) -> Result<ScrapeBatchStats, String> {
+    let (settings, targets) = {
+        let conn = store::open_app()?;
+        (
+            scraper::pipeline::ScrapeSettings::from_conn(&conn)?,
+            store::list_scrape_targets_by_ids(&conn, &movie_ids)?,
+        )
+    };
+
+    let client = settings.client()?;
     logger::info(&format!(
-        "scrape batch done total={} succeeded={} failed={} errors={:?}",
+        "scrape selection start selected={} resolved={} force={force} source={}",
+        movie_ids.len(),
+        targets.len(),
+        settings.source
+    ));
+    let stats = run_scrape_batch(&app, &client, &settings, &targets, force).await;
+    logger::info(&format!(
+        "scrape selection done total={} succeeded={} failed={} errors={:?}",
         stats.total, stats.succeeded, stats.failed, stats.errors
     ));
     Ok(stats)
@@ -941,6 +1065,9 @@ pub fn run() {
             get_movie_files,
             get_movie,
             open_movie,
+            open_movie_location,
+            open_cover_file,
+            delete_movies,
             set_favorite,
             mark_watched,
             set_movie_cover,
@@ -951,6 +1078,7 @@ pub fn run() {
             enable_window_backdrop,
             scrape_movie,
             scrape_library,
+            scrape_movies,
             log_frontend,
             log_file_path,
             open_log_folder,

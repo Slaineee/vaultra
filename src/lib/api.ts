@@ -65,6 +65,11 @@ export const api = {
     }),
 
   openMovie: (movieId: number) => call<string>("open_movie", { movieId }),
+  openMovieLocation: (movieId: number) =>
+    call<string>("open_movie_location", { movieId }),
+  openCoverFile: (movieId: number, kind: CoverKind) =>
+    call<string>("open_cover_file", { movieId, kind }),
+  deleteMovies: (movieIds: number[]) => call<number>("delete_movies", { movieIds }),
   setFavorite: (movieId: number, favorite: boolean) =>
     call<void>("set_favorite", { movieId, favorite }),
 
@@ -94,6 +99,8 @@ export const api = {
       onlyMissing,
       force,
     }),
+  scrapeMovies: (movieIds: number[], force: boolean) =>
+    call<ScrapeBatchStats>("scrape_movies", { movieIds, force }),
 
   getUiSettings: () => call<UiSettings>("get_ui_settings"),
   setUiSetting: (key: keyof UiSettings, value: string) =>

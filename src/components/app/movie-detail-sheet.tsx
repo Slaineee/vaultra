@@ -23,6 +23,8 @@ type MovieDetailSheetProps = {
   detail: MovieDetail | null;
   files: MovieFile[];
   loading: boolean;
+  /** Open directly in edit mode (context menu → 修改信息). */
+  startEditing: boolean;
   onOpenChange: (open: boolean) => void;
   onPlay: (detail: MovieDetail) => void;
   onToggleFavorite: (detail: MovieDetail) => void;
@@ -89,6 +91,7 @@ export function MovieDetailSheet({
   detail,
   files,
   loading,
+  startEditing,
   onOpenChange,
   onPlay,
   onToggleFavorite,
@@ -104,6 +107,13 @@ export function MovieDetailSheet({
     setEditing(false);
     setForm(detail ? formFrom(detail) : null);
   }, [detail]);
+
+  useEffect(() => {
+    if (startEditing && detail) {
+      setForm(formFrom(detail));
+      setEditing(true);
+    }
+  }, [startEditing, detail]);
 
   const busy = busyAction !== null;
 

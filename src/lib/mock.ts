@@ -242,6 +242,18 @@ export async function invokeMock<T>(command: string, args: MockArgs): Promise<T>
       }
       case "open_movie":
         return "已调用系统播放器（演示模式）";
+      case "open_movie_location": {
+        const movie = movies.find((entry) => entry.id === args?.movieId);
+        return `F:\\媒体\\影片\\${movie?.code ?? "unknown"}.mp4`;
+      }
+      case "open_cover_file":
+        return "演示模式不会调用系统图片查看器";
+      case "delete_movies": {
+        const ids = (args?.movieIds as number[]) ?? [];
+        const before = movies.length;
+        movies = movies.filter((movie) => !ids.includes(movie.id));
+        return before - movies.length;
+      }
       case "set_favorite": {
         const favorite = Boolean(args?.favorite);
         movies = movies.map((movie) =>
@@ -356,6 +368,30 @@ export async function invokeMock<T>(command: string, args: MockArgs): Promise<T>
         return {
           total: pending.length,
           succeeded: pending.length,
+          failed: 0,
+          stopped: false,
+          errors: [],
+        } satisfies ScrapeBatchStats;
+      }
+      case "scrape_movies": {
+        const ids = (args?.movieIds as number[]) ?? [];
+        const selected = movies.filter((movie) => ids.includes(movie.id));
+        movies = movies.map((movie) =>
+          ids.includes(movie.id)
+            ? {
+                ...movie,
+                scraped_at: new Date().toISOString(),
+                scrape_error: null,
+                cover_portrait:
+                  movie.cover_portrait ?? demoCover(movie.code, "portrait", movie.id),
+                cover_landscape:
+                  movie.cover_landscape ?? demoCover(movie.code, "landscape", movie.id),
+              }
+            : movie,
+        );
+        return {
+          total: selected.length,
+          succeeded: selected.length,
           failed: 0,
           stopped: false,
           errors: [],

@@ -3,6 +3,7 @@ import { SearchX } from "lucide-react";
 import { toast } from "sonner";
 import { AppSidebar } from "@/components/app/app-sidebar";
 import { CoverWall } from "@/components/app/cover-wall";
+import { DeleteMoviesDialog } from "@/components/app/delete-movies-dialog";
 import { DropOverlay } from "@/components/app/drop-overlay";
 import { EmptyLibraryState, NoLibraryState } from "@/components/app/empty-states";
 import { LibraryDialog } from "@/components/app/library-dialog";
@@ -27,6 +28,7 @@ import { clampCoverSize } from "@/lib/covers";
 import { pickCoverImage, pickVideoFiles } from "@/lib/pickers";
 import type {
   CoverKind,
+  MovieActions,
   MovieDetail,
   MovieFile,
   MovieMetaInput,
@@ -123,11 +125,18 @@ function App() {
   const [scrapeBusy, setScrapeBusy] = useState(false);
   /** Set when several works share the code and the user has to choose one. */
   const [scrapeChoice, setScrapeChoice] = useState<{
-    movie: MovieDetail;
+    movieId: number;
+    code: string;
     force: boolean;
     candidates: ScrapeCandidate[];
   } | null>(null);
   const [logPath, setLogPath] = useState<string | null>(null);
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set());
+  /** Movies waiting for the delete confirmation dialog. */
+  const [deleteTargets, setDeleteTargets] = useState<MovieSummary[] | null>(null);
+  /** Open the detail sheet straight into its edit form. */
+  const [editIntent, setEditIntent] = useState(false);
   const [headerRef, headerHeight] = useElementHeight<HTMLElement>();
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -153,8 +162,22 @@ function App() {
     setSelectedMovieId(null);
     setDetail(null);
     setFiles([]);
+    setSelectionMode(false);
+    setSelectedIds(new Set());
     scrollRef.current?.scrollTo({ top: 0 });
   }, [selectedId]);
+
+  // Drop ids that disappeared (deleted, or filtered out by a library switch).
+  useEffect(() => {
+    setSelectedIds((previous) => {
+      if (previous.size === 0) {
+        return previous;
+      }
+      const alive = new Set(movies.map((movie) => movie.id));
+      const next = new Set([...previous].filter((id) => alive.has(id)));
+      return next.size === previous.size ? previous : next;
+    });
+  }, [movies]);
 
   const seriesOptions = useMemo(
     () => uniqueValues(movies.map((movie) => movie.series)),
@@ -248,6 +271,7 @@ function App() {
 
   const openMovie = useCallback(
     (movie: MovieSummary) => {
+      setEditIntent(false);
       setSelectedMovieId(movie.id);
       void loadDetail(movie.id);
     },
@@ -463,14 +487,14 @@ function App() {
   );
 
   const scrapeOne = useCallback(
-    async (movie: MovieDetail, force: boolean, candidateUrl?: string | null) => {
+    async (movieId: number, code: string, force: boolean, candidateUrl?: string | null) => {
       setScrapeBusy(true);
       try {
-        const outcome = await api.scrapeMovie(movie.id, force, candidateUrl);
+        const outcome = await api.scrapeMovie(movieId, force, candidateUrl);
         if (outcome.candidates.length > 0) {
           // The source knows several works with this code: ask instead of
           // guessing which one the user meant.
-          setScrapeChoice({ movie, force, candidates: outcome.candidates });
+          setScrapeChoice({ movieId, code, force, candidates: outcome.candidates });
           return;
         }
         setScrapeChoice(null);
@@ -484,10 +508,10 @@ function App() {
           }`,
         );
         outcome.warnings.forEach((warning) => toast.warning(warning));
-        await Promise.all([refreshMovies(), loadDetail(movie.id)]);
+        await Promise.all([refreshMovies(), loadDetail(movieId)]);
       } catch (error) {
         toast.error(`刮削失败：${error}`);
-        await loadDetail(movie.id);
+        await loadDetail(movieId);
       } finally {
         setScrapeBusy(false);
       }
@@ -529,6 +553,126 @@ function App() {
     [updateSetting],
   );
 
+  const revealLocation = useCallback(async (movie: MovieSummary) => {
+    try {
+      const path = await api.openMovieLocation(movie.id);
+      toast.success(`已在文件管理器中定位：${path}`);
+    } catch (error) {
+      toast.error(`打开位置失败：${error}`);
+    }
+  }, []);
+
+  const openCover = useCallback(async (movie: MovieSummary, kind: CoverKind) => {
+    try {
+      await api.openCoverFile(movie.id, kind);
+    } catch (error) {
+      toast.error(`查看封面失败：${error}`);
+    }
+  }, []);
+
+  const editMovie = useCallback(
+    (movie: MovieSummary) => {
+      setEditIntent(true);
+      setSelectedMovieId(movie.id);
+      void loadDetail(movie.id);
+    },
+    [loadDetail],
+  );
+
+  const toggleSelect = useCallback((movie: MovieSummary) => {
+    setSelectedIds((previous) => {
+      const next = new Set(previous);
+      if (next.has(movie.id)) {
+        next.delete(movie.id);
+      } else {
+        next.add(movie.id);
+      }
+      return next;
+    });
+  }, []);
+
+  const toggleSelectionMode = useCallback(() => {
+    setSelectionMode((previous) => {
+      if (previous) {
+        setSelectedIds(new Set());
+      }
+      return !previous;
+    });
+  }, []);
+
+  const scrapeSelected = useCallback(async () => {
+    const ids = [...selectedIds];
+    if (ids.length === 0) {
+      return;
+    }
+    setScrapeBusy(true);
+    try {
+      const stats = await api.scrapeMovies(ids, false);
+      toast.success(
+        `刮削完成：成功 ${stats.succeeded} / ${stats.total}，失败 ${stats.failed}`,
+      );
+      stats.errors.forEach((error) => toast.error(error));
+      await refreshMovies();
+    } catch (error) {
+      toast.error(`批量刮削失败：${error}`);
+    } finally {
+      setScrapeBusy(false);
+      clearScrapeProgress();
+    }
+  }, [clearScrapeProgress, refreshMovies, selectedIds]);
+
+  const confirmDelete = useCallback(async () => {
+    if (!deleteTargets || deleteTargets.length === 0) {
+      return;
+    }
+    const removedIds = new Set(deleteTargets.map((movie) => movie.id));
+    setBusyAction("delete");
+    try {
+      const deleted = await api.deleteMovies([...removedIds]);
+      if (selectedMovieId !== null && removedIds.has(selectedMovieId)) {
+        setSelectedMovieId(null);
+        setDetail(null);
+        setFiles([]);
+      }
+      setSelectedIds((previous) => new Set([...previous].filter((id) => !removedIds.has(id))));
+      setDeleteTargets(null);
+      toast.success(`已删除 ${deleted} 部影片；视频文件未改动`);
+      await Promise.all([refreshMovies(), refreshLibraries()]);
+    } catch (error) {
+      toast.error(`删除失败：${error}`);
+    } finally {
+      setBusyAction(null);
+    }
+  }, [deleteTargets, refreshLibraries, refreshMovies, selectedMovieId]);
+
+  // Esc leaves batch-select mode, matching the toolbar toggle.
+  useEffect(() => {
+    if (!selectionMode) {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setSelectionMode(false);
+        setSelectedIds(new Set());
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selectionMode]);
+
+  const movieActions: MovieActions = useMemo(
+    () => ({
+      open: openMovie,
+      edit: editMovie,
+      play: (movie: MovieSummary) => void playMovie(movie.id),
+      scrape: (movie: MovieSummary) => void scrapeOne(movie.id, movie.code, false),
+      revealLocation: (movie: MovieSummary) => void revealLocation(movie),
+      openCover: (movie: MovieSummary, kind: CoverKind) => void openCover(movie, kind),
+      remove: (movie: MovieSummary) => setDeleteTargets([movie]),
+    }),
+    [editMovie, openCover, openMovie, playMovie, revealLocation, scrapeOne],
+  );
+
   const coverSizeIndex = clampCoverSize(
     settings.cover_mode === "portrait"
       ? settings.cover_size_portrait
@@ -562,6 +706,17 @@ function App() {
                 onPickFiles={() => void pickFiles()}
                 onQueryChange={setQuery}
                 onScan={() => void scanLibrary()}
+                onClearSelection={() => setSelectedIds(new Set())}
+                onDeleteSelected={() =>
+                  setDeleteTargets(
+                    visibleMovies.filter((movie) => selectedIds.has(movie.id)),
+                  )
+                }
+                onScrapeSelected={() => void scrapeSelected()}
+                onSelectAllVisible={() =>
+                  setSelectedIds(new Set(visibleMovies.map((movie) => movie.id)))
+                }
+                onToggleSelectionMode={toggleSelectionMode}
                 onSettingsChange={updateSetting}
                 progress={progress}
                 scrapeProgress={scrapeProgress}
@@ -570,6 +725,8 @@ function App() {
                 onScrapeMissing={() => void scrapeBatch(true, false)}
                 onScrapeAll={() => void scrapeBatch(false, true)}
                 query={query}
+                selectedCount={selectedIds.size}
+                selectionMode={selectionMode}
                 seriesOptions={seriesOptions}
                 settings={settings}
                 studioOptions={studioOptions}
@@ -606,25 +763,29 @@ function App() {
                     )
                   ) : settings.view_mode === "grid" ? (
                     <CoverWall
+                      actions={movieActions}
                       loading={moviesLoading}
                       mode={settings.cover_mode}
                       movies={visibleMovies}
+                      onToggleSelect={toggleSelect}
                       scrollRef={scrollRef}
                       selectedId={selectedMovieId}
+                      selectedIds={selectedIds}
+                      selectionMode={selectionMode}
                       sizeIndex={coverSizeIndex}
-                      onOpen={openMovie}
-                      onPlay={(movie) => void playMovie(movie.id)}
                     />
                   ) : (
                     <MovieList
+                      actions={movieActions}
                       loading={moviesLoading}
                       mode={settings.cover_mode}
                       movies={visibleMovies}
+                      onToggleSelect={toggleSelect}
                       scrollRef={scrollRef}
                       selectedId={selectedMovieId}
+                      selectedIds={selectedIds}
+                      selectionMode={selectionMode}
                       sizeIndex={coverSizeIndex}
-                      onOpen={openMovie}
-                      onPlay={(movie) => void playMovie(movie.id)}
                     />
                   )}
                 </div>
@@ -647,18 +808,32 @@ function App() {
           onOpenChange={(open) => {
             if (!open) {
               setSelectedMovieId(null);
+              setEditIntent(false);
             }
           }}
           onPlay={(movie) => void playMovie(movie.id)}
-          onScrape={(movie, force) => void scrapeOne(movie, force)}
+          onScrape={(movie, force) => void scrapeOne(movie.id, movie.code, force)}
           onSaveMeta={saveMeta}
+          startEditing={editIntent}
           onToggleFavorite={(movie) => void toggleFavorite(movie.id, !movie.favorite)}
           onUploadCover={(kind) => void uploadCover(kind)}
         />
 
+        <DeleteMoviesDialog
+          busy={busyAction === "delete"}
+          movies={deleteTargets ?? []}
+          open={deleteTargets !== null}
+          onConfirm={() => void confirmDelete()}
+          onOpenChange={(open) => {
+            if (!open) {
+              setDeleteTargets(null);
+            }
+          }}
+        />
+
         <ScrapeCandidateDialog
           candidates={scrapeChoice?.candidates ?? []}
-          code={scrapeChoice?.movie.code ?? ""}
+          code={scrapeChoice?.code ?? ""}
           open={scrapeChoice !== null}
           onOpenChange={(open) => {
             if (!open) {
@@ -669,7 +844,7 @@ function App() {
             const choice = scrapeChoice;
             setScrapeChoice(null);
             if (choice) {
-              void scrapeOne(choice.movie, choice.force, candidate.url);
+              void scrapeOne(choice.movieId, choice.code, choice.force, candidate.url);
             }
           }}
         />

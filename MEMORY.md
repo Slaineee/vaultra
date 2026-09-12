@@ -42,6 +42,15 @@
 - **便携版（免安装）**：`npm run tauri build -- --no-bundle` 产出 `src-tauri/target/release/vaultra.exe`，连同 `使用说明.txt` 打包为 `dist-portable/Vaultra-0.4.0-portable.zip`（`dist-portable/` 已加入 .gitignore）。数据默认落在 exe 同级 `data\`，整包可拷贝/U 盘运行。当前版本号 0.4.0（package.json / Cargo.toml / tauri.conf.json 三处保持一致）。
 - 实机冒烟结果（release 便携版）：启动日志写入正常、`mica backdrop requested ok=true`（本机 Win11 生效）、`db self test: sqlite ok, schema_version=3`。
 
+### 第四轮实机反馈（2026-09-13，v0.5.0）
+
+1. **横版封面与工具栏"重叠"**：实测并非布局错位——1024px 宽时 header 高 196px、`paddingTop` 196.25、首行卡片 top 正好 196，是**紧贴**而非重叠；因为工具栏是半透明玻璃，卡片顶部（尤其"已看"徽标）贴着它就会读成被压住。修法：① 封面墙/列表顶部加 16px 间距；② 工具栏单独使用更密的 `--glass-tint-strong`（88%），侧栏仍保留 74% 的玻璃感，滚动时内容不会透过工具栏。
+2. **右键菜单**（封面墙与列表共用）：播放 / 刮削信息 / 修改信息 / 打开位置 / 查看封面（竖版・横版子菜单，缺图禁用）/ 删除（destructive 红色）。新增 shadcn `ContextMenu` 组件。
+3. **新增命令**：`open_movie_location`（资源管理器定位主文件）、`open_cover_file`（系统图片查看器打开原始封面）、`delete_movies`（批量删除）、`scrape_movies`（按选中批量刮削）。前两个走 `tauri-plugin-opener` 的 Rust API（`app.opener()`），不受 webview ACL 限制，无需新增权限。
+4. **删除语义**：只删库内记录（`store::delete_movie`，靠外键级联清掉 `movie_tags` / `movie_actors` / `files` 行）与 `data/covers` 里的封面 + 缩略图（`remove_cover_files` 先做路径校验）；**视频文件永不删除**，并且必须先过确认弹窗（删除按钮红色）。
+5. **批量选择**：工具栏「批量选择」→ 卡片点击变成勾选（选中环 + 圆形勾选框），选择条显示「已选 N 部 / 全选当前结果 / 清空选择 / 刮削信息 / 删除」，`Esc` 退出；切换影片库会自动退出并清空选择。批量刮削走 `scrape_movies`，与库级批量共用 `run_scrape_batch`（同样的限流、进度事件与错误收集）。
+6. **详情面板**新增 `startEditing` 属性：右键「修改信息」直接以编辑态打开 Sheet。
+
 ### 第三轮实机反馈修复（2026-09-13，v0.4.0）
 
 1. **「从视频抽帧生成封面」整条链路删除**：Rust 命令 `extract_movie_cover`、`generate_missing_covers`、`media::extract_cover`、`media::write_portrait_crop`，以及前端「从视频抽帧」「从视频补齐封面」入口和 `CoverGenerationStats` 类型全部移除。封面只有两个来源：刮削下载与手动上传；源站没有对应比例时保持空槽位 + 占位块。

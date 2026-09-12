@@ -6,9 +6,11 @@ import {
   ImageDown,
   LayoutGrid,
   Link2,
+  ListChecks,
   List,
   Search,
   Sparkles,
+  Trash2,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -59,8 +61,15 @@ type LibraryHeaderProps = {
   scrapeProgress: ScrapeProgress | null;
   scrapeBusy: boolean;
   pendingScrapeCount: number;
+  selectionMode: boolean;
+  selectedCount: number;
   onScrapeMissing: () => void;
   onScrapeAll: () => void;
+  onToggleSelectionMode: () => void;
+  onSelectAllVisible: () => void;
+  onClearSelection: () => void;
+  onScrapeSelected: () => void;
+  onDeleteSelected: () => void;
   onQueryChange: (value: string) => void;
   onGroupChange: (value: GroupFilter) => void;
   onSettingsChange: <K extends keyof UiSettings>(key: K, value: UiSettings[K]) => void;
@@ -86,8 +95,15 @@ export const LibraryHeader = forwardRef<HTMLElement, LibraryHeaderProps>(
       scrapeProgress,
       scrapeBusy,
       pendingScrapeCount,
+      selectionMode,
+      selectedCount,
       onScrapeMissing,
       onScrapeAll,
+      onToggleSelectionMode,
+      onSelectAllVisible,
+      onClearSelection,
+      onScrapeSelected,
+      onDeleteSelected,
       onQueryChange,
       onGroupChange,
       onSettingsChange,
@@ -349,7 +365,57 @@ export const LibraryHeader = forwardRef<HTMLElement, LibraryHeaderProps>(
             {formatCount(movieCount)}
             {movieCount !== totalCount ? ` / ${formatCount(totalCount)}` : ""} 部
           </span>
+
+          <Button
+            className={cn("gap-1.5", selectionMode && "bg-brand-soft ring-1 ring-primary/40")}
+            size="xs"
+            variant="ghost"
+            onClick={onToggleSelectionMode}
+          >
+            <ListChecks className="size-3.5" aria-hidden />
+            {selectionMode ? "退出批量选择" : "批量选择"}
+          </Button>
         </div>
+
+        {selectionMode ? (
+          <div className="flex flex-wrap items-center gap-2 border-t border-border/50 bg-brand-soft/50 px-6 py-2">
+            <span className="text-[13px] tabular-nums">
+              已选 <span className="font-semibold text-primary">{selectedCount}</span> 部
+            </span>
+            <Button size="xs" variant="ghost" onClick={onSelectAllVisible}>
+              全选当前结果
+            </Button>
+            <Button
+              disabled={selectedCount === 0}
+              size="xs"
+              variant="ghost"
+              onClick={onClearSelection}
+            >
+              清空选择
+            </Button>
+
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+              <Button
+                disabled={selectedCount === 0 || scrapeBusy}
+                size="sm"
+                variant="secondary"
+                onClick={onScrapeSelected}
+              >
+                <Sparkles className="size-4" aria-hidden />
+                {scrapeBusy ? "刮削中…" : "刮削信息"}
+              </Button>
+              <Button
+                disabled={selectedCount === 0}
+                size="sm"
+                variant="destructive"
+                onClick={onDeleteSelected}
+              >
+                <Trash2 className="size-4" aria-hidden />
+                删除
+              </Button>
+            </div>
+          </div>
+        ) : null}
 
         {progress ? (
           <div className="flex items-center gap-3 px-6 pb-3">

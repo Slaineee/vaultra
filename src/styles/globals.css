@@ -47,6 +47,11 @@
   --glass-blur: 20px;
   --glass-saturate: 112%;
   --glass-tint: color-mix(in srgb, #131820 74%, transparent);
+  /*
+   * The toolbar sits on top of scrolling cover art, so it uses a denser tint:
+   * content passing underneath must not read as if it overlaps the controls.
+   */
+  --glass-tint-strong: color-mix(in srgb, #131820 88%, transparent);
   --glass-border: color-mix(in srgb, #ffffff 12%, transparent);
   --glass-rim: color-mix(in srgb, #ffffff 16%, transparent);
   --glass-radius: 12px;
@@ -202,6 +207,10 @@
         backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
         -webkit-backdrop-filter: blur(var(--glass-blur))
           saturate(var(--glass-saturate));
+      }
+
+      .glass-toolbar {
+        background-color: var(--glass-tint-strong);
       }
     }
   }

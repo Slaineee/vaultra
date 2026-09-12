@@ -3,7 +3,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { CoverCard } from "@/components/app/cover-card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { COVER_MODES, clampCoverSize } from "@/lib/covers";
-import type { CoverMode, MovieSummary } from "@/lib/types";
+import type { CoverMode, MovieActions, MovieSummary } from "@/lib/types";
 
 const GAP = 16;
 /** `mt-2` plus the fixed caption block in `CoverCard`. */
@@ -16,8 +16,10 @@ type CoverWallProps = {
   loading: boolean;
   selectedId: number | null;
   scrollRef: React.RefObject<HTMLDivElement | null>;
-  onOpen: (movie: MovieSummary) => void;
-  onPlay: (movie: MovieSummary) => void;
+  actions: MovieActions;
+  selectionMode: boolean;
+  selectedIds: Set<number>;
+  onToggleSelect: (movie: MovieSummary) => void;
 };
 
 export function CoverWall({
@@ -27,8 +29,10 @@ export function CoverWall({
   loading,
   selectedId,
   scrollRef,
-  onOpen,
-  onPlay,
+  actions,
+  selectionMode,
+  selectedIds,
+  onToggleSelect,
 }: CoverWallProps) {
   const [width, setWidth] = useState(0);
   const observerRef = useRef<ResizeObserver | null>(null);
@@ -67,7 +71,7 @@ export function CoverWall({
   }, [virtualizer, rowHeight, columns]);
 
   return (
-    <div ref={containerRef} className="px-6 pb-8">
+    <div ref={containerRef} className="px-6 pt-4 pb-8">
       {loading && movies.length === 0 ? (
         <div
           className="grid gap-4"
@@ -99,11 +103,13 @@ export function CoverWall({
                 {rowMovies.map((movie) => (
                   <CoverCard
                     key={movie.id}
+                    actions={actions}
+                    checked={selectedIds.has(movie.id)}
                     mode={mode}
                     movie={movie}
+                    selectionMode={selectionMode}
                     selected={movie.id === selectedId}
-                    onOpen={onOpen}
-                    onPlay={onPlay}
+                    onToggleSelect={onToggleSelect}
                   />
                 ))}
               </div>
