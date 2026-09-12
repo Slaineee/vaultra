@@ -1,6 +1,5 @@
 import { forwardRef } from "react";
 import {
-  BarChart3,
   ChevronDown,
   FilePlus2,
   FolderSearch,
@@ -8,9 +7,8 @@ import {
   LayoutGrid,
   Link2,
   List,
-  Sparkles,
   Search,
-  Settings2,
+  Sparkles,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -34,20 +32,15 @@ import {
 import { Separator } from "@/components/ui/separator";
 import { Slider } from "@/components/ui/slider";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import {
-  COVER_MODES,
-  COVER_MODE_ORDER,
-  COVER_SIZE_LABELS,
-  clampCoverSize,
-} from "@/lib/covers";
+import { COVER_MODES, COVER_MODE_ORDER, COVER_SIZE_LABELS, clampCoverSize } from "@/lib/covers";
 import { formatCount } from "@/lib/format";
-import type { Library, ScanProgress, UiSettings } from "@/lib/types";
-import type { ScrapeProgress } from "@/lib/types";
+import type { Library, ScanProgress, ScrapeProgress, UiSettings } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
+export type GroupFilterKind = "all" | "series" | "maker" | "studio" | "actor";
+
 export type GroupFilter = {
-  kind: "all" | "series" | "studio";
+  kind: GroupFilterKind;
   value: string | null;
 };
 
@@ -59,12 +52,13 @@ type LibraryHeaderProps = {
   group: GroupFilter;
   seriesOptions: string[];
   studioOptions: string[];
+  makerOptions: string[];
+  actorOptions: string[];
   settings: UiSettings;
   progress: ScanProgress | null;
   scrapeProgress: ScrapeProgress | null;
   scrapeBusy: boolean;
   pendingScrapeCount: number;
-  onOpenScrapeSettings: () => void;
   onScrapeMissing: () => void;
   onScrapeAll: () => void;
   onQueryChange: (value: string) => void;
@@ -73,8 +67,6 @@ type LibraryHeaderProps = {
   onScan: () => void;
   onPickFiles: () => void;
   onManualPath: () => void;
-  onGenerateCovers: () => void;
-  onOpenStats: () => void;
 };
 
 export const LibraryHeader = forwardRef<HTMLElement, LibraryHeaderProps>(
@@ -87,12 +79,13 @@ export const LibraryHeader = forwardRef<HTMLElement, LibraryHeaderProps>(
       group,
       seriesOptions,
       studioOptions,
+      makerOptions,
+      actorOptions,
       settings,
       progress,
       scrapeProgress,
       scrapeBusy,
       pendingScrapeCount,
-      onOpenScrapeSettings,
       onScrapeMissing,
       onScrapeAll,
       onQueryChange,
@@ -101,15 +94,15 @@ export const LibraryHeader = forwardRef<HTMLElement, LibraryHeaderProps>(
       onScan,
       onPickFiles,
       onManualPath,
-      onGenerateCovers,
-      onOpenStats,
     },
     ref,
   ) {
     const mode = settings.cover_mode;
     const spec = COVER_MODES[mode];
     const sizeIndex = clampCoverSize(
-      mode === "portrait" ? settings.cover_size_portrait : settings.cover_size_landscape,
+      mode === "portrait"
+        ? settings.cover_size_portrait
+        : settings.cover_size_landscape,
     );
     const sizeKey = mode === "portrait" ? "cover_size_portrait" : "cover_size_landscape";
     const scanning = progress !== null && progress.phase !== "done";
@@ -118,22 +111,26 @@ export const LibraryHeader = forwardRef<HTMLElement, LibraryHeaderProps>(
         ? Math.round((progress.current / progress.total) * 100)
         : 0;
 
+    const filters: Array<{ kind: Exclude<GroupFilterKind, "all">; label: string; options: string[] }> = [
+      { kind: "series", label: "系列", options: seriesOptions },
+      { kind: "maker", label: "制作商", options: makerOptions },
+      { kind: "studio", label: "发行商", options: studioOptions },
+      { kind: "actor", label: "演员", options: actorOptions },
+    ];
+
     return (
-      <header
-        ref={ref}
-        className="glass-toolbar absolute inset-x-0 top-0 z-20"
-      >
-        <div className="flex items-end justify-between gap-4 px-6 pt-4 pb-2.5">
-          <div className="min-w-0">
-            <h1 className="font-display truncate text-[22px] leading-tight font-semibold tracking-tight xl:text-[26px]">
+      <header ref={ref} className="glass-toolbar absolute inset-x-0 top-0 z-20">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-6 pt-3.5 pb-2.5">
+          <div className="min-w-0 flex-1 basis-[220px]">
+            <h1 className="font-display truncate text-[19px] leading-tight font-semibold tracking-tight">
               {library.name}
             </h1>
-            <p className="mt-1 truncate text-xs text-muted-foreground">
-              {library.path} · {formatCount(totalCount)} 部影片
+            <p className="mt-1 truncate text-[11px] text-muted-foreground">
+              {library.path}
             </p>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
             <div className="relative">
               <Search
                 className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
@@ -141,7 +138,7 @@ export const LibraryHeader = forwardRef<HTMLElement, LibraryHeaderProps>(
               />
               <Input
                 aria-label="搜索番号或标题"
-                className="h-9 w-[220px] pr-8 pl-8 xl:w-[280px]"
+                className="h-8 w-[200px] pr-8 pl-8 xl:w-[260px]"
                 placeholder="搜索番号或标题"
                 value={query}
                 onChange={(event) => onQueryChange(event.currentTarget.value)}
@@ -159,14 +156,14 @@ export const LibraryHeader = forwardRef<HTMLElement, LibraryHeaderProps>(
               ) : null}
             </div>
 
-            <Button disabled={scanning} onClick={onScan}>
+            <Button disabled={scanning} size="sm" onClick={onScan}>
               <FolderSearch className="size-4" aria-hidden />
               {scanning ? "扫描中…" : "扫描文件夹"}
             </Button>
 
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="secondary">
+                <Button size="sm" variant="secondary">
                   <FilePlus2 className="size-4" aria-hidden />
                   添加视频
                   <ChevronDown className="size-3.5 opacity-60" aria-hidden />
@@ -181,23 +178,18 @@ export const LibraryHeader = forwardRef<HTMLElement, LibraryHeaderProps>(
                   <Link2 className="size-4" aria-hidden />
                   手动输入路径…
                 </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={onGenerateCovers}>
-                  <ImageDown className="size-4" aria-hidden />
-                  补齐缺失封面
-                </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
 
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button disabled={scrapeBusy} variant="secondary">
+                <Button disabled={scrapeBusy} size="sm" variant="secondary">
                   <Sparkles className="size-4" aria-hidden />
                   {scrapeBusy ? "刮削中…" : "刮削"}
                   <ChevronDown className="size-3.5 opacity-60" aria-hidden />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-60">
+              <DropdownMenuContent align="end" className="w-64">
                 <DropdownMenuItem
                   disabled={pendingScrapeCount === 0}
                   onSelect={onScrapeMissing}
@@ -209,31 +201,12 @@ export const LibraryHeader = forwardRef<HTMLElement, LibraryHeaderProps>(
                   <ImageDown className="size-4" aria-hidden />
                   全部重新刮削（覆盖）
                 </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={onOpenScrapeSettings}>
-                  <Settings2 className="size-4" aria-hidden />
-                  刮削设置…
-                </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  aria-label="资料库统计"
-                  size="icon"
-                  variant="ghost"
-                  onClick={onOpenStats}
-                >
-                  <BarChart3 className="size-4" aria-hidden />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>资料库统计</TooltipContent>
-            </Tooltip>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 px-6 pb-2.5">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-border/50 px-6 py-2">
           <ToggleGroup
             aria-label="封面比例"
             className="rounded-md border border-border p-0.5"
@@ -255,9 +228,6 @@ export const LibraryHeader = forwardRef<HTMLElement, LibraryHeaderProps>(
           </ToggleGroup>
 
           <div className="flex items-center gap-2">
-            <span className="hidden text-xs text-muted-foreground xl:inline">
-              封面尺寸
-            </span>
             <Slider
               aria-label="封面尺寸"
               className="w-20 xl:w-28"
@@ -267,7 +237,7 @@ export const LibraryHeader = forwardRef<HTMLElement, LibraryHeaderProps>(
               value={[sizeIndex]}
               onValueChange={([value]) => onSettingsChange(sizeKey, value ?? 0)}
             />
-            <span className="hidden w-[76px] text-xs whitespace-nowrap tabular-nums text-muted-foreground sm:block">
+            <span className="w-[68px] text-[11px] whitespace-nowrap tabular-nums text-muted-foreground">
               {COVER_SIZE_LABELS[sizeIndex]} · {spec.presets[sizeIndex]}px
             </span>
           </div>
@@ -301,7 +271,7 @@ export const LibraryHeader = forwardRef<HTMLElement, LibraryHeaderProps>(
               onSettingsChange("sort_key", value as UiSettings["sort_key"])
             }
           >
-            <SelectTrigger aria-label="排序" className="h-8 w-[132px]" size="sm">
+            <SelectTrigger aria-label="排序" className="h-8 w-[124px]" size="sm">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -313,7 +283,7 @@ export const LibraryHeader = forwardRef<HTMLElement, LibraryHeaderProps>(
 
           <Separator className="h-5" orientation="vertical" />
 
-          <div className="flex items-center gap-1">
+          <div className="flex min-w-0 items-center gap-1">
             <Button
               className={cn(group.kind === "all" && "bg-accent")}
               size="xs"
@@ -322,23 +292,28 @@ export const LibraryHeader = forwardRef<HTMLElement, LibraryHeaderProps>(
             >
               全部
             </Button>
-            {(["series", "studio"] as const).map((kind) => {
-              const label = kind === "series" ? "系列" : "发行商";
-              const options = kind === "series" ? seriesOptions : studioOptions;
+            {filters.map(({ kind, label, options }) => {
               const active = group.kind === kind;
               return (
                 <DropdownMenu key={kind}>
                   <DropdownMenuTrigger asChild>
-                    <Button size="xs" variant="ghost" className={cn(active && "bg-accent")}>
+                    <Button
+                      className={cn("max-w-[150px]", active && "bg-accent")}
+                      size="xs"
+                      variant="ghost"
+                    >
                       {active && group.value ? (
-                        <span className="max-w-[92px] truncate">{group.value}</span>
+                        <span className="truncate">{group.value}</span>
                       ) : (
                         label
                       )}
-                      <ChevronDown className="size-3 opacity-60" aria-hidden />
+                      <ChevronDown className="size-3 shrink-0 opacity-60" aria-hidden />
                     </Button>
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent align="start" className="max-h-72 w-52 overflow-y-auto">
+                  <DropdownMenuContent
+                    align="start"
+                    className="max-h-72 w-56 overflow-y-auto"
+                  >
                     <DropdownMenuLabel>{label}</DropdownMenuLabel>
                     <DropdownMenuSeparator />
                     {options.length === 0 ? (
@@ -370,7 +345,7 @@ export const LibraryHeader = forwardRef<HTMLElement, LibraryHeaderProps>(
             ) : null}
           </div>
 
-          <span className="ml-auto text-xs tabular-nums text-muted-foreground">
+          <span className="ml-auto text-[11px] tabular-nums text-muted-foreground">
             {formatCount(movieCount)}
             {movieCount !== totalCount ? ` / ${formatCount(totalCount)}` : ""} 部
           </span>

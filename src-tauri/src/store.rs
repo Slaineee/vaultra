@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS movies (
     series_id INTEGER,
     studio_id INTEGER,
     director TEXT,
+    maker TEXT,
     description TEXT,
     cover_portrait TEXT,
     cover_landscape TEXT,
@@ -35,7 +36,6 @@ CREATE TABLE IF NOT EXISTS movies (
     scraped_at TEXT,
     locked_fields TEXT,
     favorite INTEGER NOT NULL DEFAULT 0,
-    my_rating INTEGER,
     watched_at TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -153,7 +153,7 @@ CREATE INDEX IF NOT EXISTS idx_movie_actors_actor_id ON movie_actors(actor_id);
 CREATE INDEX IF NOT EXISTS idx_unmatched_files_library_id ON unmatched_files(library_id);
 "#;
 
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
 
 pub fn migrate(conn: &Connection) -> Result<()> {
     conn.execute_batch("PRAGMA foreign_keys = ON;")?;
@@ -165,9 +165,28 @@ pub fn migrate(conn: &Connection) -> Result<()> {
     if previous < 3 {
         migrate_to_v3(conn)?;
     }
+    if previous < 4 {
+        migrate_to_v4(conn)?;
+    }
     if previous != SCHEMA_VERSION {
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
+    Ok(())
+}
+
+/// v4 splits the scraped studio fields into a maker (製作商) and keeps the
+/// publisher in its own relation, and retires the personal rating the product
+/// no longer uses.
+fn migrate_to_v4(conn: &Connection) -> Result<()> {
+    if !column_exists(conn, "movies", "maker")? {
+        conn.execute_batch("ALTER TABLE movies ADD COLUMN maker TEXT;")?;
+    }
+    if column_exists(conn, "movies", "my_rating")? {
+        // Older SQLite builds cannot drop columns; keeping the empty column is
+        // harmless because nothing reads or writes it any more.
+        let _ = conn.execute_batch("ALTER TABLE movies DROP COLUMN my_rating;");
+    }
+    let _ = conn.execute_batch("DELETE FROM settings WHERE key = 'scrape_fallback';");
     Ok(())
 }
 
@@ -249,9 +268,10 @@ pub struct MovieSummary {
     pub cover_portrait: Option<String>,
     pub cover_landscape: Option<String>,
     pub created_at: String,
-    pub my_rating: Option<i64>,
     pub series: Option<String>,
     pub studio: Option<String>,
+    pub maker: Option<String>,
+    pub actors: Option<String>,
     pub scraped_at: Option<String>,
     pub scrape_error: Option<String>,
     pub file_count: i64,
@@ -276,13 +296,13 @@ pub struct MovieDetail {
     pub description: Option<String>,
     pub duration: Option<i64>,
     pub favorite: bool,
-    pub my_rating: Option<i64>,
     pub watched_at: Option<String>,
     pub cover_portrait: Option<String>,
     pub cover_landscape: Option<String>,
-    pub release_date: Option<String>,
     pub series: Option<String>,
     pub studio: Option<String>,
+    pub maker: Option<String>,
+    pub release_date: Option<String>,
     pub category: Option<String>,
     pub director: Option<String>,
     pub source: Option<String>,
@@ -299,11 +319,13 @@ pub struct ScrapedMeta<'a> {
     pub release_date: Option<&'a str>,
     pub duration_secs: Option<i64>,
     pub director: Option<&'a str>,
+    pub maker: Option<&'a str>,
     pub studio: Option<&'a str>,
     pub series: Option<&'a str>,
     pub genres: &'a [String],
     pub actors: &'a [String],
     pub cover_landscape: Option<&'a str>,
+    pub cover_portrait: Option<&'a str>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -369,7 +391,6 @@ pub struct UiSettings {
     pub view_mode: String,
     pub sort_key: String,
     pub scrape_source: String,
-    pub scrape_fallback: bool,
     pub scrape_base_javbus: String,
     pub scrape_base_javlibrary: String,
     pub scrape_proxy: String,
@@ -542,25 +563,14 @@ pub fn list_movies(
     conn: &Connection,
     library_id: Option<i64>,
 ) -> std::result::Result<Vec<MovieSummary>, String> {
-    query_movies(conn, library_id, false)
-}
-
-pub fn list_movies_missing_cover(
-    conn: &Connection,
-    library_id: Option<i64>,
-) -> std::result::Result<Vec<MovieSummary>, String> {
-    query_movies(conn, library_id, true)
+    query_movies(conn, library_id)
 }
 
 fn query_movies(
     conn: &Connection,
     library_id: Option<i64>,
-    only_missing_landscape_cover: bool,
 ) -> std::result::Result<Vec<MovieSummary>, String> {
     let mut conditions = Vec::new();
-    if only_missing_landscape_cover {
-        conditions.push("(m.cover_landscape IS NULL OR m.cover_landscape = '')");
-    }
     if library_id.is_some() {
         conditions.push(
             "EXISTS (SELECT 1 FROM files f2 WHERE f2.movie_id = m.id AND f2.library_id = ?1)",
@@ -574,8 +584,12 @@ fn query_movies(
     let sql = format!(
         "SELECT m.id, m.code, m.title, m.duration, m.favorite,
                 m.watched_at, m.cover_portrait, m.cover_landscape,
-                m.created_at, m.my_rating, s.name, st.name,
-                m.scraped_at, m.scrape_error, COUNT(f.id)
+                m.created_at, s.name, st.name, m.maker,
+                m.scraped_at, m.scrape_error, COUNT(f.id),
+                (SELECT GROUP_CONCAT(a.name, ', ')
+                   FROM movie_actors ma
+                   JOIN actors a ON a.id = ma.actor_id
+                  WHERE ma.movie_id = m.id)
          FROM movies m
          LEFT JOIN series s ON s.id = m.series_id
          LEFT JOIN studios st ON st.id = m.studio_id
@@ -607,12 +621,13 @@ fn map_movie_summary(row: &rusqlite::Row<'_>) -> Result<MovieSummary> {
         cover_portrait: row.get(6)?,
         cover_landscape: row.get(7)?,
         created_at: row.get(8)?,
-        my_rating: row.get(9)?,
-        series: row.get(10)?,
-        studio: row.get(11)?,
+        series: row.get(9)?,
+        studio: row.get(10)?,
+        maker: row.get(11)?,
         scraped_at: row.get(12)?,
         scrape_error: row.get(13)?,
         file_count: row.get(14)?,
+        actors: row.get(15)?,
     })
 }
 
@@ -714,8 +729,8 @@ pub fn get_movie_files(
 pub fn get_movie(conn: &Connection, movie_id: i64) -> std::result::Result<MovieDetail, String> {
     conn.query_row(
         "SELECT m.id, m.code, m.title, m.description, m.duration, m.favorite,
-                m.my_rating, m.watched_at, m.cover_portrait, m.cover_landscape,
-                m.release_date, s.name, st.name,
+                m.watched_at, m.cover_portrait, m.cover_landscape,
+                s.name, st.name, m.maker, m.release_date,
                 (SELECT GROUP_CONCAT(t.name, ', ')
                    FROM movie_tags mt
                    JOIN tags t ON t.id = mt.tag_id
@@ -738,13 +753,13 @@ pub fn get_movie(conn: &Connection, movie_id: i64) -> std::result::Result<MovieD
                 description: row.get(3)?,
                 duration: row.get(4)?,
                 favorite: row.get::<_, i64>(5)? != 0,
-                my_rating: row.get(6)?,
-                watched_at: row.get(7)?,
-                cover_portrait: row.get(8)?,
-                cover_landscape: row.get(9)?,
-                release_date: row.get(10)?,
-                series: row.get(11)?,
-                studio: row.get(12)?,
+                watched_at: row.get(6)?,
+                cover_portrait: row.get(7)?,
+                cover_landscape: row.get(8)?,
+                series: row.get(9)?,
+                studio: row.get(10)?,
+                maker: row.get(11)?,
+                release_date: row.get(12)?,
                 category: row.get(13)?,
                 director: row.get(14)?,
                 source: row.get(15)?,
@@ -799,7 +814,7 @@ pub fn set_movie_cover(
 ///
 /// Text arguments follow the same contract: `None` leaves the column untouched,
 /// `Some("")` clears it and `Some(value)` stores the trimmed value.
-/// `duration` and `my_rating` are always written, so `None` clears them.
+/// `duration` is always written, so `None` clears it.
 #[allow(clippy::too_many_arguments)]
 pub fn update_movie_meta(
     conn: &Connection,
@@ -812,7 +827,9 @@ pub fn update_movie_meta(
     studio: Option<&str>,
     release_date: Option<&str>,
     duration: Option<i64>,
-    my_rating: Option<i64>,
+    director: Option<&str>,
+    maker: Option<&str>,
+    actors: Option<&str>,
 ) -> std::result::Result<(), String> {
     let exists: Option<i64> = conn
         .query_row("SELECT id FROM movies WHERE id = ?1", [movie_id], |row| {
@@ -850,6 +867,8 @@ pub fn update_movie_meta(
     apply_optional_text(conn, movie_id, "title", title)?;
     apply_optional_text(conn, movie_id, "description", description)?;
     apply_optional_text(conn, movie_id, "release_date", release_date)?;
+    apply_optional_text(conn, movie_id, "director", director)?;
+    apply_optional_text(conn, movie_id, "maker", maker)?;
 
     if let Some(raw_series) = series {
         let series_id = upsert_named(conn, "series", raw_series)?;
@@ -862,10 +881,13 @@ pub fn update_movie_meta(
     if let Some(raw_category) = category {
         set_movie_category(conn, movie_id, raw_category)?;
     }
+    if let Some(raw_actors) = actors {
+        set_movie_actors(conn, movie_id, raw_actors)?;
+    }
 
     conn.execute(
-        "UPDATE movies SET duration = ?2, my_rating = ?3 WHERE id = ?1",
-        params![movie_id, duration, my_rating],
+        "UPDATE movies SET duration = ?2 WHERE id = ?1",
+        params![movie_id, duration],
     )
     .map_err(|error| error.to_string())?;
     Ok(())
@@ -966,13 +988,42 @@ fn set_movie_category(
     Ok(())
 }
 
+/// Replace the cast list with the names typed in the detail panel.
+///
+/// `actors` has no unique constraint on `name`, so the shared `upsert_named`
+/// helper is used instead of an `ON CONFLICT` clause.
+fn set_movie_actors(
+    conn: &Connection,
+    movie_id: i64,
+    raw: &str,
+) -> std::result::Result<(), String> {
+    conn.execute("DELETE FROM movie_actors WHERE movie_id = ?1", [movie_id])
+        .map_err(|error| error.to_string())?;
+
+    for name in raw
+        .split([',', '，', '、', ';', '；'])
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        let Some(actor_id) = upsert_named(conn, "actors", name)? else {
+            continue;
+        };
+        conn.execute(
+            "INSERT OR IGNORE INTO movie_actors (movie_id, actor_id) VALUES (?1, ?2)",
+            params![movie_id, actor_id],
+        )
+        .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
 const ENUM_SETTING_VALUES: [(&str, &[&str]); 6] = [
     ("cover_mode", &["portrait", "landscape"]),
     ("cover_size_portrait", &["0", "1", "2", "3"]),
     ("cover_size_landscape", &["0", "1", "2", "3"]),
     ("view_mode", &["grid", "list"]),
     ("sort_key", &["added", "code", "title"]),
-    ("scrape_source", &["javbus", "javlibrary", "auto"]),
+    ("scrape_source", &["javbus", "javlibrary"]),
 ];
 
 const NUMBER_SETTING_RANGES: [(&str, i64, i64); 3] = [
@@ -981,7 +1032,6 @@ const NUMBER_SETTING_RANGES: [(&str, i64, i64); 3] = [
     ("scrape_timeout_secs", 5, 120),
 ];
 
-const BOOLEAN_SETTINGS: [&str; 1] = ["scrape_fallback"];
 const TEXT_SETTINGS: [&str; 3] = [
     "scrape_proxy",
     "scrape_base_javbus",
@@ -1027,9 +1077,6 @@ pub fn get_ui_settings(conn: &Connection) -> std::result::Result<UiSettings, Str
         view_mode: lookup("view_mode").unwrap_or_else(|| "grid".to_string()),
         sort_key: lookup("sort_key").unwrap_or_else(|| "added".to_string()),
         scrape_source: lookup("scrape_source").unwrap_or_else(|| "javbus".to_string()),
-        scrape_fallback: lookup("scrape_fallback")
-            .map(|value| value == "1")
-            .unwrap_or(true),
         scrape_base_javbus: text("scrape_base_javbus", "https://www.javbus.com"),
         scrape_base_javlibrary: text("scrape_base_javlibrary", "https://www.javlibrary.com"),
         scrape_proxy: lookup("scrape_proxy").unwrap_or_default(),
@@ -1058,10 +1105,6 @@ pub fn set_ui_setting(
             .map_err(|_| format!("设置项 {key} 需要整数"))?;
         if parsed < *min || parsed > *max {
             return Err(format!("设置项 {key} 需在 {min}-{max} 之间"));
-        }
-    } else if BOOLEAN_SETTINGS.contains(&key) {
-        if !matches!(value, "0" | "1") {
-            return Err(format!("设置项 {key} 只能是 0 或 1"));
         }
     } else if TEXT_SETTINGS.contains(&key) {
         let trimmed = value.trim();
@@ -1143,6 +1186,8 @@ pub fn mark_scrape_failure(
 }
 
 /// Movies worth scraping: everything in the library, or only never-scraped ones.
+/// "Missing" also covers a movie whose last scrape failed or that still has an
+/// empty title/cover slot, so a batch run can repair an incomplete library.
 pub fn list_scrape_targets(
     conn: &Connection,
     library_id: Option<i64>,
@@ -1155,7 +1200,15 @@ pub fn list_scrape_targets(
               WHERE (?1 IS NULL OR EXISTS (
                         SELECT 1 FROM files f
                          WHERE f.movie_id = m.id AND f.library_id = ?1))
-                AND (?2 = 0 OR m.scraped_at IS NULL)
+                AND (?2 = 0
+                     OR m.scraped_at IS NULL
+                     OR m.scrape_error IS NOT NULL
+                     OR m.title IS NULL
+                     OR m.title = ''
+                     OR m.cover_landscape IS NULL
+                     OR m.cover_landscape = ''
+                     OR m.cover_portrait IS NULL
+                     OR m.cover_portrait = '')
               ORDER BY m.created_at DESC, m.id DESC",
         )
         .map_err(|error| error.to_string())?;
@@ -1367,6 +1420,15 @@ pub fn apply_scraped_metadata(
         "导演",
         &mut summary,
     )?;
+    fill_text_column(
+        conn,
+        movie_id,
+        "maker",
+        meta.maker,
+        force,
+        "制作商",
+        &mut summary,
+    )?;
     fill_number_column(
         conn,
         movie_id,
@@ -1420,23 +1482,29 @@ pub fn apply_scraped_metadata(
         &mut summary,
     )?;
 
-    if let Some(cover) = meta
-        .cover_landscape
-        .filter(|value| !value.trim().is_empty())
-    {
+    for (kind, cover, label) in [
+        (CoverKind::Portrait, meta.cover_portrait, "竖版封面"),
+        (CoverKind::Landscape, meta.cover_landscape, "横版封面"),
+    ] {
+        let Some(cover) = cover.filter(|value| !value.trim().is_empty()) else {
+            continue;
+        };
         let needs_cover: i64 = conn
             .query_row(
-                "SELECT CASE WHEN ?2 = 1 OR cover_landscape IS NULL OR cover_landscape = '' THEN 1 ELSE 0 END
-                   FROM movies WHERE id = ?1",
+                &format!(
+                    "SELECT CASE WHEN ?2 = 1 OR {column} IS NULL OR {column} = '' THEN 1 ELSE 0 END
+                       FROM movies WHERE id = ?1",
+                    column = kind.column()
+                ),
                 params![movie_id, force as i64],
                 |row| row.get(0),
             )
             .map_err(|error| error.to_string())?;
         if needs_cover == 1 {
-            set_movie_cover(conn, movie_id, CoverKind::Landscape, Some(cover))?;
-            summary.filled.push("横版封面".to_string());
+            set_movie_cover(conn, movie_id, kind, Some(cover))?;
+            summary.filled.push(label.to_string());
         } else {
-            summary.skipped.push("横版封面·已有内容".to_string());
+            summary.skipped.push(format!("{label}·已有内容"));
         }
     }
 
@@ -1719,25 +1787,6 @@ mod tests {
     }
 
     #[test]
-    fn lists_movies_missing_cover() {
-        let conn = Connection::open_in_memory().unwrap();
-        migrate(&conn).unwrap();
-        let (with_cover_id, _) = ensure_movie(&conn, "ABC-123").unwrap();
-        ensure_movie(&conn, "DEF-456").unwrap();
-        set_movie_cover(
-            &conn,
-            with_cover_id,
-            CoverKind::Landscape,
-            Some("covers/abc-123_landscape.jpg"),
-        )
-        .unwrap();
-
-        let missing = list_movies_missing_cover(&conn, None).unwrap();
-        assert_eq!(missing.len(), 1);
-        assert_eq!(missing[0].code, "DEF-456");
-    }
-
-    #[test]
     fn reports_import_progress() {
         use crate::scanner::VideoCode;
 
@@ -1873,9 +1922,11 @@ mod tests {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 3);
+        assert_eq!(version, 4);
         assert!(!column_exists(&conn, "movies", "cover").unwrap());
         assert!(column_exists(&conn, "movies", "scrape_error").unwrap());
+        assert!(column_exists(&conn, "movies", "maker").unwrap());
+        assert!(!column_exists(&conn, "movies", "my_rating").unwrap());
 
         let movies = list_movies(&conn, None).unwrap();
         assert_eq!(movies.len(), 1);
@@ -1894,6 +1945,34 @@ mod tests {
     fn stores_and_validates_ui_settings() {
         let conn = Connection::open_in_memory().unwrap();
         migrate(&conn).unwrap();
+
+        // A "missing metadata" batch must also repair movies that were scraped
+        // before but never got a title or both covers.
+        let (complete, _) = ensure_movie(&conn, "AAA-001").unwrap();
+        let (no_cover, _) = ensure_movie(&conn, "BBB-002").unwrap();
+        ensure_movie(&conn, "CCC-003").unwrap();
+        conn.execute(
+            "UPDATE movies
+                SET title = '标题', scraped_at = CURRENT_TIMESTAMP,
+                    cover_landscape = 'covers/aaa-001_landscape.jpg',
+                    cover_portrait = 'covers/aaa-001_portrait.jpg'
+              WHERE id = ?1",
+            [complete],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE movies SET title = '标题', scraped_at = CURRENT_TIMESTAMP WHERE id = ?1",
+            [no_cover],
+        )
+        .unwrap();
+
+        let everything = list_scrape_targets(&conn, None, false).unwrap();
+        assert_eq!(everything.len(), 3);
+        let missing = list_scrape_targets(&conn, None, true).unwrap();
+        let codes: Vec<&str> = missing.iter().map(|target| target.code.as_str()).collect();
+        assert!(codes.contains(&"BBB-002"), "cover-less movie is missing");
+        assert!(codes.contains(&"CCC-003"), "never-scraped movie is missing");
+        assert!(!codes.contains(&"AAA-001"), "complete movie is skipped");
 
         let defaults = get_ui_settings(&conn).unwrap();
         assert_eq!(defaults.cover_mode, "portrait");
@@ -1915,6 +1994,11 @@ mod tests {
         assert!(set_ui_setting(&conn, "cover_mode", "square").is_err());
         assert!(set_ui_setting(&conn, "cover_size_portrait", "9").is_err());
         assert!(set_ui_setting(&conn, "unknown_key", "value").is_err());
+        // The scrape source is exactly one of the two providers.
+        set_ui_setting(&conn, "scrape_source", "javlibrary").unwrap();
+        assert_eq!(get_ui_settings(&conn).unwrap().scrape_source, "javlibrary");
+        assert!(set_ui_setting(&conn, "scrape_source", "auto").is_err());
+        assert!(set_ui_setting(&conn, "scrape_fallback", "1").is_err());
     }
 
     #[test]
@@ -1947,7 +2031,6 @@ mod tests {
             summary.cover_landscape.as_deref(),
             Some("covers/abc-123_landscape.jpg")
         );
-        assert!(summary.my_rating.is_none());
         assert!(!summary.created_at.is_empty());
 
         set_movie_cover(&conn, movie_id, CoverKind::Portrait, None).unwrap();
@@ -1970,10 +2053,12 @@ mod tests {
             Some("简介"),
             Some("标签A, 标签B"),
             Some("系列X"),
-            Some("片商Y"),
+            Some("发行商Y"),
             Some("2024-05-01"),
             Some(5400),
-            Some(9),
+            Some("导演Z"),
+            Some("制作商M"),
+            Some("演员甲, 演员乙"),
         )
         .unwrap();
 
@@ -1983,10 +2068,13 @@ mod tests {
         assert_eq!(movie.description.as_deref(), Some("简介"));
         assert_eq!(movie.category.as_deref(), Some("标签A, 标签B"));
         assert_eq!(movie.series.as_deref(), Some("系列X"));
-        assert_eq!(movie.studio.as_deref(), Some("片商Y"));
+        assert_eq!(movie.studio.as_deref(), Some("发行商Y"));
+        assert_eq!(movie.director.as_deref(), Some("导演Z"));
+        assert_eq!(movie.maker.as_deref(), Some("制作商M"));
         assert_eq!(movie.release_date.as_deref(), Some("2024-05-01"));
         assert_eq!(movie.duration, Some(5400));
-        assert_eq!(movie.my_rating, Some(9));
+        let actors = movie.actors.clone().unwrap_or_default();
+        assert!(actors.contains("演员甲") && actors.contains("演员乙"));
 
         // Empty strings clear text fields; untouched fields keep their value.
         update_movie_meta(
@@ -2000,7 +2088,9 @@ mod tests {
             None,
             None,
             None,
-            None,
+            Some(""),
+            Some(""),
+            Some(""),
         )
         .unwrap();
 
@@ -2008,9 +2098,11 @@ mod tests {
         assert_eq!(cleared.title, None);
         assert_eq!(cleared.category, None);
         assert_eq!(cleared.series, None);
-        assert_eq!(cleared.studio.as_deref(), Some("片商Y"));
+        assert_eq!(cleared.studio.as_deref(), Some("发行商Y"));
+        assert_eq!(cleared.director, None);
+        assert_eq!(cleared.maker, None);
+        assert_eq!(cleared.actors, None);
         assert_eq!(cleared.duration, None);
-        assert_eq!(cleared.my_rating, None);
 
         // Codes stay unique and non-empty.
         let (other_id, _) = ensure_movie(&conn, "DEF-456").unwrap();
@@ -2019,6 +2111,8 @@ mod tests {
             other_id,
             None,
             Some("ABC-124"),
+            None,
+            None,
             None,
             None,
             None,
@@ -2040,6 +2134,8 @@ mod tests {
             None,
             None,
             None,
+            None,
+            None,
         )
         .is_err());
 
@@ -2050,6 +2146,7 @@ mod tests {
             .find(|movie| movie.id == movie_id)
             .unwrap();
         assert_eq!(summary.code, "ABC-124");
-        assert_eq!(summary.studio.as_deref(), Some("片商Y"));
+        assert_eq!(summary.studio.as_deref(), Some("发行商Y"));
+        assert_eq!(summary.maker.as_deref(), None);
     }
 }

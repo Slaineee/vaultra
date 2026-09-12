@@ -10,8 +10,8 @@ import { LibraryHeader, type GroupFilter } from "@/components/app/library-header
 import { ManualPathDialog } from "@/components/app/manual-path-dialog";
 import { MovieDetailSheet } from "@/components/app/movie-detail-sheet";
 import { MovieList } from "@/components/app/movie-list";
-import { ScrapeDialog } from "@/components/app/scrape-dialog";
-import { StatsDialog } from "@/components/app/stats-dialog";
+import { ScrapeCandidateDialog } from "@/components/app/scrape-candidate-dialog";
+import { SettingsDialog } from "@/components/app/settings-dialog";
 import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -27,11 +27,11 @@ import { clampCoverSize } from "@/lib/covers";
 import { pickCoverImage, pickVideoFiles } from "@/lib/pickers";
 import type {
   CoverKind,
-  LibraryStats,
   MovieDetail,
   MovieFile,
   MovieMetaInput,
   MovieSummary,
+  ScrapeCandidate,
   UiSettings,
 } from "@/lib/types";
 
@@ -117,13 +117,16 @@ function App() {
   const [files, setFiles] = useState<MovieFile[]>([]);
   const [detailLoading, setDetailLoading] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
-  const [statsOpen, setStatsOpen] = useState(false);
-  const [stats, setStats] = useState<LibraryStats | null>(null);
-  const [statsLoading, setStatsLoading] = useState(false);
   const [libraryDialogOpen, setLibraryDialogOpen] = useState(false);
   const [manualDialogOpen, setManualDialogOpen] = useState(false);
-  const [scrapeDialogOpen, setScrapeDialogOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [scrapeBusy, setScrapeBusy] = useState(false);
+  /** Set when several works share the code and the user has to choose one. */
+  const [scrapeChoice, setScrapeChoice] = useState<{
+    movie: MovieDetail;
+    force: boolean;
+    candidates: ScrapeCandidate[];
+  } | null>(null);
   const [logPath, setLogPath] = useState<string | null>(null);
   const [headerRef, headerHeight] = useElementHeight<HTMLElement>();
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -161,6 +164,22 @@ function App() {
     () => uniqueValues(movies.map((movie) => movie.studio)),
     [movies],
   );
+  const makerOptions = useMemo(
+    () => uniqueValues(movies.map((movie) => movie.maker)),
+    [movies],
+  );
+  const actorOptions = useMemo(
+    () =>
+      uniqueValues(
+        movies.flatMap((movie) =>
+          (movie.actors ?? "")
+            .split(/[,，、]/)
+            .map((name) => name.trim())
+            .filter(Boolean),
+        ),
+      ),
+    [movies],
+  );
 
   const visibleMovies = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -169,11 +188,24 @@ function App() {
         !needle ||
         movie.code.toLowerCase().includes(needle) ||
         (movie.title ?? "").toLowerCase().includes(needle);
-      const matchesGroup =
-        group.kind === "all" ||
-        (group.kind === "series"
-          ? movie.series === group.value
-          : movie.studio === group.value);
+      const matchesGroup = (() => {
+        if (group.kind === "all") {
+          return true;
+        }
+        if (group.kind === "actor") {
+          return (movie.actors ?? "")
+            .split(/[,，、]/)
+            .map((name) => name.trim())
+            .includes(group.value ?? "");
+        }
+        const field =
+          group.kind === "series"
+            ? movie.series
+            : group.kind === "maker"
+              ? movie.maker
+              : movie.studio;
+        return field === group.value;
+      })();
       return matchesQuery && matchesGroup;
     });
 
@@ -320,34 +352,6 @@ function App() {
     }
   }, [addPaths]);
 
-  const generateCovers = useCallback(async () => {
-    setBusyAction("covers");
-    try {
-      const result = await api.generateMissingCovers(selectedId);
-      const firstError = result.errors[0] ? `；${result.errors[0]}` : "";
-      toast.success(
-        `封面补齐完成：新封面 ${result.generated}，缩略图 ${result.thumbs_generated}，失败 ${result.failed}${firstError}`,
-      );
-      await refreshMovies();
-    } catch (error) {
-      toast.error(`补齐封面失败：${error}`);
-    } finally {
-      setBusyAction(null);
-    }
-  }, [refreshMovies, selectedId]);
-
-  const openStats = useCallback(async () => {
-    setStatsOpen(true);
-    setStatsLoading(true);
-    try {
-      setStats(await api.getLibraryStats(selectedId));
-    } catch (error) {
-      toast.error(`读取统计失败：${error}`);
-    } finally {
-      setStatsLoading(false);
-    }
-  }, [selectedId]);
-
   const toggleFavorite = useCallback(
     async (movieId: number, favorite: boolean) => {
       try {
@@ -429,22 +433,6 @@ function App() {
     [detail, loadDetail, refreshMovies],
   );
 
-  const extractCover = useCallback(
-    async (movie: MovieDetail) => {
-      setBusyAction("extract");
-      try {
-        await api.extractMovieCover(movie.id);
-        toast.success("已从视频抽取横版封面。");
-        await Promise.all([refreshMovies(), loadDetail(movie.id)]);
-      } catch (error) {
-        toast.error(`生成封面失败：${error}`);
-      } finally {
-        setBusyAction(null);
-      }
-    },
-    [loadDetail, refreshMovies],
-  );
-
   const createLibraryAndSelect = useCallback(
     async (name: string, path: string) => {
       setBusyAction("library");
@@ -462,15 +450,30 @@ function App() {
   );
 
   const pendingScrapeCount = useMemo(
-    () => movies.filter((movie) => !movie.scraped_at).length,
+    () =>
+      movies.filter(
+        (movie) =>
+          !movie.scraped_at ||
+          Boolean(movie.scrape_error) ||
+          !movie.title?.trim() ||
+          !movie.cover_portrait ||
+          !movie.cover_landscape,
+      ).length,
     [movies],
   );
 
   const scrapeOne = useCallback(
-    async (movie: MovieDetail, force: boolean) => {
+    async (movie: MovieDetail, force: boolean, candidateUrl?: string | null) => {
       setScrapeBusy(true);
       try {
-        const outcome = await api.scrapeMovie(movie.id, force);
+        const outcome = await api.scrapeMovie(movie.id, force, candidateUrl);
+        if (outcome.candidates.length > 0) {
+          // The source knows several works with this code: ask instead of
+          // guessing which one the user meant.
+          setScrapeChoice({ movie, force, candidates: outcome.candidates });
+          return;
+        }
+        setScrapeChoice(null);
         const filled =
           outcome.filled.length > 0
             ? `填充 ${outcome.filled.join("、")}`
@@ -497,7 +500,6 @@ function App() {
       if (selectedId === null) {
         return;
       }
-      setScrapeDialogOpen(false);
       setScrapeBusy(true);
       try {
         const stats = await api.scrapeLibrary(selectedId, onlyMissing, force);
@@ -541,6 +543,7 @@ function App() {
           libraries={libraries}
           selectedId={selectedId}
           onCreate={() => setLibraryDialogOpen(true)}
+          onOpenSettings={() => setSettingsOpen(true)}
           onSelect={setSelectedId}
         />
 
@@ -549,13 +552,13 @@ function App() {
             <div className="relative min-h-0 flex-1">
               <LibraryHeader
                 ref={headerRef}
+                actorOptions={actorOptions}
                 group={group}
                 library={selected}
+                makerOptions={makerOptions}
                 movieCount={visibleMovies.length}
-                onGenerateCovers={() => void generateCovers()}
                 onGroupChange={setGroup}
                 onManualPath={() => setManualDialogOpen(true)}
-                onOpenStats={() => void openStats()}
                 onPickFiles={() => void pickFiles()}
                 onQueryChange={setQuery}
                 onScan={() => void scanLibrary()}
@@ -564,7 +567,6 @@ function App() {
                 scrapeProgress={scrapeProgress}
                 scrapeBusy={scrapeBusy}
                 pendingScrapeCount={pendingScrapeCount}
-                onOpenScrapeSettings={() => setScrapeDialogOpen(true)}
                 onScrapeMissing={() => void scrapeBatch(true, false)}
                 onScrapeAll={() => void scrapeBatch(false, true)}
                 query={query}
@@ -642,7 +644,6 @@ function App() {
           loading={detailLoading}
           open={selectedMovieId !== null}
           onClearCover={(kind) => void clearCover(kind)}
-          onExtractCover={(movie) => void extractCover(movie)}
           onOpenChange={(open) => {
             if (!open) {
               setSelectedMovieId(null);
@@ -655,20 +656,30 @@ function App() {
           onUploadCover={(kind) => void uploadCover(kind)}
         />
 
-        <StatsDialog
-          loading={statsLoading}
-          open={statsOpen}
-          stats={stats}
-          onOpenChange={setStatsOpen}
+        <ScrapeCandidateDialog
+          candidates={scrapeChoice?.candidates ?? []}
+          code={scrapeChoice?.movie.code ?? ""}
+          open={scrapeChoice !== null}
+          onOpenChange={(open) => {
+            if (!open) {
+              setScrapeChoice(null);
+            }
+          }}
+          onPick={(candidate) => {
+            const choice = scrapeChoice;
+            setScrapeChoice(null);
+            if (choice) {
+              void scrapeOne(choice.movie, choice.force, candidate.url);
+            }
+          }}
         />
 
-        <ScrapeDialog
+        <SettingsDialog
           busy={scrapeBusy}
           logPath={logPath}
-          open={scrapeDialogOpen}
-          pendingCount={pendingScrapeCount}
+          open={settingsOpen}
           settings={settings}
-          onOpenChange={setScrapeDialogOpen}
+          onOpenChange={setSettingsOpen}
           onOpenLogFolder={() => {
             void api
               .openLogFolder()
@@ -676,8 +687,6 @@ function App() {
               .catch((error) => toast.error(`打开日志目录失败：${error}`));
           }}
           onSave={saveScrapeSettings}
-          onScrapeAll={() => void scrapeBatch(false, true)}
-          onScrapeMissing={() => void scrapeBatch(true, false)}
         />
 
         <LibraryDialog

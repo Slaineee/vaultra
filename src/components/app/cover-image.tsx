@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ImageOff } from "lucide-react";
+import { api } from "@/lib/api";
 import { imageSrc, thumbPathFor } from "@/lib/covers";
 import { cn } from "@/lib/utils";
 
@@ -9,26 +10,37 @@ type CoverImageProps = {
   className?: string;
 };
 
+/** Demo covers and remote previews are already usable URLs. */
 function isExternal(path: string) {
   return path.startsWith("data:") || path.startsWith("http");
 }
 
+type Stage = "thumb" | "original" | "inline";
+
+function stageUrl(path: string, stage: Stage): string {
+  if (isExternal(path)) {
+    return imageSrc(path);
+  }
+  return stage === "thumb" ? imageSrc(thumbPathFor(path)) : imageSrc(path);
+}
+
 /**
- * Cover with a graceful chain: wall thumbnail, original file, placeholder.
+ * Cover with a graceful chain: wall thumbnail → original file → inline data
+ * URL served by the backend. The last step exists so a cover still renders
+ * when the asset protocol cannot serve the file; every step is logged.
+ *
  * A missing cover never borrows the other aspect ratio.
  */
 export function CoverImage({ path, code, className }: CoverImageProps) {
   const [source, setSource] = useState<string | null>(null);
-  const [usingOriginal, setUsingOriginal] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [stage, setStage] = useState<Stage>("thumb");
 
   useEffect(() => {
-    setSource(path ? imageSrc(isExternal(path) ? path : thumbPathFor(path)) : null);
-    setUsingOriginal(false);
-    setFailed(false);
+    setStage("thumb");
+    setSource(path ? stageUrl(path, "thumb") : null);
   }, [path]);
 
-  if (!path || !source || failed) {
+  if (!path || !source) {
     return (
       <div
         className={cn(
@@ -53,12 +65,27 @@ export function CoverImage({ path, code, className }: CoverImageProps) {
       decoding="async"
       className={cn("h-full w-full object-cover", className)}
       onError={() => {
-        if (!usingOriginal && !isExternal(path)) {
-          setUsingOriginal(true);
-          setSource(imageSrc(path));
+        if (isExternal(path)) {
+          setSource(null);
           return;
         }
-        setFailed(true);
+        if (stage === "thumb") {
+          setStage("original");
+          setSource(stageUrl(path, "original"));
+          return;
+        }
+        if (stage === "original") {
+          setStage("inline");
+          void api
+            .coverDataUrl(path)
+            .then((url) => setSource(url))
+            .catch((error) => {
+              void api.logFrontend("warn", `cover unreadable path=${path} error=${error}`);
+              setSource(null);
+            });
+          return;
+        }
+        setSource(null);
       }}
     />
   );

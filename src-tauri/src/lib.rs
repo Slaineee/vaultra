@@ -5,11 +5,12 @@ mod scanner;
 mod scraper;
 mod store;
 
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 #[cfg(target_os = "windows")]
 use tauri::window::{Effect, EffectsBuilder};
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
 
 /// Windows file names cannot contain these characters.
 fn sanitize_file_stem(value: &str) -> String {
@@ -39,12 +40,89 @@ fn thumbnail_file_name(cover_path: &str) -> Option<String> {
     Some(format!("{stem}.jpg"))
 }
 
-#[derive(serde::Serialize)]
-struct CoverGenerationStats {
-    generated: usize,
-    thumbs_generated: usize,
-    failed: usize,
-    errors: Vec<String>,
+/// Every file a cover owns: the cover itself plus its wall thumbnail.
+fn cover_files(cover_path: &str) -> Vec<PathBuf> {
+    let mut files = vec![PathBuf::from(cover_path)];
+    if let (Some(name), Some(directory)) = (
+        thumbnail_file_name(cover_path),
+        Path::new(cover_path).parent(),
+    ) {
+        files.push(directory.join("thumbs").join(name));
+    }
+    files
+}
+
+/// Delete a cover and its thumbnail.
+///
+/// Removal must not leave orphans behind in `data/covers`, but it must also
+/// never touch anything outside that folder: every candidate path is resolved
+/// and checked against the covers directory first.
+fn remove_cover_files(cover_path: &str) -> usize {
+    let Ok(data_dir) = store::app_data_dir() else {
+        return 0;
+    };
+    let covers_dir = data_dir.join("covers");
+    let Ok(covers_root) = fs::canonicalize(&covers_dir) else {
+        return 0;
+    };
+
+    let mut removed = 0;
+    for file in cover_files(cover_path) {
+        let Ok(resolved) = fs::canonicalize(&file) else {
+            continue;
+        };
+        if !resolved.starts_with(&covers_root) {
+            logger::warn(&format!(
+                "refusing to delete cover outside the covers folder: {}",
+                resolved.display()
+            ));
+            continue;
+        }
+        if fs::remove_file(&resolved).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+/// Minimal base64 encoder: the inline cover fallback needs one data URL and
+/// the crate graph stays free of an extra dependency for sixteen lines.
+fn base64_encode(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let first = chunk[0] as u32;
+        let second = *chunk.get(1).unwrap_or(&0) as u32;
+        let third = *chunk.get(2).unwrap_or(&0) as u32;
+        let triple = (first << 16) | (second << 8) | third;
+        out.push(ALPHABET[(triple >> 18) as usize & 0x3f] as char);
+        out.push(ALPHABET[(triple >> 12) as usize & 0x3f] as char);
+        out.push(if chunk.len() > 1 {
+            ALPHABET[(triple >> 6) as usize & 0x3f] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            ALPHABET[triple as usize & 0x3f] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+fn cover_mime(path: &Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|value| value.to_str())
+        .map(|value| value.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("png") => "image/png",
+        Some("webp") => "image/webp",
+        Some("bmp") => "image/bmp",
+        _ => "image/jpeg",
+    }
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -75,6 +153,8 @@ struct ScrapeOutcome {
     tags: usize,
     actors: usize,
     warnings: Vec<String>,
+    /// Non-empty when several works share the code: the user picks one.
+    candidates: Vec<scraper::SearchHit>,
 }
 
 #[derive(Default, serde::Serialize)]
@@ -235,44 +315,6 @@ fn mark_watched(movie_id: i64) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn extract_movie_cover(movie_id: i64) -> Result<String, String> {
-    let conn = store::open_app()?;
-    let movie = store::get_movie(&conn, movie_id)?;
-    let files = store::get_movie_files(&conn, movie_id)?;
-    let primary_file = files
-        .iter()
-        .find(|file| file.is_primary)
-        .or_else(|| files.first())
-        .ok_or_else(|| "该影片没有已入库的视频文件".to_string())?;
-
-    let covers_dir = store::app_data_dir()?.join("covers");
-    let covers_dir_text = covers_dir
-        .to_str()
-        .ok_or_else(|| "封面目录路径不是有效文本".to_string())?;
-    let output_name = format!("{}_landscape", sanitize_file_stem(&movie.code));
-    let cover_path = media::extract_cover(&primary_file.path, covers_dir_text, &output_name)?;
-    logger::info(&format!(
-        "cover extracted movie={movie_id} file={}",
-        primary_file.path
-    ));
-    store::set_movie_cover(
-        &conn,
-        movie_id,
-        store::CoverKind::Landscape,
-        Some(&cover_path),
-    )?;
-    if let Some(thumbs_dir_text) = covers_dir.join("thumbs").to_str() {
-        let _ = media::extract_thumb_from_cover(
-            &cover_path,
-            thumbs_dir_text,
-            &output_name,
-            store::CoverKind::Landscape.thumb_width(),
-        );
-    }
-    Ok(cover_path)
-}
-
-#[tauri::command]
 fn set_movie_cover(
     movie_id: i64,
     kind: String,
@@ -281,9 +323,23 @@ fn set_movie_cover(
     let conn = store::open_app()?;
     let cover_kind = store::CoverKind::parse(&kind)?;
     let movie = store::get_movie(&conn, movie_id)?;
+    let previous = match cover_kind {
+        store::CoverKind::Portrait => movie.cover_portrait.clone(),
+        store::CoverKind::Landscape => movie.cover_landscape.clone(),
+    };
 
     let Some(source) = source_path.filter(|value| !value.trim().is_empty()) else {
         store::set_movie_cover(&conn, movie_id, cover_kind, None)?;
+        // Clearing a cover also removes its files so `data/covers` cannot
+        // accumulate images no movie points at any more.
+        let removed = previous
+            .as_deref()
+            .map(|path| remove_cover_files(path))
+            .unwrap_or(0);
+        logger::info(&format!(
+            "cover cleared kind={} movie={movie_id} files_removed={removed}",
+            cover_kind.suffix()
+        ));
         return Ok(None);
     };
 
@@ -318,10 +374,15 @@ fn set_movie_cover(
         .to_string();
 
     store::set_movie_cover(&conn, movie_id, cover_kind, Some(&destination_text))?;
+    if let Some(previous_path) = previous.as_deref() {
+        if previous_path != destination_text {
+            remove_cover_files(previous_path);
+        }
+    }
 
-    // The thumbnail is best effort: without ffmpeg the original cover still shows.
+    // The thumbnail is best effort: the full-size cover still shows without it.
     if let Some(thumbs_dir_text) = covers_dir.join("thumbs").to_str() {
-        let _ = media::extract_thumb_from_cover(
+        let _ = media::write_thumbnail(
             &destination_text,
             thumbs_dir_text,
             &file_stem,
@@ -332,95 +393,33 @@ fn set_movie_cover(
     Ok(Some(destination_text))
 }
 
+/// Serve a cover as an inline data URL.
+///
+/// The asset protocol is the fast path for the wall; this command is the
+/// fallback for the (rare) case where the webview cannot load an asset URL.
+/// The path is validated against `data/covers`, so it can never be used to
+/// read arbitrary files.
 #[tauri::command]
-fn generate_missing_covers(library_id: Option<i64>) -> Result<CoverGenerationStats, String> {
-    let conn = store::open_app()?;
-    let movies = store::list_movies_missing_cover(&conn, library_id)?;
+fn read_cover_data_url(app: tauri::AppHandle, path: String) -> Result<String, String> {
     let covers_dir = store::app_data_dir()?.join("covers");
-    let covers_dir_text = covers_dir
-        .to_str()
-        .ok_or_else(|| "封面目录路径不是有效文本".to_string())?;
-
-    let mut stats = CoverGenerationStats {
-        generated: 0,
-        thumbs_generated: 0,
-        failed: 0,
-        errors: Vec::new(),
-    };
-
-    for movie in movies {
-        let files = store::get_movie_files(&conn, movie.id)?;
-        let Some(primary_file) = files
-            .iter()
-            .find(|file| file.is_primary)
-            .or_else(|| files.first())
-        else {
-            stats.failed += 1;
-            stats
-                .errors
-                .push(format!("{}: 没有已入库的视频文件", movie.code));
-            continue;
-        };
-
-        let output_name = format!("{}_landscape", sanitize_file_stem(&movie.code));
-        match media::extract_cover(&primary_file.path, covers_dir_text, &output_name) {
-            Ok(cover_path) => {
-                store::set_movie_cover(
-                    &conn,
-                    movie.id,
-                    store::CoverKind::Landscape,
-                    Some(&cover_path),
-                )?;
-                stats.generated += 1;
-            }
-            Err(error) => {
-                stats.failed += 1;
-                stats.errors.push(format!("{}: {error}", movie.code));
-            }
-        }
+    let covers_root = fs::canonicalize(&covers_dir).map_err(|error| error.to_string())?;
+    let resolved = fs::canonicalize(&path).map_err(|error| format!("找不到封面文件：{error}"))?;
+    if !resolved.starts_with(&covers_root) {
+        return Err("封面路径不在 covers 目录内".to_string());
     }
 
-    let thumbnails_dir = covers_dir.join("thumbs");
-    let thumbnails_dir_text = thumbnails_dir
-        .to_str()
-        .ok_or_else(|| "缩略图目录路径不是有效文本".to_string())?;
-    for movie in store::list_movies(&conn, library_id)? {
-        let slots = [
-            (store::CoverKind::Portrait, movie.cover_portrait.clone()),
-            (store::CoverKind::Landscape, movie.cover_landscape.clone()),
-        ];
-        for (kind, cover) in slots {
-            let Some(cover_path) = cover.filter(|value| !value.trim().is_empty()) else {
-                continue;
-            };
-            let Some(thumbnail_name) = thumbnail_file_name(&cover_path) else {
-                continue;
-            };
-            if thumbnails_dir.join(&thumbnail_name).exists() {
-                continue;
-            }
-            let Some(stem) = thumbnail_name.strip_suffix(".jpg") else {
-                continue;
-            };
+    let scope_allows = app.asset_protocol_scope().is_allowed(&resolved);
+    logger::warn(&format!(
+        "cover served inline path={} asset_scope_allowed={scope_allows}",
+        resolved.display()
+    ));
 
-            match media::extract_thumb_from_cover(
-                &cover_path,
-                thumbnails_dir_text,
-                stem,
-                kind.thumb_width(),
-            ) {
-                Ok(_) => stats.thumbs_generated += 1,
-                Err(error) => {
-                    stats.failed += 1;
-                    stats
-                        .errors
-                        .push(format!("{} {} 缩略图: {error}", movie.code, kind.suffix()));
-                }
-            }
-        }
-    }
-
-    Ok(stats)
+    let bytes = fs::read(&resolved).map_err(|error| error.to_string())?;
+    Ok(format!(
+        "data:{};base64,{}",
+        cover_mime(&resolved),
+        base64_encode(&bytes)
+    ))
 }
 
 #[tauri::command]
@@ -434,7 +433,9 @@ fn update_movie_meta(
     studio: Option<String>,
     release_date: Option<String>,
     duration: Option<i64>,
-    my_rating: Option<i64>,
+    director: Option<String>,
+    maker: Option<String>,
+    actors: Option<String>,
 ) -> Result<(), String> {
     let conn = store::open_app()?;
     let result = store::update_movie_meta(
@@ -448,7 +449,9 @@ fn update_movie_meta(
         studio.as_deref(),
         release_date.as_deref(),
         duration,
-        my_rating,
+        director.as_deref(),
+        maker.as_deref(),
+        actors.as_deref(),
     );
     match &result {
         Ok(()) => logger::info(&format!("movie meta updated id={movie_id}")),
@@ -543,12 +546,42 @@ async fn scrape_one(
     movie_id: i64,
     code: &str,
     force: bool,
+    candidate_url: Option<String>,
 ) -> Result<ScrapeOutcome, String> {
     let mut warnings = Vec::new();
 
-    let fetched = scraper::pipeline::fetch_metadata(client, settings, code, !force)
-        .await
-        .map_err(|error| {
+    let fetched = match scraper::pipeline::fetch_metadata(
+        client,
+        settings,
+        code,
+        !force,
+        candidate_url.as_deref(),
+    )
+    .await
+    {
+        Ok(fetched) => fetched,
+        Err(error) if !error.candidates.is_empty() => {
+            // Several works share the code: hand the list to the UI instead
+            // of guessing (and without recording a failure).
+            logger::info(&format!(
+                "scrape needs a choice movie={movie_id} code={code} candidates={}",
+                error.candidates.len()
+            ));
+            return Ok(ScrapeOutcome {
+                movie_id,
+                source: settings.source.clone(),
+                title: None,
+                cover_saved: false,
+                from_cache: false,
+                filled: Vec::new(),
+                skipped: Vec::new(),
+                tags: 0,
+                actors: 0,
+                warnings: Vec::new(),
+                candidates: error.candidates,
+            });
+        }
+        Err(error) => {
             logger::warn(&format!(
                 "scrape failed movie={movie_id} code={code} not_found={} error={}",
                 error.not_found, error.message
@@ -556,36 +589,100 @@ async fn scrape_one(
             if let Ok(conn) = store::open_app() {
                 let _ = store::mark_scrape_failure(&conn, movie_id, &error.message);
             }
-            error.message
-        })?;
+            return Err(error.message);
+        }
+    };
 
     logger::info(&format!(
         "scrape fetched movie={movie_id} code={code} source={} cache={} pages={}",
         fetched.movie.source, fetched.from_cache, fetched.movie.source_url
     ));
 
-    // A cover that fails to download must not sink the whole scrape.
-    let cover = match scraper::pipeline::download_cover(client, &fetched.movie).await {
-        Ok(path) => path,
-        Err(error) => {
-            logger::warn(&format!("cover download failed code={code}: {error}"));
-            warnings.push(format!("封面下载失败：{error}"));
-            None
-        }
+    // Covers are best effort: a failed download must not sink the whole scrape.
+    // Both slots are filled with what the source actually publishes; a source
+    // without a portrait jacket leaves that slot empty.
+    let (previous, missing) = {
+        let conn = store::open_app()?;
+        let movie = store::get_movie(&conn, movie_id)?;
+        let blank =
+            |value: &Option<String>| value.as_deref().map(str::trim).unwrap_or("").is_empty();
+        (
+            (movie.cover_landscape.clone(), movie.cover_portrait.clone()),
+            (
+                blank(&movie.cover_landscape) || force,
+                blank(&movie.cover_portrait) || force,
+            ),
+        )
     };
+    let mut landscape = None;
+    let mut portrait = None;
 
+    if missing.0 {
+        if let Some(url) = fetched.movie.cover_url_landscape.clone() {
+            match scraper::pipeline::download_cover(
+                client,
+                &fetched.movie,
+                store::CoverKind::Landscape,
+                &url,
+            )
+            .await
+            {
+                Ok(path) => landscape = Some(path),
+                Err(error) => {
+                    logger::warn(&format!("landscape cover failed code={code}: {error}"));
+                    warnings.push(format!("横版封面下载失败：{error}"));
+                }
+            }
+        }
+    }
+    if missing.1 {
+        if let Some(url) = fetched.movie.cover_url_portrait.clone() {
+            match scraper::pipeline::download_cover(
+                client,
+                &fetched.movie,
+                store::CoverKind::Portrait,
+                &url,
+            )
+            .await
+            {
+                Ok(path) => portrait = Some(path),
+                Err(error) => {
+                    logger::warn(&format!("portrait cover failed code={code}: {error}"));
+                    warnings.push(format!("竖版封面下载失败：{error}"));
+                }
+            }
+        }
+    }
     let (summary, source) = {
         let conn = store::open_app()?;
-        let summary =
-            scraper::pipeline::persist(&conn, movie_id, &fetched.movie, cover.as_deref(), force)?;
+        let summary = scraper::pipeline::persist(
+            &conn,
+            movie_id,
+            &fetched.movie,
+            landscape.as_deref(),
+            portrait.as_deref(),
+            force,
+        )?;
+        // Replacing a cover must not leave the previous file behind.
+        for (old, new) in [
+            (previous.0.as_deref(), landscape.as_deref()),
+            (previous.1.as_deref(), portrait.as_deref()),
+        ] {
+            if let Some(old_path) = old {
+                if new != Some(old_path) {
+                    remove_cover_files(old_path);
+                }
+            }
+        }
         logger::info(&format!(
-            "scrape applied movie={movie_id} code={code} source={} force={force} filled={:?} skipped={:?} tags={} actors={} cover={}",
+            "scrape applied movie={movie_id} code={code} source={} force={force} filled={:?} skipped={:?} tags={} actors={} covers={}/{}",
             fetched.movie.source,
             summary.filled,
             summary.skipped,
             summary.tags,
             summary.actors,
-            cover.is_some()
+            landscape.is_some(),
+            portrait.is_some()
         ));
         (summary, fetched.movie.source.clone())
     };
@@ -594,18 +691,23 @@ async fn scrape_one(
         movie_id,
         source,
         title: fetched.movie.title.clone(),
-        cover_saved: cover.is_some(),
+        cover_saved: landscape.is_some() || portrait.is_some(),
         from_cache: fetched.from_cache,
         filled: summary.filled,
         skipped: summary.skipped,
         tags: summary.tags,
         actors: summary.actors,
         warnings,
+        candidates: Vec::new(),
     })
 }
 
 #[tauri::command]
-async fn scrape_movie(movie_id: i64, force: bool) -> Result<ScrapeOutcome, String> {
+async fn scrape_movie(
+    movie_id: i64,
+    force: bool,
+    candidate_url: Option<String>,
+) -> Result<ScrapeOutcome, String> {
     let (settings, code) = {
         let conn = store::open_app()?;
         (
@@ -615,12 +717,12 @@ async fn scrape_movie(movie_id: i64, force: bool) -> Result<ScrapeOutcome, Strin
     };
     let client = settings.client()?;
     logger::info(&format!(
-        "scrape requested movie={movie_id} code={code} force={force} source={} fallback={} proxy={}",
+        "scrape requested movie={movie_id} code={code} force={force} source={} proxy={} candidate={}",
         settings.source,
-        settings.fallback,
-        settings.proxy.is_some()
+        settings.proxy.is_some(),
+        candidate_url.is_some()
     ));
-    scrape_one(&client, &settings, movie_id, &code, force).await
+    scrape_one(&client, &settings, movie_id, &code, force, candidate_url).await
 }
 
 #[tauri::command]
@@ -641,8 +743,8 @@ async fn scrape_library(
     let client = settings.client()?;
     let total = targets.len();
     logger::info(&format!(
-        "scrape batch start library={library_id:?} only_missing={only_missing} force={force} total={total} source={} fallback={}",
-        settings.source, settings.fallback
+        "scrape batch start library={library_id:?} only_missing={only_missing} force={force} total={total} source={}",
+        settings.source
     ));
     let mut stats = ScrapeBatchStats {
         total,
@@ -666,8 +768,32 @@ async fn scrape_library(
         }
 
         let (phase_message, error) =
-            match scrape_one(&client, &settings, target.id, &target.code, force).await {
+            match scrape_one(&client, &settings, target.id, &target.code, force, None).await {
                 Ok(outcome) => {
+                    if !outcome.candidates.is_empty() {
+                        // A batch cannot ask which work is meant; report it and
+                        // let the user scrape that movie on its own.
+                        let message = format!(
+                            "{}：有 {} 部同番号作品，请单独刮削并选择",
+                            target.code,
+                            outcome.candidates.len()
+                        );
+                        stats.failed += 1;
+                        if stats.errors.len() < 8 {
+                            stats.errors.push(message.clone());
+                        }
+                        let _ = app.emit(
+                            "scrape-progress",
+                            ScrapeProgress {
+                                phase: "failed".to_string(),
+                                current: index + 1,
+                                total,
+                                code: target.code.clone(),
+                                message: message.clone(),
+                            },
+                        );
+                        continue;
+                    }
                     stats.succeeded += 1;
                     (
                         outcome.title.clone().unwrap_or_else(|| target.code.clone()),
@@ -724,7 +850,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .setup(|_app| {
+        .setup(|app| {
             match store::app_data_dir() {
                 Ok(data_dir) => {
                     if let Some(path) = logger::init(&data_dir) {
@@ -742,9 +868,8 @@ pub fn run() {
                         if let Ok(conn) = store::open_app() {
                             match store::get_ui_settings(&conn) {
                                 Ok(settings) => logger::info(&format!(
-                                    "scrape settings source={} fallback={} javbus={} javlibrary={} proxy={} cache_days={} delay_ms={} timeout_s={}",
+                                    "scrape settings source={} javbus={} javlibrary={} proxy={} cache_days={} delay_ms={} timeout_s={}",
                                     settings.scrape_source,
-                                    settings.scrape_fallback,
                                     settings.scrape_base_javbus,
                                     settings.scrape_base_javlibrary,
                                     if settings.scrape_proxy.trim().is_empty() {
@@ -762,6 +887,43 @@ pub fn run() {
                     }
                 }
                 Err(error) => eprintln!("data dir unavailable: {error}"),
+            }
+
+            // The static scope in `tauri.conf.json` is written as
+            // `$EXE/data/covers/**`, but Windows asset requests are validated
+            // against the canonical path (`\\?\F:\...\covers\x.jpg`) and the
+            // verbatim prefix makes that pattern miss - real-machine logs showed
+            // `asset_scope_allowed=false`, forcing every cover through the slow
+            // inline fallback. Allow the real directory at runtime with a
+            // glob-escaped pattern instead of widening the static scope.
+            if let Ok(data_dir) = store::app_data_dir() {
+                let covers = data_dir.join("covers");
+                if let Ok(canonical) = std::fs::canonicalize(&covers) {
+                    let scope = app.asset_protocol_scope();
+                    match scope.allow_directory(&canonical, true) {
+                        Ok(()) => {
+                            // Log a real file check so the next log proves whether
+                            // the fast path (no inline fallback) is available.
+                            let sample = std::fs::read_dir(&canonical)
+                                .ok()
+                                .and_then(|mut entries| entries.next())
+                                .and_then(|entry| entry.ok())
+                                .map(|entry| entry.path());
+                            logger::info(&format!(
+                                "asset scope allowed covers={} dir_check={} file_check={}",
+                                canonical.display(),
+                                scope.is_allowed(&canonical),
+                                sample
+                                    .as_deref()
+                                    .map(|path| scope.is_allowed(path))
+                                    .unwrap_or(false)
+                            ));
+                        }
+                        Err(error) => {
+                            logger::warn(&format!("asset scope update failed: {error}"))
+                        }
+                    }
+                }
             }
             Ok(())
         })
@@ -781,9 +943,8 @@ pub fn run() {
             open_movie,
             set_favorite,
             mark_watched,
-            extract_movie_cover,
             set_movie_cover,
-            generate_missing_covers,
+            read_cover_data_url,
             update_movie_meta,
             get_ui_settings,
             set_ui_setting,
@@ -797,4 +958,39 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encodes_base64_for_inline_covers() {
+        assert_eq!(base64_encode(b""), "");
+        assert_eq!(base64_encode(b"f"), "Zg==");
+        assert_eq!(base64_encode(b"fo"), "Zm8=");
+        assert_eq!(base64_encode(b"foo"), "Zm9v");
+        assert_eq!(base64_encode(b"foobar"), "Zm9vYmFy");
+        assert_eq!(base64_encode(&[0xff, 0xd8, 0xff]), "/9j/");
+    }
+
+    #[test]
+    fn maps_cover_mime_types() {
+        assert_eq!(cover_mime(Path::new("a.jpg")), "image/jpeg");
+        assert_eq!(cover_mime(Path::new("a.PNG")), "image/png");
+        assert_eq!(cover_mime(Path::new("a.webp")), "image/webp");
+        assert_eq!(cover_mime(Path::new("a.bmp")), "image/bmp");
+    }
+
+    #[test]
+    fn resolves_thumbnail_names() {
+        assert_eq!(
+            thumbnail_file_name(r"F:\data\covers\abc-123_landscape.jpg").as_deref(),
+            Some("abc-123_landscape.jpg")
+        );
+        assert_eq!(
+            thumbnail_file_name(r"F:\data\covers\abc-123_portrait.png").as_deref(),
+            Some("abc-123_portrait.jpg")
+        );
+    }
 }

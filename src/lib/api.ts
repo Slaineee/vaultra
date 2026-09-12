@@ -1,11 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { invokeMock } from "./mock";
 import type {
-  CoverGenerationStats,
   CoverKind,
   ImportStats,
   Library,
-  LibraryStats,
   MovieDetail,
   MovieFile,
   MovieMetaInput,
@@ -61,7 +59,9 @@ export const api = {
       studio: input.studio,
       releaseDate: input.release_date,
       duration: input.duration,
-      myRating: input.my_rating,
+      director: input.director,
+      maker: input.maker,
+      actors: input.actors,
     }),
 
   openMovie: (movieId: number) => call<string>("open_movie", { movieId }),
@@ -73,22 +73,21 @@ export const api = {
   addVideoFiles: (libraryId: number, paths: string[]) =>
     call<ImportStats>("add_video_files", { libraryId, paths }),
 
-  extractMovieCover: (movieId: number) =>
-    call<string>("extract_movie_cover", { movieId }),
   setMovieCover: (movieId: number, kind: CoverKind, sourcePath: string | null) =>
     call<string | null>("set_movie_cover", {
       movieId,
       kind,
       sourcePath,
     }),
-  generateMissingCovers: (libraryId: number | null) =>
-    call<CoverGenerationStats>("generate_missing_covers", { libraryId }),
+  /** Fallback transport when the asset protocol cannot serve a cover. */
+  coverDataUrl: (path: string) => call<string>("read_cover_data_url", { path }),
 
-  getLibraryStats: (libraryId: number | null) =>
-    call<LibraryStats>("get_library_stats", { libraryId }),
-
-  scrapeMovie: (movieId: number, force: boolean) =>
-    call<ScrapeOutcome>("scrape_movie", { movieId, force }),
+  scrapeMovie: (movieId: number, force: boolean, candidateUrl?: string | null) =>
+    call<ScrapeOutcome>("scrape_movie", {
+      movieId,
+      force,
+      candidateUrl: candidateUrl ?? null,
+    }),
   scrapeLibrary: (libraryId: number | null, onlyMissing: boolean, force: boolean) =>
     call<ScrapeBatchStats>("scrape_library", {
       libraryId,

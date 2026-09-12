@@ -16,9 +16,10 @@ export type MovieSummary = {
   cover_portrait: string | null;
   cover_landscape: string | null;
   created_at: string;
-  my_rating: number | null;
   series: string | null;
   studio: string | null;
+  maker: string | null;
+  actors: string | null;
   scraped_at: string | null;
   scrape_error: string | null;
   file_count: number;
@@ -31,13 +32,13 @@ export type MovieDetail = {
   description: string | null;
   duration: number | null;
   favorite: boolean;
-  my_rating: number | null;
   watched_at: string | null;
   cover_portrait: string | null;
   cover_landscape: string | null;
-  release_date: string | null;
   series: string | null;
   studio: string | null;
+  maker: string | null;
+  release_date: string | null;
   category: string | null;
   director: string | null;
   source: string | null;
@@ -56,28 +57,11 @@ export type MovieFile = {
   is_primary: boolean;
 };
 
-export type LibraryStats = {
-  total_movies: number;
-  favorite_movies: number;
-  watched_movies: number;
-  with_cover: number;
-  without_cover: number;
-  total_files: number;
-  total_duration: number;
-};
-
 export type ImportStats = {
   matched: number;
   unmatched: number;
   movies_created: number;
   files_inserted: number;
-};
-
-export type CoverGenerationStats = {
-  generated: number;
-  thumbs_generated: number;
-  failed: number;
-  errors: string[];
 };
 
 export type ScanProgress = {
@@ -99,7 +83,6 @@ export type UiSettings = {
   view_mode: ViewMode;
   sort_key: SortKey;
   scrape_source: ScrapeSource;
-  scrape_fallback: boolean;
   scrape_base_javbus: string;
   scrape_base_javlibrary: string;
   scrape_proxy: string;
@@ -108,7 +91,7 @@ export type UiSettings = {
   scrape_timeout_secs: number;
 };
 
-export type ScrapeSource = "javbus" | "javlibrary" | "auto";
+export type ScrapeSource = "javbus" | "javlibrary";
 
 export type ScrapeProgress = {
   phase: string;
@@ -129,6 +112,16 @@ export type ScrapeOutcome = {
   tags: number;
   actors: number;
   warnings: string[];
+  /** Non-empty when several works share the code: the user picks one. */
+  candidates: ScrapeCandidate[];
+};
+
+export type ScrapeCandidate = {
+  code: string;
+  url: string;
+  title: string | null;
+  release_date: string | null;
+  thumb_url: string | null;
 };
 
 export type ScrapeBatchStats = {
@@ -149,5 +142,7 @@ export type MovieMetaInput = {
   studio: string | null;
   release_date: string | null;
   duration: number | null;
-  my_rating: number | null;
+  director: string | null;
+  maker: string | null;
+  actors: string | null;
 };

@@ -1,4 +1,4 @@
-import { ImageOff, ImageUp, Trash2, Wand2 } from "lucide-react";
+import { ImageOff, ImageUp, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CoverImage } from "@/components/app/cover-image";
 import { COVER_MODES } from "@/lib/covers";
@@ -12,7 +12,6 @@ type CoverSlotProps = {
   busy: boolean;
   onUpload: () => void;
   onClear: () => void;
-  onExtract?: () => void;
 };
 
 export function CoverSlot({
@@ -22,10 +21,8 @@ export function CoverSlot({
   busy,
   onUpload,
   onClear,
-  onExtract,
 }: CoverSlotProps) {
   const spec = COVER_MODES[kind];
-  const previewHeight = kind === "portrait" ? 168 : 132;
 
   return (
     <div className="rounded-lg border border-border bg-card/60 p-3">
@@ -37,8 +34,8 @@ export function CoverSlot({
       <div
         className={cn(
           "mt-2 flex w-full items-center justify-center overflow-hidden rounded-md border border-border bg-muted/40",
+          spec.aspectClass,
         )}
-        style={{ height: previewHeight }}
       >
         {path ? (
           <div className="h-full w-full">
@@ -57,18 +54,16 @@ export function CoverSlot({
           <ImageUp className="size-3.5" aria-hidden />
           {path ? "替换" : "上传"}
         </Button>
-        {onExtract ? (
-          <Button disabled={busy} size="xs" variant="ghost" onClick={onExtract}>
-            <Wand2 className="size-3.5" aria-hidden />
-            从视频抽帧
-          </Button>
-        ) : null}
-        {path ? (
-          <Button disabled={busy} size="xs" variant="ghost" onClick={onClear}>
-            <Trash2 className="size-3.5" aria-hidden />
-            移除
-          </Button>
-        ) : null}
+        <Button
+          disabled={busy || !path}
+          size="xs"
+          variant="ghost"
+          onClick={onClear}
+          title={path ? "移除封面并删除已保存的图片" : "当前没有封面可移除"}
+        >
+          <Trash2 className="size-3.5" aria-hidden />
+          移除
+        </Button>
       </div>
     </div>
   );

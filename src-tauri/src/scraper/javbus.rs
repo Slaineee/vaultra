@@ -4,16 +4,25 @@
 //! movie detail lives at `{base}/{code}`, the info rows are `p > span.header`,
 //! the title is `h3`, the cover is `a.bigImage img`, previews are
 //! `a.sample-box[href]` and cast tiles are `#avatar-waterfall a.avatar-box`.
+//!
+//! Two details matter for covers and search:
+//! * the wide cover `pics/cover/<hash>_b.jpg` has a portrait sibling at
+//!   `pics/thumb/<hash>.jpg` (147x200) - the portrait slot uses that instead of
+//!   cropping the wide image;
+//! * search hides works without a magnet link unless the `existmag=all` cookie
+//!   is sent, which is what the site's own "顯示全部影片" button sets.
 
 use scraper::{Html, Selector};
 
-use super::http::{fetch_text, BROWSER_USER_AGENT};
+use super::http::fetch_text;
 use super::{
     absolute_url, clean_list, clean_text, codes_match, normalize_code, normalize_date,
     parse_duration_secs, split_label, ScrapeError, ScrapedMovie, SearchHit,
 };
 
 const MAX_PREVIEWS: usize = 8;
+/// JavBus defaults to "magnet links only"; this cookie shows every work.
+const SEARCH_COOKIE: &str = "existmag=all";
 
 fn selector(value: &str) -> Selector {
     Selector::parse(value).expect("static selector must be valid")
@@ -33,6 +42,28 @@ pub fn search_url(base: &str, code: &str) -> String {
         base.trim_end_matches('/'),
         urlencoding::encode(code)
     )
+}
+
+fn page_headers(base: &str) -> Vec<(&str, &str)> {
+    vec![("Referer", base)]
+}
+
+fn search_headers(base: &str) -> Vec<(&str, &str)> {
+    vec![("Referer", base), ("Cookie", SEARCH_COOKIE)]
+}
+
+/// `pics/cover/<hash>_b.jpg` → `pics/thumb/<hash>.jpg`.
+///
+/// The thumbnail is the real portrait jacket (147x200), not a crop.
+pub fn portrait_url_from_cover(cover_url: &str) -> Option<String> {
+    let (prefix, rest) = cover_url.split_once("/pics/cover/")?;
+    let file = rest.rsplit('/').next().unwrap_or(rest);
+    let stem = file.rsplit_once('.').map(|(stem, _)| stem).unwrap_or(file);
+    let stem = stem.strip_suffix("_b").unwrap_or(stem);
+    if stem.is_empty() {
+        return None;
+    }
+    Some(format!("{prefix}/pics/thumb/{stem}.jpg"))
 }
 
 /// Parse a javbus movie page. Returns `None` when the page is not a movie page
@@ -92,7 +123,9 @@ pub fn parse_detail(html: &str, base: &str, code: &str) -> Option<ScrapedMovie> 
 
     let cover_img_selector = selector("a.bigImage img");
     let cover_link_selector = selector("a.bigImage");
-    scraped.cover_url = document
+    // JavBus only publishes the wide cover; the portrait slot is derived from
+    // it locally (see `media::write_portrait_crop`).
+    scraped.cover_url_landscape = document
         .select(&cover_img_selector)
         .next()
         .and_then(|image| image.value().attr("src"))
@@ -104,6 +137,10 @@ pub fn parse_detail(html: &str, base: &str, code: &str) -> Option<ScrapedMovie> 
                 .and_then(|link| link.value().attr("href"))
                 .map(|href| absolute_url(base, href))
         });
+    scraped.cover_url_portrait = scraped
+        .cover_url_landscape
+        .as_deref()
+        .and_then(portrait_url_from_cover);
 
     let sample_selector = selector("a.sample-box");
     scraped.preview_urls = clean_list(
@@ -135,7 +172,10 @@ pub fn parse_detail(html: &str, base: &str, code: &str) -> Option<ScrapedMovie> 
             .unwrap_or_default()
     }));
 
-    if scraped.title.is_none() && scraped.cover_url.is_none() && scraped.release_date.is_none() {
+    if scraped.title.is_none()
+        && scraped.cover_url_landscape.is_none()
+        && scraped.release_date.is_none()
+    {
         return None;
     }
     Some(scraped)
@@ -145,23 +185,44 @@ pub fn parse_detail(html: &str, base: &str, code: &str) -> Option<ScrapedMovie> 
 pub fn parse_search(html: &str, base: &str, code: &str) -> Vec<SearchHit> {
     let document = Html::parse_document(html);
     let card_selector = selector("a.movie-box");
+    let date_selector = selector("date");
+    let image_selector = selector("img");
     let mut hits = Vec::new();
 
     for card in document.select(&card_selector) {
         let Some(href) = card.value().attr("href") else {
             continue;
         };
+        // Cards carry the code and release date in `<date>` elements; the title
+        // and thumbnail come from the cover image.
+        let dates: Vec<String> = card
+            .select(&date_selector)
+            .map(|element| text_of(&element).trim().to_string())
+            .filter(|value| !value.is_empty())
+            .collect();
+        let mut thumb_url = None;
+        let mut image_title = None;
+        if let Some(image) = card.select(&image_selector).next() {
+            thumb_url = image.value().attr("src").map(|src| absolute_url(base, src));
+            image_title = image.value().attr("title").and_then(clean_text);
+        }
         let text = text_of(&card);
-        let hit = SearchHit {
-            code: text
+        let hit_code = match dates.first() {
+            Some(value) => normalize_code(value),
+            None => text
                 .split_whitespace()
                 .find(|part| codes_match(part, code))
                 .map(normalize_code)
                 // No match in this card: leave the code empty instead of
                 // pretending the requested code was found.
                 .unwrap_or_default(),
+        };
+        let hit = SearchHit {
+            code: hit_code,
             url: absolute_url(base, href),
-            title: clean_text(&text),
+            title: image_title.or_else(|| clean_text(&text)),
+            release_date: dates.get(1).and_then(|value| normalize_date(value)),
+            thumb_url,
         };
         hits.push(hit);
     }
@@ -175,7 +236,7 @@ pub async fn fetch_movie(
     base: &str,
     code: &str,
 ) -> std::result::Result<ScrapedMovie, ScrapeError> {
-    let headers = [("Referer", base)];
+    let headers = page_headers(base);
 
     match fetch_text(client, &detail_url(base, code), &headers).await {
         Ok(html) => {
@@ -191,27 +252,43 @@ pub async fn fetch_movie(
         }
     }
 
-    let search_html = fetch_text(client, &search_url(base, code), &headers)
+    let hits = search(client, base, code).await?;
+    match hits.len() {
+        0 => Err(ScrapeError::not_found(format!("JavBus 没有找到 {code}"))),
+        1 => fetch_detail_url(client, base, code, &hits[0].url).await,
+        count => Err(ScrapeError::ambiguous(
+            format!("JavBus 有 {count} 部同番号作品，请选择正确的一部"),
+            hits,
+        )),
+    }
+}
+
+/// Search results for the requested code, with the "show everything" cookie.
+pub async fn search(
+    client: &reqwest::Client,
+    base: &str,
+    code: &str,
+) -> std::result::Result<Vec<SearchHit>, ScrapeError> {
+    let html = fetch_text(client, &search_url(base, code), &search_headers(base))
         .await
         .map_err(|error| ScrapeError::failed(format!("JavBus 搜索页：{error}")))?;
-
-    let hit = parse_search(&search_html, base, code)
+    Ok(parse_search(&html, base, code)
         .into_iter()
-        .find(|hit| codes_match(&hit.code, code));
+        .filter(|hit| codes_match(&hit.code, code))
+        .collect())
+}
 
-    let Some(hit) = hit else {
-        return Err(ScrapeError::not_found(format!("JavBus 没有找到 {code}")));
-    };
-
-    let html = fetch_text(client, &hit.url, &headers)
+/// Fetch one known detail URL (used when the user picked a candidate).
+pub async fn fetch_detail_url(
+    client: &reqwest::Client,
+    base: &str,
+    code: &str,
+    url: &str,
+) -> std::result::Result<ScrapedMovie, ScrapeError> {
+    let html = fetch_text(client, url, &page_headers(base))
         .await
         .map_err(|error| ScrapeError::failed(format!("JavBus 详情页：{error}")))?;
     parse_detail(&html, base, code).ok_or_else(|| ScrapeError::not_found("JavBus 详情页无法解析"))
-}
-
-/// Kept for the provider chain: javbus needs a browser UA but no cookies.
-pub fn request_headers() -> Vec<(&'static str, &'static str)> {
-    vec![("User-Agent", BROWSER_USER_AGENT)]
 }
 
 #[cfg(test)]
@@ -266,8 +343,12 @@ mod tests {
         assert_eq!(scraped.series.as_deref(), Some("示例系列"));
         assert_eq!(scraped.genres, vec!["类别甲", "类别乙"]);
         assert_eq!(
-            scraped.cover_url.as_deref(),
+            scraped.cover_url_landscape.as_deref(),
             Some("https://www.javbus.com/pics/cover/test.jpg")
+        );
+        assert_eq!(
+            scraped.cover_url_portrait.as_deref(),
+            Some("https://www.javbus.com/pics/thumb/test.jpg")
         );
         assert_eq!(
             scraped.preview_urls,
@@ -284,6 +365,50 @@ mod tests {
     fn rejects_non_movie_pages() {
         let html = "<html><body><p>not found</p></body></html>";
         assert!(parse_detail(html, "https://www.javbus.com", "ZZZZ-0000").is_none());
+    }
+
+    #[test]
+    fn derives_the_portrait_thumb_from_the_wide_cover() {
+        assert_eq!(
+            portrait_url_from_cover("https://www.javbus.com/pics/cover/7j92_b.jpg").as_deref(),
+            Some("https://www.javbus.com/pics/thumb/7j92.jpg")
+        );
+        assert_eq!(
+            portrait_url_from_cover("/pics/cover/oy0.jpg").as_deref(),
+            Some("/pics/thumb/oy0.jpg")
+        );
+        assert_eq!(portrait_url_from_cover("https://cdn.test/other.jpg"), None);
+        assert_eq!(portrait_url_from_cover("/pics/cover/_b.jpg"), None);
+    }
+
+    #[test]
+    fn parses_search_cards_with_code_date_and_thumbnail() {
+        let html = r#"
+<html><body><div id="waterfall">
+  <div class="item">
+    <a class="movie-box" href="https://www.javbus.com/ANX-001_2012-01-01">
+      <div class="photo-frame"><img src="/pics/thumb/oy0.jpg" title="催眠隷女 CAノゾミ"></div>
+      <div class="photo-info"><span>催眠隷女 CAノゾミ<br /><date>ANX-001</date> / <date>2012-01-01</date></span></div>
+    </a>
+  </div>
+  <div class="item">
+    <a class="movie-box" href="https://www.javbus.com/MANX-001">
+      <div class="photo-frame"><img src="/pics/thumb/af70.jpg" title="別の作品"></div>
+      <div class="photo-info"><span>別の作品<br /><date>MANX-001</date> / <date>2024-04-12</date></span></div>
+    </a>
+  </div>
+</div></body></html>
+"#;
+        let hits = parse_search(html, "https://www.javbus.com", "ANX-001");
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].code, "ANX-001");
+        assert_eq!(hits[0].release_date.as_deref(), Some("2012-01-01"));
+        assert_eq!(
+            hits[0].thumb_url.as_deref(),
+            Some("https://www.javbus.com/pics/thumb/oy0.jpg")
+        );
+        assert_eq!(hits[0].title.as_deref(), Some("催眠隷女 CAノゾミ"));
+        assert!(!codes_match(&hits[1].code, "ANX-001"));
     }
 
     #[test]

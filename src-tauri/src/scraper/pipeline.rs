@@ -7,13 +7,12 @@ use std::time::Duration;
 use reqwest::Client;
 
 use super::http::{self, HttpConfig};
-use super::{javbus, javlibrary, source_order, ScrapeError, ScrapedMovie, Source};
+use super::{configured_source, javbus, javlibrary, ScrapeError, ScrapedMovie, Source};
 use crate::{media, store};
 
 #[derive(Debug, Clone)]
 pub struct ScrapeSettings {
     pub source: String,
-    pub fallback: bool,
     pub base_javbus: String,
     pub base_javlibrary: String,
     pub proxy: Option<String>,
@@ -26,7 +25,6 @@ impl Default for ScrapeSettings {
     fn default() -> Self {
         Self {
             source: "javbus".to_string(),
-            fallback: true,
             base_javbus: Source::Javbus.default_base().to_string(),
             base_javlibrary: Source::Javlibrary.default_base().to_string(),
             proxy: None,
@@ -42,7 +40,6 @@ impl ScrapeSettings {
         let stored = store::get_ui_settings(conn)?;
         Ok(Self {
             source: stored.scrape_source,
-            fallback: stored.scrape_fallback,
             base_javbus: stored.scrape_base_javbus,
             base_javlibrary: stored.scrape_base_javlibrary,
             proxy: Some(stored.scrape_proxy).filter(|value| !value.trim().is_empty()),
@@ -96,79 +93,68 @@ fn cache_store(code: &str, source: Source, movie: &ScrapedMovie) {
     }
 }
 
-/// Walk the configured sources in order, honouring the cache.
+/// Fetch from the configured source, honouring the cache.
+///
+/// Exactly one provider runs per attempt: the user picked it, so a failure is
+/// surfaced instead of being hidden behind a silent fallback.
 pub async fn fetch_metadata(
     client: &Client,
     settings: &ScrapeSettings,
     code: &str,
     use_cache: bool,
+    chosen_url: Option<&str>,
 ) -> std::result::Result<FetchedMetadata, ScrapeError> {
-    let order = source_order(&settings.source, settings.fallback);
-    let mut errors: Vec<String> = Vec::new();
+    let source = configured_source(&settings.source);
 
-    for (index, source) in order.iter().enumerate() {
-        if index > 0 {
-            settings.pause().await;
-        }
-
-        if use_cache {
-            if let Some(movie) = cache_lookup(code, *source, settings.cache_days) {
-                return Ok(FetchedMetadata {
-                    movie,
-                    from_cache: true,
-                });
-            }
-        }
-
-        let base = settings.base_for(*source);
-        let result = match source {
-            Source::Javbus => javbus::fetch_movie(client, base, code).await,
-            Source::Javlibrary => javlibrary::fetch_movie(client, base, code).await,
-        };
-
-        match result {
-            Ok(mut movie) => {
-                movie.source = source.id().to_string();
-                cache_store(code, *source, &movie);
-                return Ok(FetchedMetadata {
-                    movie,
-                    from_cache: false,
-                });
-            }
-            Err(error) => {
-                errors.push(format!("{}：{}", source.label(), error.message));
-            }
+    // A user-picked candidate is always fetched fresh: the cache is keyed by
+    // code only and cannot tell two works with the same code apart.
+    if chosen_url.is_none() && use_cache {
+        if let Some(movie) = cache_lookup(code, source, settings.cache_days) {
+            return Ok(FetchedMetadata {
+                movie,
+                from_cache: true,
+            });
         }
     }
 
-    let message = if errors.is_empty() {
-        format!("没有可用的刮削来源")
-    } else {
-        errors.join("；")
+    let base = settings.base_for(source);
+    let result = match source {
+        Source::Javbus => match chosen_url {
+            Some(url) => javbus::fetch_detail_url(client, base, code, url).await,
+            None => javbus::fetch_movie(client, base, code).await,
+        },
+        Source::Javlibrary => match chosen_url {
+            Some(url) => javlibrary::fetch_detail_url(client, base, code, url).await,
+            None => javlibrary::fetch_movie(client, base, code).await,
+        },
     };
-    // Every configured source answered without knowing the code.
-    if order.len() > 1 {
-        Err(ScrapeError::not_found(format!(
-            "两个来源都没有找到 {code}（{message}）"
-        )))
-    } else {
-        Err(ScrapeError::failed(message))
+
+    match result {
+        Ok(mut movie) => {
+            movie.source = source.id().to_string();
+            if chosen_url.is_none() {
+                cache_store(code, source, &movie);
+            }
+            Ok(FetchedMetadata {
+                movie,
+                from_cache: false,
+            })
+        }
+        Err(error) => Err(ScrapeError {
+            message: format!("{}：{}", source.label(), error.message),
+            not_found: error.not_found,
+            candidates: error.candidates,
+        }),
     }
 }
 
-/// Download the scraped cover into `data/covers` (never into the media folder).
+/// Download one scraped cover into `data/covers` (never into the media folder).
 pub async fn download_cover(
     client: &Client,
     movie: &ScrapedMovie,
-) -> std::result::Result<Option<String>, String> {
-    let Some(url) = movie
-        .cover_url
-        .as_deref()
-        .filter(|value| !value.trim().is_empty())
-    else {
-        return Ok(None);
-    };
-
+    kind: store::CoverKind,
+    url: &str,
+) -> std::result::Result<String, String> {
     let referer = Some(movie.source_url.as_str()).filter(|value| !value.is_empty());
     let bytes = http::fetch_bytes(client, url, 12 * 1024 * 1024, referer).await?;
     let covers_dir = store::app_data_dir()?.join("covers");
@@ -183,7 +169,7 @@ pub async fn download_cover(
     let stem = format!(
         "{}_{}",
         crate::sanitize_file_stem(&movie.code),
-        store::CoverKind::Landscape.suffix()
+        kind.suffix()
     );
     let path = covers_dir.join(format!("{stem}.{extension}"));
     fs::write(&path, &bytes).map_err(|error| format!("写入封面失败：{error}"))?;
@@ -193,17 +179,12 @@ pub async fn download_cover(
         .ok_or_else(|| "封面路径不是有效文本".to_string())?
         .to_string();
 
-    // Thumbnail is best effort: without ffmpeg the original cover still shows.
+    // Thumbnails are best effort; the full-size cover still renders without one.
     if let Some(thumbs_dir) = covers_dir.join("thumbs").to_str() {
-        let _ = media::extract_thumb_from_cover(
-            &path_text,
-            thumbs_dir,
-            &stem,
-            store::CoverKind::Landscape.thumb_width(),
-        );
+        let _ = media::write_thumbnail(&path_text, thumbs_dir, &stem, kind.thumb_width());
     }
 
-    Ok(Some(path_text))
+    Ok(path_text)
 }
 
 /// Map a scraped record onto the storage layer.
@@ -211,7 +192,8 @@ pub fn persist(
     conn: &rusqlite::Connection,
     movie_id: i64,
     movie: &ScrapedMovie,
-    cover_path: Option<&str>,
+    cover_landscape: Option<&str>,
+    cover_portrait: Option<&str>,
     force: bool,
 ) -> std::result::Result<store::ApplySummary, String> {
     let meta = store::ScrapedMeta {
@@ -221,11 +203,13 @@ pub fn persist(
         release_date: movie.release_date.as_deref(),
         duration_secs: movie.duration_secs,
         director: movie.director.as_deref(),
-        studio: movie.studio.as_deref().or(movie.label.as_deref()),
+        maker: movie.studio.as_deref(),
+        studio: movie.label.as_deref().or(movie.studio.as_deref()),
         series: movie.series.as_deref(),
         genres: &movie.genres,
         actors: &movie.actors,
-        cover_landscape: cover_path,
+        cover_landscape,
+        cover_portrait,
     };
     store::apply_scraped_metadata(conn, movie_id, &meta, force)
 }
@@ -235,10 +219,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn settings_default_to_javbus_with_fallback() {
+    fn settings_default_to_javbus() {
         let settings = ScrapeSettings::default();
         assert_eq!(settings.source, "javbus");
-        assert!(settings.fallback);
         assert_eq!(settings.base_for(Source::Javbus), "https://www.javbus.com");
         assert_eq!(
             settings.base_for(Source::Javlibrary),
@@ -305,18 +288,59 @@ mod tests {
             }
         };
         println!(
-            "javbus live ok: title={} date={} duration={} genres={} actors={} cover={} previews={}",
+            "javbus live ok: title={} date={} duration={} genres={} actors={} cover={} portrait={} previews={}",
             movie.title.is_some(),
             movie.release_date.is_some(),
             movie.duration_secs.is_some(),
             movie.genres.len(),
             movie.actors.len(),
-            movie.cover_url.is_some(),
+            movie.cover_url_landscape.is_some(),
+            movie.cover_url_portrait.is_some(),
             movie.preview_urls.len(),
         );
         assert!(movie.title.is_some(), "title should parse");
-        assert!(movie.cover_url.is_some(), "cover should parse");
+        assert!(
+            movie.cover_url_landscape.is_some(),
+            "landscape cover should parse"
+        );
+        assert!(
+            movie.cover_url_portrait.is_some(),
+            "portrait thumbnail should parse"
+        );
         assert!(!movie.genres.is_empty(), "genres should parse");
+    }
+
+    /// Live: ANX-001 exists several times on JavBus, so a scrape must hand the
+    /// candidates back instead of silently picking the first hit.
+    #[test]
+    #[ignore = "network: hits javbus.com"]
+    fn live_ambiguous_code_returns_candidates() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let client = http::build_client(&HttpConfig::default()).unwrap();
+        let error = runtime
+            .block_on(javbus::fetch_movie(
+                &client,
+                Source::Javbus.default_base(),
+                "ANX-001",
+            ))
+            .expect_err("several works share this code");
+        println!(
+            "ambiguous code: candidates={} first_has_date={} first_has_thumb={}",
+            error.candidates.len(),
+            error.candidates[0].release_date.is_some(),
+            error.candidates[0].thumb_url.is_some(),
+        );
+        assert!(error.candidates.len() >= 2, "expected several candidates");
+        assert!(
+            error
+                .candidates
+                .iter()
+                .all(|hit| crate::scraper::codes_match(&hit.code, "ANX-001")),
+            "candidates keep the requested code"
+        );
     }
 
     /// javlibrary answers scripted requests with 403 from this machine; the
@@ -341,7 +365,7 @@ mod tests {
                 movie.release_date.is_some(),
                 movie.genres.len(),
                 movie.actors.len(),
-                movie.cover_url.is_some(),
+                movie.cover_url_portrait.is_some(),
             ),
             Err(error) => println!(
                 "javlibrary live unavailable: not_found={} message_len={}",
@@ -375,7 +399,6 @@ mod tests {
 
         let settings = ScrapeSettings {
             source: "javbus".to_string(),
-            fallback: false,
             cache_days: 0,
             delay_ms: 0,
             ..ScrapeSettings::default()
@@ -387,20 +410,61 @@ mod tests {
             .unwrap();
 
         let fetched = runtime
-            .block_on(fetch_metadata(&client, &settings, &target.code, false))
+            .block_on(fetch_metadata(
+                &client,
+                &settings,
+                &target.code,
+                false,
+                None,
+            ))
             .expect("live fetch should succeed");
+        let landscape_url = fetched
+            .movie
+            .cover_url_landscape
+            .clone()
+            .expect("provider should expose a landscape cover");
         let cover = runtime
-            .block_on(download_cover(&client, &fetched.movie))
+            .block_on(download_cover(
+                &client,
+                &fetched.movie,
+                store::CoverKind::Landscape,
+                &landscape_url,
+            ))
             .expect("cover download should succeed");
-        let summary = persist(&conn, target.id, &fetched.movie, cover.as_deref(), false).unwrap();
+        let portrait_url = fetched
+            .movie
+            .cover_url_portrait
+            .clone()
+            .expect("javbus should expose the portrait thumbnail");
+        let portrait = runtime
+            .block_on(download_cover(
+                &client,
+                &fetched.movie,
+                store::CoverKind::Portrait,
+                &portrait_url,
+            ))
+            .expect("portrait download should succeed");
+        assert!(
+            portrait.contains("_portrait"),
+            "portrait is stored in its own slot"
+        );
+        let summary = persist(
+            &conn,
+            target.id,
+            &fetched.movie,
+            Some(&cover),
+            Some(&portrait),
+            false,
+        )
+        .unwrap();
 
         let detail = store::get_movie(&conn, target.id).unwrap();
         println!(
-            "live scrape applied: filled={} tags={} actors={} cover_saved={} title={} date={} actors_row={}",
+            "live scrape applied: filled={} tags={} actors={} portrait_saved={} title={} date={} actors_row={}",
             summary.filled.len(),
             summary.tags,
             summary.actors,
-            cover.is_some(),
+            Path::new(&portrait).exists(),
             detail.title.is_some(),
             detail.release_date.is_some(),
             detail.actors.is_some(),
@@ -412,6 +476,11 @@ mod tests {
         assert!(!summary.filled.is_empty(), "summary records fills");
         let cover_path = detail.cover_landscape.expect("cover path stored");
         assert!(Path::new(&cover_path).exists(), "cover file exists on disk");
+        let portrait_path = detail.cover_portrait.expect("portrait path stored");
+        assert!(
+            Path::new(&portrait_path).exists(),
+            "derived portrait exists on disk"
+        );
         assert!(detail.scraped_at.is_some(), "scraped_at stamped");
         assert!(detail.scrape_error.is_none(), "no error recorded");
 

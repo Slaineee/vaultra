@@ -84,9 +84,10 @@ pub fn parse_detail(html: &str, base: &str, code: &str) -> Option<ScrapedMovie> 
     scraped.label = first_text(&document, "#video_label .text");
     scraped.series = first_text(&document, "#video_series .text");
 
+    // The jacket is the portrait cover this library mostly shows.
     let cover_selector = selector("#video_jacket_img");
     let jacket_selector = selector("#video_jacket a");
-    scraped.cover_url = document
+    scraped.cover_url_portrait = document
         .select(&cover_selector)
         .next()
         .and_then(|image| image.value().attr("src"))
@@ -118,7 +119,7 @@ pub fn parse_detail(html: &str, base: &str, code: &str) -> Option<ScrapedMovie> 
 
     if scraped.title.is_none()
         && scraped.release_date.is_none()
-        && scraped.cover_url.is_none()
+        && scraped.cover_url_portrait.is_none()
         && scraped.actors.is_empty()
     {
         return None;
@@ -160,6 +161,15 @@ pub fn parse_search(html: &str, base: &str, code: &str) -> Vec<SearchHit> {
                 .next()
                 .map(|element| text_of(&element))
                 .or_else(|| clean_text(&card_text)),
+            release_date: card
+                .select(&selector("div.date, date"))
+                .next()
+                .and_then(|element| normalize_date(&text_of(&element))),
+            thumb_url: card
+                .select(&selector("img"))
+                .next()
+                .and_then(|image| image.value().attr("src"))
+                .map(|src| absolute_url(base, src)),
         });
     }
 
@@ -178,6 +188,8 @@ pub fn parse_search(html: &str, base: &str, code: &str) -> Vec<SearchHit> {
                     .unwrap_or_default(),
                 url: absolute_url(base, href),
                 title: clean_text(&text),
+                release_date: None,
+                thumb_url: None,
             });
         }
     }
@@ -203,17 +215,31 @@ pub async fn fetch_movie(
         return Ok(scraped);
     }
 
-    let hit = parse_search(&html, base, code)
+    let hits: Vec<SearchHit> = parse_search(&html, base, code)
         .into_iter()
-        .find(|hit| codes_match(&hit.code, code));
+        .filter(|hit| codes_match(&hit.code, code))
+        .collect();
 
-    let Some(hit) = hit else {
-        return Err(ScrapeError::not_found(format!(
+    match hits.len() {
+        0 => Err(ScrapeError::not_found(format!(
             "JavLibrary 没有找到 {code}"
-        )));
-    };
+        ))),
+        1 => fetch_detail_url(client, base, code, &hits[0].url).await,
+        count => Err(ScrapeError::ambiguous(
+            format!("JavLibrary 有 {count} 部同番号作品，请选择正确的一部"),
+            hits,
+        )),
+    }
+}
 
-    let detail_html = fetch_text(client, &hit.url, &headers)
+/// Fetch one known detail URL (used when the user picked a candidate).
+pub async fn fetch_detail_url(
+    client: &reqwest::Client,
+    base: &str,
+    code: &str,
+    url: &str,
+) -> std::result::Result<ScrapedMovie, ScrapeError> {
+    let detail_html = fetch_text(client, url, &request_headers())
         .await
         .map_err(|error| ScrapeError::failed(format!("JavLibrary 详情页：{error}")))?;
     parse_detail(&detail_html, base, code)
@@ -264,9 +290,10 @@ mod tests {
         assert_eq!(scraped.genres, vec!["类别甲", "类别乙"]);
         assert_eq!(scraped.actors, vec!["示例演员甲", "示例演员乙"]);
         assert_eq!(
-            scraped.cover_url.as_deref(),
+            scraped.cover_url_portrait.as_deref(),
             Some("https://cdn.example.com/jacket/test.jpg")
         );
+        assert_eq!(scraped.cover_url_landscape, None);
     }
 
     #[test]

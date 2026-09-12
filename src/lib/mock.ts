@@ -1,8 +1,6 @@
 import type {
-  CoverGenerationStats,
   ImportStats,
   Library,
-  LibraryStats,
   MovieDetail,
   MovieFile,
   MovieSummary,
@@ -95,9 +93,10 @@ function buildMovies(): MovieSummary[] {
       cover_portrait: hasPortrait ? demoCover(code, "portrait", index) : null,
       cover_landscape: hasLandscape ? demoCover(code, "landscape", index) : null,
       created_at: created.toISOString(),
-      my_rating: index % 6 === 0 ? 9 : null,
       series: index % 4 === 0 ? SERIES[index % SERIES.length] : null,
       studio: index % 3 === 0 ? STUDIOS[index % STUDIOS.length] : null,
+      maker: index % 4 === 0 ? STUDIOS[(index + 1) % STUDIOS.length] : null,
+      actors: index % 2 === 0 ? "示例演员甲, 示例演员乙" : null,
       scraped_at: index % 5 === 0 ? created.toISOString() : null,
       scrape_error: index % 17 === 0 ? "示例：来源暂时不可用" : null,
       file_count: index % 11 === 0 ? 2 : 1,
@@ -131,7 +130,6 @@ const DEFAULT_SETTINGS: UiSettings = {
   view_mode: "grid",
   sort_key: "added",
   scrape_source: "javbus",
-  scrape_fallback: true,
   scrape_base_javbus: "https://www.javbus.com",
   scrape_base_javlibrary: "https://www.javlibrary.com",
   scrape_proxy: "",
@@ -190,35 +188,19 @@ function detailFor(movie: MovieSummary): MovieDetail {
       "这是开发期演示数据，用于在浏览器里检查封面墙与详情面板的排版，不代表任何真实影片信息。",
     duration: movie.duration,
     favorite: movie.favorite,
-    my_rating: movie.my_rating,
     watched_at: movie.watched_at,
     cover_portrait: movie.cover_portrait,
     cover_landscape: movie.cover_landscape,
     release_date: movie.id % 4 === 0 ? "2024-05-01" : null,
     series: movie.series,
     studio: movie.studio,
+    maker: movie.maker,
     category: CATEGORIES[movie.id % CATEGORIES.length],
     director: movie.id % 3 === 0 ? "示例导演" : null,
     source: movie.scraped_at ? "javbus" : null,
     scraped_at: movie.scraped_at,
     scrape_error: movie.scrape_error,
     actors: movie.id % 2 === 0 ? "示例演员甲, 示例演员乙" : null,
-  };
-}
-
-function statsFor(libraryId: number | null | undefined): LibraryStats {
-  const scoped = scopedMovies(libraryId);
-  const withCover = scoped.filter(
-    (movie) => movie.cover_portrait || movie.cover_landscape,
-  ).length;
-  return {
-    total_movies: scoped.length,
-    favorite_movies: scoped.filter((movie) => movie.favorite).length,
-    watched_movies: scoped.filter((movie) => movie.watched_at).length,
-    with_cover: withCover,
-    without_cover: scoped.length - withCover,
-    total_files: scoped.reduce((total, movie) => total + movie.file_count, 0),
-    total_duration: scoped.reduce((total, movie) => total + (movie.duration ?? 0), 0),
   };
 }
 
@@ -247,8 +229,6 @@ export async function invokeMock<T>(command: string, args: MockArgs): Promise<T>
         return 1;
       case "list_movies":
         return scopedMovies(args?.libraryId as number | null);
-      case "get_library_stats":
-        return statsFor(args?.libraryId as number | null);
       case "get_movie": {
         const movie = movies.find((entry) => entry.id === args?.movieId);
         if (!movie) {
@@ -274,14 +254,6 @@ export async function invokeMock<T>(command: string, args: MockArgs): Promise<T>
       case "scan_library":
       case "add_video_files":
         return importStats(command === "scan_library" ? 12 : (args?.paths as string[]).length);
-      case "extract_movie_cover": {
-        const movie = movies.find((entry) => entry.id === args?.movieId);
-        const cover = movie ? demoCover(movie.code, "landscape", movie.id) : "";
-        movies = movies.map((entry) =>
-          entry.id === args?.movieId ? { ...entry, cover_landscape: cover } : entry,
-        );
-        return cover;
-      }
       case "set_movie_cover": {
         const kind = args?.kind as "portrait" | "landscape";
         const source = args?.sourcePath as string | null;
@@ -295,13 +267,6 @@ export async function invokeMock<T>(command: string, args: MockArgs): Promise<T>
         );
         return source;
       }
-      case "generate_missing_covers":
-        return {
-          generated: 0,
-          thumbs_generated: 0,
-          failed: 0,
-          errors: [],
-        } satisfies CoverGenerationStats;
       case "update_movie_meta": {
         const input = args as unknown as {
           movieId: number;
@@ -310,7 +275,8 @@ export async function invokeMock<T>(command: string, args: MockArgs): Promise<T>
           series: string | null;
           studio: string | null;
           duration: number | null;
-          myRating: number | null;
+          maker: string | null;
+          actors: string | null;
         };
         movies = movies.map((movie) =>
           movie.id === input.movieId
@@ -320,8 +286,9 @@ export async function invokeMock<T>(command: string, args: MockArgs): Promise<T>
                 title: input.title?.trim() || null,
                 series: input.series?.trim() || null,
                 studio: input.studio?.trim() || null,
+                maker: input.maker?.trim() || null,
+                actors: input.actors?.trim() || null,
                 duration: input.duration,
-                my_rating: input.myRating,
               }
             : movie,
         );
@@ -351,20 +318,29 @@ export async function invokeMock<T>(command: string, args: MockArgs): Promise<T>
         }
         movies = movies.map((entry) =>
           entry.id === movie.id
-            ? { ...entry, scraped_at: new Date().toISOString(), scrape_error: null }
+            ? {
+                ...entry,
+                scraped_at: new Date().toISOString(),
+                scrape_error: null,
+                cover_portrait:
+                  entry.cover_portrait ?? demoCover(entry.code, "portrait", entry.id),
+                cover_landscape:
+                  entry.cover_landscape ?? demoCover(entry.code, "landscape", entry.id),
+              }
             : entry,
         );
         return {
           movie_id: movie.id,
           source: "javbus",
           title: movie.title,
-          cover_saved: false,
+          cover_saved: true,
           from_cache: false,
           filled: ["标题", "发行日期", "类别×3"],
           skipped: [],
           tags: 3,
           actors: 2,
           warnings: [],
+          candidates: [],
         } satisfies ScrapeOutcome;
       }
       case "scrape_library": {
@@ -387,6 +363,8 @@ export async function invokeMock<T>(command: string, args: MockArgs): Promise<T>
       }
       case "log_frontend":
         return null;
+      case "read_cover_data_url":
+        throw new Error("演示模式使用 data: 封面，无需回退");
       case "log_file_path":
         return "F:\\演示\\data\\logs\\vaultra.log";
       case "open_log_folder":

@@ -25,9 +25,9 @@
 - 缩略图缓存：封面下方生成 `covers/thumbs/<番号>.jpg` 的 180px 墙用缩略图；前端优先加载缩略图，失败时回退原封面。
 - 扫描进度：`scan_library` 通过 Tauri 事件发送 `scan-progress`（scanning/importing/done），前端用进度条展示当前进度。
 - 海报墙/列表双视图：两种视图都使用虚拟滚动；列表行显示缩略图、番号、标题、时长、文件数、收藏/已看状态和操作按钮。
-- 统计面板：`get_library_stats` 聚合影片总数、文件数、收藏/已看、封面覆盖率和总时长；前端以统计卡片和占比条展示。
+- 统计面板（v0.3.0 已按用户要求从界面移除）：`get_library_stats` 仍聚合影片总数、文件数、收藏/已看、封面覆盖率和总时长，暂无前端入口。
 - UI 打磨第一轮：影片库标题改为库名本身，路径作为副标题；操作区分为主操作和次级工具；卡片改为“标题优先、番号次之”；详情面板增加遮罩和封面区；通知自动消失。
-- **封面墙 UI 重构（2026-09）**：整壳层迁移到 Tailwind CSS v4 + shadcn/ui，侧栏只做影片库切换，主区为虚拟滚动封面墙；竖版(147×200)/横版(800×535) 双封面比例切换 + 每档 4 级尺寸预设并持久化；详情改为右侧 Sheet，统计改为 Dialog，入库入口改为「扫描文件夹 + 添加视频菜单 + 全屏拖拽浮层」；旧壳层 `App.tsx`/`AppShell.tsx`/`AppShellV2.tsx` 及其 CSS 与 `assets/react.svg` 已删除。
+- **封面墙 UI 重构（2026-09）**：整壳层迁移到 Tailwind CSS v4 + shadcn/ui，侧栏只做影片库切换（v0.3.0 起底部加「设置」），主区为虚拟滚动封面墙；竖版(147×200)/横版(800×535) 双封面比例切换 + 每档 4 级尺寸预设并持久化；详情改为右侧 Sheet，入库入口改为「扫描文件夹 + 添加视频菜单 + 全屏拖拽浮层」；旧壳层 `App.tsx`/`AppShell.tsx`/`AppShellV2.tsx` 及其 CSS 与 `assets/react.svg` 已删除。
 - 双封面数据模型：`movies.cover_portrait` / `movies.cover_landscape`（v1 的 `cover` 已迁移到横版槽位并删除该列），缩略图 `covers/thumbs/<封面文件名>.jpg`（竖版 180px、横版 480px）。
 - 影片库作用域：`files.library_id` 让切换影片库真正过滤封面墙与统计，库列表显示每个库的影片数。
 - UI 偏好持久化：新增 `settings` 表，保存 `cover_mode`、`cover_size_portrait`、`cover_size_landscape`、`view_mode`、`sort_key`。
@@ -38,15 +38,51 @@
 - **M2 刮削 v1（2026-09）**：新增 `src-tauri/src/scraper/`（`mod.rs` 类型与工具、`http.rs` 客户端、`javbus.rs`、`javlibrary.rs`、`pipeline.rs` 编排）。JavBus 走 `{base}/{番号}`，字段来自 `p > span.header` 七个标签，标题 `h3`、封面 `a.bigImage img`、预览 `a.sample-box`、演员 `#avatar-waterfall a.avatar-box`；JavLibrary 走 `vl_searchbyid.php`（带 `over18=1` cookie），按 `#video_*` id 选择器解析。写入策略：默认只填空字段，`force` 才覆盖；番号永不改写；失败写 `movies.scrape_error`。缓存 `scrape_cache`（番号+来源，默认 7 天）。设置项：`scrape_source`(javbus/javlibrary/auto)、`scrape_fallback`、`scrape_base_javbus`、`scrape_base_javlibrary`、`scrape_proxy`、`scrape_cache_days`、`scrape_delay_ms`、`scrape_timeout_secs`。界面：工具栏「刮削」菜单（缺失/全部重刮/设置）+ 详情面板单部刮削 + `scrape-progress` 进度条。
 - 刮削相关命令：`scrape_movie(movie_id, force)`、`scrape_library(library_id, only_missing, force)`；迁移 v3 增加 `movies.scrape_error`。
 - 测试 37 项通过（新增 14 项：解析、URL/日期/时长工具、来源顺序、缓存 TTL、设置校验、迁移 v3）；另有 3 个 `#[ignore]` 真实网络测试，其中 `live_scrape_end_to_end` 已实测通过（真实站点 → 9 个字段 + 11 类别 + 1 演员 + 封面落盘 + 入库）。
-- **日志系统（2026-09，为实机测试加）**：`src-tauri/src/logger.rs` 写 `<数据目录>\logs\vaultra.log`（本地时间戳；超过 4MB 轮转为 `vaultra.log.1`）。记录启动上下文（版本/exe/数据目录/刮削设置/代理/Mica 结果/schema 版本）、扫描与入库统计、每部刮削（来源/缓存/URL/填充与跳过字段/封面/错误）、封面生成与上传、panic；前端 `error`/`unhandledrejection` 通过 `log_frontend` 命令回传。界面入口：「刮削」→ 刮削设置… → 打开日志文件夹（`open_log_folder`）。日志只记录路径、状态与错误，不记录刮削到的标题/演员。
-- **便携版（免安装）**：`npm run tauri build -- --no-bundle` 产出 `src-tauri/target/release/vaultra.exe`，连同 `使用说明.txt` 打包为 `dist-portable/Vaultra-0.2.1-portable.zip`（`dist-portable/` 已加入 .gitignore）。数据默认落在 exe 同级 `data\`，整包可拷贝/U 盘运行。当前版本号 0.2.1（含 Tauri 参数名修复，package.json / Cargo.toml / tauri.conf.json 三处保持一致）。
+- **日志系统（2026-09，为实机测试加）**：`src-tauri/src/logger.rs` 写 `<数据目录>\logs\vaultra.log`（本地时间戳；超过 4MB 轮转为 `vaultra.log.1`）。记录启动上下文（版本/exe/数据目录/刮削设置/代理/Mica 结果/schema 版本）、扫描与入库统计、每部刮削（来源/缓存/URL/填充与跳过字段/封面/错误）、封面生成与上传、panic；前端 `error`/`unhandledrejection` 通过 `log_frontend` 命令回传。界面入口：侧栏「设置」→ 打开日志文件夹（`open_log_folder`）。日志只记录路径、状态与错误，不记录刮削到的标题/演员。
+- **便携版（免安装）**：`npm run tauri build -- --no-bundle` 产出 `src-tauri/target/release/vaultra.exe`，连同 `使用说明.txt` 打包为 `dist-portable/Vaultra-0.4.0-portable.zip`（`dist-portable/` 已加入 .gitignore）。数据默认落在 exe 同级 `data\`，整包可拷贝/U 盘运行。当前版本号 0.4.0（package.json / Cargo.toml / tauri.conf.json 三处保持一致）。
 - 实机冒烟结果（release 便携版）：启动日志写入正常、`mica backdrop requested ok=true`（本机 Win11 生效）、`db self test: sqlite ok, schema_version=3`。
+
+### 第三轮实机反馈修复（2026-09-13，v0.4.0）
+
+1. **「从视频抽帧生成封面」整条链路删除**：Rust 命令 `extract_movie_cover`、`generate_missing_covers`、`media::extract_cover`、`media::write_portrait_crop`，以及前端「从视频抽帧」「从视频补齐封面」入口和 `CoverGenerationStats` 类型全部移除。封面只有两个来源：刮削下载与手动上传；源站没有对应比例时保持空槽位 + 占位块。
+2. 侧栏品牌区去掉「本地影片库 · 视频文件只读」副标题，只保留 `Vaultra` + 版本号。
+3. 设置弹窗把两个站点拆成**互相独立的模块**：RadioGroup 单选启用 + 各自域名输入 + 各自说明（截图里两个域名并排挤在一行的问题消失），为后续按站点扩展留位置。
+4. **竖版封面不再由横版裁切**：实测 JavBus 的竖版正封面是 `pics/thumb/<hash>.jpg`（**147×200**，与产品竖版槽位一致），横版是 `pics/cover/<hash>_b.jpg`，两者同 hash；`javbus::portrait_url_from_cover` 负责推导，下载后直接落盘。
+5. **JavBus 搜索必须带 `existmag=all`**：站点默认只显示有磁链的作品（页面上的「顯示全部影片」就是设置这个 cookie）。实测 `ANX-001` 带上 cookie 后返回 5 条，其中 2 条番号精确为 ANX-001（`/ANX-001_2012-01-01`、`/ANX-001_oqc`），此前会误报"没有找到"。
+6. **同番号多作品改为用户选择**：`ScrapeError::ambiguous` 携带候选列表（番号 / 发行日期 / 标题 / 缩略图 URL），`scrape_movie` 以 `candidates` 字段返回，前端弹出 `ScrapeCandidateDialog`；批量刮削无法逐条询问，把这类影片记为失败并提示"请单独刮削并选择"。选中后走 `fetch_detail_url` 直接抓该详情页，且不写缓存（缓存按番号键无法区分同号作品）。
+7. 新增 shadcn `RadioGroup`（`src/components/ui/radio-group.tsx`）；`SearchHit` 扩展 `release_date` / `thumb_url`。候选弹窗暂不渲染缩略图（JavBus 图片有防盗链，WebView 直连会 403），用发行日期 + 标题区分。
+8. **封面显示根因确认**：用户 0.3.0 实机日志里出现 `cover served inline ... asset_scope_allowed=false` —— `tauri.conf.json` 的 `$EXE/data/covers/**` 静态 scope 不匹配 Windows 规范化后的 `\\?\F:\...` 路径，所以 asset 协议一直取不到文件，全部走内联 data URL 兜底（能显示但慢）。修法：启动时用 `app.asset_protocol_scope().allow_directory(canonical_covers, true)` 以 glob 转义后的真实路径补一条规则，并记录 `dir_check/file_check`，下轮日志可直接确认快速路径是否生效。
+
+数据与行为：本轮无 schema 变更（仍是 v4）；移除上述命令后 `media.rs` 只剩 `probe_file` + 纯 Rust 缩略图，应用里已无任何 ffmpeg 依赖（ffprobe 仍在用，缺失时文件分辨率/时长为空）。
+
+### 第二轮实机反馈修复（2026-09-13，v0.3.0）
+
+用户实测反馈（原始清单 → 处理）：
+
+1. 侧栏 V 图标 → 删除；品牌区只保留 `Vaultra` 字样与 `v{__APP_VERSION__}` 小版本号（Vite `define` 注入 `package.json` 版本）。
+2. 侧栏「新建影片库」与影片库条目可读性差 → 重排：品牌区 / 新建按钮 / 列表标题 + 计数 / 库条目（名称 + 路径 + 影片数胶囊，选中态用柔和强调底 + 环形描边）/ 底部状态灯 + 「设置」按钮。
+3. 封面墙与顶部菜单排版问题 → 头部拆成「标题 + 入库操作」和「视图控制 + 筛选 + 计数」两行，控件统一 32px 高、可换行；卡片标题与元信息固定两行高度（`CAPTION_HEIGHT = 42`），虚拟滚动行高与真实渲染一致。
+4. 刮削拿不到小封面、刮削完成后封面不显示 → JavBus 只发行横版封面（实测 `/pics/cover/xxx.jpg` 为 404，只有 `_b.jpg`），v0.3.0 先用纯 Rust `image` 把横版居中裁切成竖版（**v0.4.0 已改为直接下载站点自带的 `pics/thumb/<hash>.jpg` 竖版缩略图，见第三轮**）；前端封面按「缩略图 → 原图 → `read_cover_data_url` 内联 data URL」三级回退，并写日志（含 asset protocol scope 检查结果）。
+5. 封面移除只处理横版、且不删 data 内图片 → 两个槽位都提供「移除」（无封面时禁用）；`remove_cover_files` 同步删除封面与缩略图，路径先 canonicalize 并校验必须在 `data/covers` 内；替换封面时也会删除旧文件。
+6. 删除右上角统计功能 → 移除 `stats-dialog.tsx`、`api.getLibraryStats`、`LibraryStats` 类型与工具栏入口（Rust `get_library_stats` 命令保留，暂无人调用）。
+7. 详情增加制作商、刮削也获取 → schema v4 新增 `movies.maker`；JavBus「製作商」→ maker、「發行商」→ studios，JavLibrary `#video_maker`/`#video_label` 同理。
+8. 详情字段顺序与编辑 → 固定为 番号、标题、演员、导演、制作商、发行商、系列、类别、发行日期、时长；空值不渲染；编辑表单覆盖全部字段（演员逗号分隔，写入 `movie_actors`）；删除「我的评分」。
+9. 筛选增加制作商、演员 → `GroupFilter` 扩展为 全部/系列/制作商/发行商/演员，选项从当前库的 `MovieSummary` 派生（演员按逗号拆分去重）。
+10. 刮削设置简化 → 去掉「自动」来源与「失败回退」开关，只保留 JavBus / JavLibrary 二选一；两个域名输入分别标注为对应来源，并高亮当前来源。
+11. 新增全局设置入口 → 侧栏底部「设置」打开 `settings-dialog.tsx`：刮削来源 + 域名、代理、缓存天数/请求间隔/超时、日志目录；原「刮削设置…」入口移除。
+
+配套数据与行为变化：
+
+- schema v4：`movies` 新增 `maker`，删除 `my_rating`（SQLite 支持 DROP COLUMN，失败则保留空列），并清理 `settings.scrape_fallback` 键。
+- `ScrapedMovie` 封面字段改为 `cover_url_portrait` / `cover_url_landscape`；JavBus 只填横版，JavLibrary 只填竖版。
+- `list_scrape_targets(only_missing=true)` 现在也覆盖「已刮削但缺标题/封面或上次失败」的影片，批量刮削可修复残缺库。
+- 新增 Rust 依赖 `image`（jpeg/png/webp/bmp，无默认特性）；封面链路不再依赖 ffmpeg。
 
 尚未完成：
 
 - ffprobe/ffmpeg sidecar 未内置。
-- 封面提取已实现，但仍依赖系统 `ffmpeg` 或 `VAULTRA_FFMPEG`；sidecar 尚未内置。
-- 上传封面后的缩略图同样依赖系统 `ffmpeg`：缺失时只影响缩略图，界面会回退到原图。
+- 应用已完全不依赖 `ffmpeg`（抽帧功能在 v0.4.0 删除；封面缩略图为纯 Rust）。
+- 影片文件的分辨率/时长探测仍依赖系统 `ffprobe`，缺失时文件信息留空（用户机器目前没装，所以 `files.width/height` 为空）。
 - Mica 与真实 Windows 窗口行为尚未在应用内实机截图验证（本机浏览器仅验证了 DOM 层）。
 - 审计脚本 `audit-tauri-windows-glass.mjs` 报 TWG203，属静态文本误报（见踩坑记录）。
 - M1 体验项已基本齐备；后续重点是继续打磨 App 本体，再补 ffmpeg/ffprobe sidecar。
@@ -81,7 +117,7 @@
 
 ### UI 壳层已切换为产品型布局
 
-`main.tsx` 加载新的 `App.tsx`（2026-09 重构版）。壳层包含影片库侧边栏、沉浸式库工具栏（标题/搜索/入库/视图控制）、虚拟滚动封面墙与列表、右侧详情 Sheet、统计 Dialog。旧壳层文件已删除。
+`main.tsx` 加载新的 `App.tsx`（2026-09 重构版）。壳层包含影片库侧边栏（品牌 + 新建 + 列表 + 设置）、沉浸式库工具栏（标题/搜索/入库/视图控制/筛选）、虚拟滚动封面墙与列表、右侧详情 Sheet、全局设置 Dialog。旧壳层文件已删除，统计 Dialog 已在 v0.3.0 移除。
 
 窗口保持 Windows 原生标题栏与 decorations；当前不启用 Mica/Acrylic，也未设置 `transparent: true`。玻璃效果是 solid-first 的 DOM 方案，仅在 `@supports` 和 `prefers-reduced-transparency: no-preference` 下增强，并提供 forced-colors 回退。
 
@@ -163,6 +199,22 @@ PowerShell/.NET 自动使用系统代理，所以命令行能抓到 javbus，而
 ### JavBus 封面有防盗链
 
 封面图 `pics/cover/*_b.jpg` 直接下载返回 403。必须带 `Referer`（用影片详情页 URL）与图片 `Accept` 头；已在 `http::fetch_bytes` 支持 referer 参数。
+
+### JavBus 详情页会下发年龄确认页，且只有横版封面
+
+不带 `Referer`/`Accept-Language` 抓 `https://www.javbus.com/{番号}` 会拿到 `Age Verification JavBus` 页面（内含 `#verify` 图）。**带上应用现有的请求头即可拿到正常详情页**（`Referer: base` + 浏览器 UA + `Accept-Language`），不要误判为被封。
+
+同一页面里 `.bigImage` 指向 `/pics/cover/<hash>_b.jpg`（800×535 的封底拼图），而 `/pics/cover/<hash>.jpg` 实测返回 404：JavBus 没有竖版正封面。因此竖版槽位由后端从横版居中裁切生成（`media::write_portrait_crop`），而不是"借比例渲染"。
+
+### 封面已下载但界面不显示
+
+实机反馈：`data/covers/<番号>_landscape.jpg` 已存在、数据库也写入了路径，但封面墙与详情面板都看不到图。当时 `covers/thumbs/` 是空的——缩略图由 ffmpeg 生成，而测试机没有装 ffmpeg，于是每张卡片都要先经历一次缩略图 404 再回退到原图；`asset://` 路径在缩小排查面之前无法确认是否被 scope 拒绝（`assetProtocol.scope` 为 `$EXE/data/covers/**`，代码里 `$EXE` 解析为 exe 所在目录，dev/release 都成立）。
+
+修复与留痕：① 缩略图与竖版裁切改为纯 Rust `image` 实现，`thumbs/` 必然有文件；② 前端封面改为三级回退（缩略图 → 原图 → `read_cover_data_url` 返回的内联 data URL），任一级失败都会写日志；③ `read_cover_data_url` 会顺带记录 `asset_protocol_scope().is_allowed(path)` 的结果，下一轮如果仍然走内联路径，日志能直接指出是不是 scope/协议问题。
+
+**根因（2026-09-13 拿到实机日志后确认）**：日志里确实是 `cover served inline ... asset_scope_allowed=false`，也就是 asset 协议一直拒绝这些文件。原因是 `is_allowed()` 会先把存在的路径 `canonicalize()`，Windows 上得到 `\\?\F:\...` 前缀，而配置里的静态 scope 展开成 `F:\...\covers\**`，前缀不同导致 `glob` 匹配失败（tauri 自己 `canonicalize_parent` 补的那条也没能命中）。所以封面一直靠内联 data URL 兜底显示——**能看见，但每张图都要走一次 IPC + base64**。
+
+修法（v0.4.0）：在 `setup` 里取 `app.asset_protocol_scope()`，对 `canonicalize(<data>/covers)` 调 `allow_directory(dir, true)`，让 tauri 用 `glob::Pattern::escape` 生成能匹配 `\\?\` 前缀的模式；同时把 `dir_check` / `file_check` 写进启动日志，下一轮日志能一眼看出快速路径是否恢复（正常应为 `dir_check=true file_check=true`，且不再出现 `cover served inline`）。
 
 ### JavLibrary 对本机脚本请求返回 403
 

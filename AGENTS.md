@@ -56,6 +56,28 @@ Recommended dials:
 - `MOTION_INTENSITY: 4`
 - `VISUAL_DENSITY: 5`
 
+### Required design skills
+
+Any UI work — a new screen, a redesign, a layout or visual fix — must start by
+reading these three skills and following them, in this order:
+
+1. **design-taste-frontend** — `C:\Users\Jiawei Lee\.codex\skills\design-taste-frontend\SKILL.md`
+   Pick the design direction before writing markup; on redesigns audit the
+   incumbent UI first instead of repainting it.
+2. **impeccable** — `C:\Users\Jiawei Lee\.codex\skills\impeccable\SKILL.md`
+   Operate-mode craft floor: hierarchy, spacing rhythm, states (hover /
+   focus-visible / disabled / loading / empty), contrast, motion budget, and the
+   anti-slop bans. Run its checks as one batched pass, not a polish loop.
+3. **windows-liquid-glass-ui** — `C:\Users\Jiawei Lee\.codex\skills\windows-liquid-glass-ui\SKILL.md`
+   Tauri 2 + Windows glass rules: Mica through the Rust `enable_window_backdrop`
+   command, DOM glass only on navigation/toolbar/transient layers, and the
+   fallback ladder for reduced transparency, remote desktop and forced colors.
+
+Read each `SKILL.md` in full before editing, and keep the rules below consistent
+with what they prescribe. Skills never override product requirements in this
+file; when they disagree, the product requirements win and the conflict gets a
+line in `MEMORY.md`.
+
 ### Stack conventions
 
 - Tailwind CSS v4 via `@tailwindcss/vite`; tokens live in `src/styles/globals.css` (`@theme inline` maps them to utilities).
@@ -68,7 +90,10 @@ Recommended dials:
 
 - Keep the app in landscape HD proportions: default `1280x720`, minimum
   `960x540`.
-- Use the left sidebar only for creating and switching between libraries.
+- Use the left sidebar only for creating and switching between libraries, and
+  for the global settings entry at its bottom. The brand block is the wordmark
+  `Vaultra` plus the version from `package.json` (injected as `__APP_VERSION__`);
+  do not reintroduce a logo tile, a tagline or any subtitle under the wordmark.
 - Show an immersive title and search area when a library is selected.
 - Provide three library-ingest actions in the main library view: scan folder,
   drag and drop video files, and add a video file path manually.
@@ -77,13 +102,28 @@ Recommended dials:
   offers four preset sizes per ratio (portrait 130/170/210/260px, landscape
   240/320/420/540px); both the ratio and each size are remembered.
 - A missing cover shows the shared placeholder tile. Never substitute the other
-  ratio, and never fabricate covers, ratings, or metadata.
+  ratio at render time, never fabricate covers or metadata, and never generate a
+  cover from the video file: the only cover sources are scraping and manual
+  upload. JavBus publishes the portrait jacket as `pics/thumb/<hash>.jpg` next
+  to the wide `pics/cover/<hash>_b.jpg`, so both slots come from the site as-is.
+- Cover surfaces load through a three-step chain: wall thumbnail, original file,
+  then an inline data URL from `read_cover_data_url`. Log which step was needed;
+  never let a cover silently disappear.
 - Presentation of the three ingest actions: a `扫描文件夹` primary button, a
   `添加视频` menu (choose files / manual path), and a full-window drop overlay
   while dragging.
 - Movie detail opens as a right-side `Sheet` so the wall keeps its scroll
-  position; statistics open as a `Dialog`. Both keep the current feature set
-  (play via system player, favorite/watched state, metadata editing, file list).
+  position. Metadata reads in this order: 番号、标题、演员、导演、制作商、发行商、
+  系列、类别、发行日期、时长; empty fields are hidden, every field is editable,
+  and there is no personal rating. Cover slots offer upload/replace/remove only.
+- The wall filters by 全部 / 系列 / 制作商 / 发行商 / 演员; ingest stays a
+  `扫描文件夹` primary button plus an `添加视频` menu and the drag overlay.
+- Global settings live in a `Dialog` opened from the sidebar. Each scrape source
+  is its own module (radio to activate it, its own domain field, its own hint) so
+  the two sites can diverge later; proxy, cache/delay/timeout and the log folder
+  live below them. The scrape menu offers only the two scrape actions.
+- When one code matches several works (JavBus reuses codes), the scrape stops and
+  opens a candidate `Dialog`; never auto-pick the first hit.
 
 ### Visual Language
 
@@ -174,9 +214,13 @@ Recommended dials:
 - Network access lives in `src-tauri/src/scraper/` only. One file per source (`javbus.rs`, `javlibrary.rs`): keep pure parsing functions (`parse_detail`, `parse_search`) separate from the fetch function so a markup change is a one-file fix.
 - Unit tests use **synthetic fixtures** written by hand. Never commit a scraped page or scraped titles/cast into the repo; live checks stay behind `#[ignore = "network: ..."]` and print counts/booleans only.
 - Live checks: `cargo test --lib live_ -- --ignored --nocapture` (javbus must pass; javlibrary reports its blocking status).
-- Providers return `ScrapedMovie`; `pipeline.rs` owns source order, caching, cover download and persistence. Storage policy is **fill empty fields only** unless `force` is set, because hand-edited metadata outranks a source. The movie code is never rewritten by scraping.
-- Covers are downloaded into `data/covers/<code>_landscape.<ext>` (hotlink-protected sources need a `Referer` header), thumbnails stay best-effort. Media folders stay untouched.
-- `reqwest` uses the OS proxy by default (`system-proxy` feature) and additionally honours the `scrape_proxy` setting; scraping settings live in the `settings` table (`scrape_source`, `scrape_fallback`, `scrape_base_*`, `scrape_proxy`, `scrape_cache_days`, `scrape_delay_ms`, `scrape_timeout_secs`).
+- Providers return `ScrapedMovie` with `cover_url_portrait` / `cover_url_landscape`; `pipeline.rs` owns source selection, caching, cover download and persistence. There is exactly one configured source per attempt - no automatic fallback. Storage policy is **fill empty fields only** unless `force` is set, because hand-edited metadata outranks a source. The movie code is never rewritten by scraping.
+- JavBus search must send the `existmag=all` cookie: the site hides works without a magnet link by default, which is why a code like `ANX-001` looks "not found". Search cards carry the code in `<date>` elements and the portrait thumb in `img[src]`; parse those instead of scanning free text.
+- A code can map to several works (JavBus suffixes the URL, e.g. `ANX-001_2012-01-01`). Providers return `ScrapeError::ambiguous` with candidate `SearchHit`s, the command hands them to the UI, and the user picks; only then is the detail URL fetched (`fetch_detail_url`). Batch scraping cannot ask, so it reports those rows as failures.
+- Covers are downloaded into `data/covers/<code>_<kind>.<ext>` (hotlink-protected sources need a `Referer` header). Wall thumbnails are generated by the pure-Rust `image` pipeline in `media.rs`, so they work without ffmpeg. Media folders stay untouched.
+- Removing or replacing a cover deletes the previous cover and its thumbnail from `data/covers` (`remove_cover_files`); paths are canonicalised and checked against the covers folder first.
+- `reqwest` uses the OS proxy by default (`system-proxy` feature) and additionally honours the `scrape_proxy` setting; scraping settings live in the `settings` table (`scrape_source`, `scrape_base_*`, `scrape_proxy`, `scrape_cache_days`, `scrape_delay_ms`, `scrape_timeout_secs`).
+- "Missing metadata" batches target movies that were never scraped, failed, or still lack a title/cover, so one run can repair an incomplete library.
 - `actors` has no UNIQUE constraint on `name`, so upserts there use `INSERT ... SELECT ... WHERE NOT EXISTS`, not `ON CONFLICT`.
 
 ## Logging & Portable Builds
@@ -184,5 +228,5 @@ Recommended dials:
 - **Tauri v2 command arguments are camelCase on the JS side.** `ArgumentCase::Camel` is the macro default, so a Rust parameter named `library_id` must be sent as `{ libraryId }`. Sending `library_id` fails at the IPC layer with `invalid args ... missing required key libraryId`, the Rust command body never runs, and nothing is written to the log. `src/lib/api.ts` is the only place allowed to build argument objects - keep it camelCase while Rust parameters stay snake_case. `Option<T>` parameters silently accept a missing key, so a wrong name can hide for a long time.
 - `src-tauri/src/logger.rs` appends to `<data dir>/logs/vaultra.log` (local timestamps, 4MB rotation to `vaultra.log.1`). Log start-up context, scans, imports, scrapes, cover work, and errors. Never log scraped titles/cast or file contents - paths, counts, statuses and error text only.
 - Frontend errors are forwarded through the `log_frontend` command from the window error handlers in `main.tsx`; there is no webview console in a packaged build.
-- Users open the log from 「刮削」→ 刮削设置… → 打开日志文件夹 (`open_log_folder`).
+- Users open the log from the sidebar 设置 dialog → 打开日志文件夹 (`open_log_folder`).
 - Portable build (no installer): `npm run tauri build -- --no-bundle` → `src-tauri/target/release/vaultra.exe`, then copy the exe plus `使用说明.txt` into `dist-portable/` and zip it. `dist-portable/` is gitignored. Data lives next to the exe, so the folder is fully portable; `VAULTRA_DATA_DIR` can move the data elsewhere.

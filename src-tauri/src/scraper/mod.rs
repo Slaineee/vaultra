@@ -66,7 +66,9 @@ pub struct ScrapedMovie {
     pub series: Option<String>,
     pub genres: Vec<String>,
     pub actors: Vec<String>,
-    pub cover_url: Option<String>,
+    /// Some sources publish both jacket ratios, some only one.
+    pub cover_url_portrait: Option<String>,
+    pub cover_url_landscape: Option<String>,
     pub preview_urls: Vec<String>,
 }
 
@@ -75,6 +77,8 @@ pub struct SearchHit {
     pub code: String,
     pub url: String,
     pub title: Option<String>,
+    pub release_date: Option<String>,
+    pub thumb_url: Option<String>,
 }
 
 /// A code with no usable result from any configured source.
@@ -83,6 +87,8 @@ pub struct ScrapeError {
     pub message: String,
     /// True when every source answered but none knew the code.
     pub not_found: bool,
+    /// Several works share the requested code: the user has to pick one.
+    pub candidates: Vec<SearchHit>,
 }
 
 impl ScrapeError {
@@ -90,6 +96,7 @@ impl ScrapeError {
         Self {
             message: message.into(),
             not_found: true,
+            candidates: Vec::new(),
         }
     }
 
@@ -97,24 +104,26 @@ impl ScrapeError {
         Self {
             message: message.into(),
             not_found: false,
+            candidates: Vec::new(),
+        }
+    }
+
+    /// More than one work matches the code; the frontend asks the user.
+    pub fn ambiguous(message: impl Into<String>, candidates: Vec<SearchHit>) -> Self {
+        Self {
+            message: message.into(),
+            not_found: false,
+            candidates,
         }
     }
 }
 
-/// Force a source order: the chosen primary first, the other one as fallback.
-pub fn source_order(setting: &str, fallback: bool) -> Vec<Source> {
-    let primary = match setting {
+/// The provider the user picked. Scraping never silently switches source:
+/// a failure is reported so the user can retry or change the setting.
+pub fn configured_source(setting: &str) -> Source {
+    match setting {
         "javlibrary" => Source::Javlibrary,
         _ => Source::Javbus,
-    };
-    let secondary = match primary {
-        Source::Javbus => Source::Javlibrary,
-        Source::Javlibrary => Source::Javbus,
-    };
-    if setting == "auto" || fallback {
-        vec![primary, secondary]
-    } else {
-        vec![primary]
     }
 }
 
@@ -272,16 +281,11 @@ mod tests {
     }
 
     #[test]
-    fn builds_source_order() {
-        assert_eq!(source_order("javbus", false), vec![Source::Javbus]);
-        assert_eq!(
-            source_order("javbus", true),
-            vec![Source::Javbus, Source::Javlibrary]
-        );
-        assert_eq!(source_order("javlibrary", false), vec![Source::Javlibrary]);
-        assert_eq!(
-            source_order("auto", false),
-            vec![Source::Javbus, Source::Javlibrary]
-        );
+    fn resolves_the_configured_source() {
+        assert_eq!(configured_source("javbus"), Source::Javbus);
+        assert_eq!(configured_source("javlibrary"), Source::Javlibrary);
+        // Unknown or legacy values fall back to the default provider.
+        assert_eq!(configured_source("auto"), Source::Javbus);
+        assert_eq!(configured_source(""), Source::Javbus);
     }
 }

@@ -14,12 +14,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { CoverSlot } from "@/components/app/cover-slot";
-import {
-  formatDate,
-  formatDuration,
-  formatFileSize,
-  formatResolution,
-} from "@/lib/format";
+import { formatDate, formatDuration, formatFileSize, formatResolution } from "@/lib/format";
 import type { CoverKind, MovieDetail, MovieFile, MovieMetaInput } from "@/lib/types";
 
 type MovieDetailSheetProps = {
@@ -34,37 +29,58 @@ type MovieDetailSheetProps = {
   onSaveMeta: (input: Omit<MovieMetaInput, "movie_id">) => Promise<boolean>;
   onUploadCover: (kind: CoverKind) => void;
   onClearCover: (kind: CoverKind) => void;
-  onExtractCover: (detail: MovieDetail) => void;
   onScrape: (detail: MovieDetail, force: boolean) => void;
 };
 
 type MetaForm = {
   title: string;
   code: string;
-  category: string;
-  series: string;
+  actors: string;
+  director: string;
+  maker: string;
   studio: string;
-  release_date: string;
+  series: string;
+  category: string;
+  releaseDate: string;
   durationMinutes: string;
   description: string;
-  my_rating: string;
 };
 
 function formFrom(detail: MovieDetail): MetaForm {
   return {
     title: detail.title ?? "",
     code: detail.code,
-    category: detail.category ?? "",
-    series: detail.series ?? "",
+    actors: detail.actors ?? "",
+    director: detail.director ?? "",
+    maker: detail.maker ?? "",
     studio: detail.studio ?? "",
-    release_date: detail.release_date ?? "",
+    series: detail.series ?? "",
+    category: detail.category ?? "",
+    releaseDate: detail.release_date ?? "",
     durationMinutes:
-      detail.duration && detail.duration > 0
-        ? String(Math.round(detail.duration / 60))
-        : "",
+      detail.duration && detail.duration > 0 ? String(Math.round(detail.duration / 60)) : "",
     description: detail.description ?? "",
-    my_rating: detail.my_rating !== null ? String(detail.my_rating) : "",
   };
+}
+
+/**
+ * Rows follow the order the detail panel presents metadata in; empty values
+ * are dropped instead of showing a wall of "未填写".
+ */
+function detailRows(detail: MovieDetail): Array<[string, string]> {
+  const rows: Array<[string, string | null]> = [
+    ["番号", detail.code],
+    ["标题", detail.title],
+    ["演员", detail.actors],
+    ["导演", detail.director],
+    ["制作商", detail.maker],
+    ["发行商", detail.studio],
+    ["系列", detail.series],
+    ["类别", detail.category],
+    ["发行日期", formatDate(detail.release_date)],
+    ["时长", detail.duration && detail.duration > 0 ? formatDuration(detail.duration) : null],
+  ];
+  return rows.filter((row): row is [string, string] => Boolean(row[1]?.trim()));
 }
 
 export function MovieDetailSheet({
@@ -79,7 +95,6 @@ export function MovieDetailSheet({
   onSaveMeta,
   onUploadCover,
   onClearCover,
-  onExtractCover,
   onScrape,
 }: MovieDetailSheetProps) {
   const [editing, setEditing] = useState(false);
@@ -94,7 +109,7 @@ export function MovieDetailSheet({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className="glass-transient w-full overflow-y-auto sm:max-w-[520px]">
+      <SheetContent className="glass-transient w-full overflow-y-auto sm:max-w-[540px]">
         {detail ? (
           <>
             <SheetHeader className="gap-1">
@@ -122,7 +137,7 @@ export function MovieDetailSheet({
             </SheetHeader>
 
             <div className="space-y-5 px-4 pb-6">
-              <section className="grid gap-2 sm:grid-cols-[160px_minmax(0,1fr)]">
+              <section className="grid gap-3 sm:grid-cols-[150px_minmax(0,1fr)]">
                 <CoverSlot
                   busy={busy}
                   code={detail.code}
@@ -137,7 +152,6 @@ export function MovieDetailSheet({
                   kind="landscape"
                   path={detail.cover_landscape}
                   onClear={() => onClearCover("landscape")}
-                  onExtract={() => onExtractCover(detail)}
                   onUpload={() => onUploadCover("landscape")}
                 />
               </section>
@@ -157,6 +171,14 @@ export function MovieDetailSheet({
                 </Button>
                 <Button
                   disabled={busy || editing}
+                  variant="secondary"
+                  onClick={() => onScrape(detail, false)}
+                >
+                  <Sparkles className="size-4" aria-hidden />
+                  刮削元数据
+                </Button>
+                <Button
+                  disabled={busy || editing}
                   variant="ghost"
                   onClick={() => {
                     setForm(formFrom(detail));
@@ -165,14 +187,6 @@ export function MovieDetailSheet({
                 >
                   <Pencil className="size-4" aria-hidden />
                   编辑
-                </Button>
-                <Button
-                  disabled={busy}
-                  variant="secondary"
-                  onClick={() => onScrape(detail, false)}
-                >
-                  <Sparkles className="size-4" aria-hidden />
-                  刮削元数据
                 </Button>
               </div>
 
@@ -184,7 +198,6 @@ export function MovieDetailSheet({
                   onSubmit={async (event) => {
                     event.preventDefault();
                     const minutes = Number(form.durationMinutes);
-                    const rating = Number(form.my_rating);
                     const saved = await onSaveMeta({
                       title: form.title,
                       code: form.code,
@@ -192,31 +205,20 @@ export function MovieDetailSheet({
                       category: form.category,
                       series: form.series,
                       studio: form.studio,
-                      release_date: form.release_date,
+                      release_date: form.releaseDate,
                       duration:
                         form.durationMinutes.trim() && Number.isFinite(minutes)
                           ? Math.max(0, Math.round(minutes * 60))
                           : null,
-                      my_rating:
-                        form.my_rating.trim() && Number.isFinite(rating)
-                          ? Math.round(rating)
-                          : null,
+                      director: form.director,
+                      maker: form.maker,
+                      actors: form.actors,
                     });
                     if (saved) {
                       setEditing(false);
                     }
                   }}
                 >
-                  <div className="grid gap-1.5">
-                    <Label htmlFor="meta-title">标题</Label>
-                    <Input
-                      id="meta-title"
-                      value={form.title}
-                      onChange={(event) =>
-                        setForm({ ...form, title: event.currentTarget.value })
-                      }
-                    />
-                  </div>
                   <div className="grid gap-3 sm:grid-cols-2">
                     <div className="grid gap-1.5">
                       <Label htmlFor="meta-code">番号</Label>
@@ -238,14 +240,81 @@ export function MovieDetailSheet({
                         type="number"
                         value={form.durationMinutes}
                         onChange={(event) =>
-                          setForm({
-                            ...form,
-                            durationMinutes: event.currentTarget.value,
-                          })
+                          setForm({ ...form, durationMinutes: event.currentTarget.value })
                         }
                       />
                     </div>
                   </div>
+
+                  <div className="grid gap-1.5">
+                    <Label htmlFor="meta-title">标题</Label>
+                    <Input
+                      id="meta-title"
+                      value={form.title}
+                      onChange={(event) =>
+                        setForm({ ...form, title: event.currentTarget.value })
+                      }
+                    />
+                  </div>
+
+                  <div className="grid gap-1.5">
+                    <Label htmlFor="meta-actors">演员</Label>
+                    <Input
+                      id="meta-actors"
+                      placeholder="用逗号分隔多个演员"
+                      value={form.actors}
+                      onChange={(event) =>
+                        setForm({ ...form, actors: event.currentTarget.value })
+                      }
+                    />
+                  </div>
+
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="grid gap-1.5">
+                      <Label htmlFor="meta-director">导演</Label>
+                      <Input
+                        id="meta-director"
+                        value={form.director}
+                        onChange={(event) =>
+                          setForm({ ...form, director: event.currentTarget.value })
+                        }
+                      />
+                    </div>
+                    <div className="grid gap-1.5">
+                      <Label htmlFor="meta-maker">制作商</Label>
+                      <Input
+                        id="meta-maker"
+                        value={form.maker}
+                        onChange={(event) =>
+                          setForm({ ...form, maker: event.currentTarget.value })
+                        }
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="grid gap-1.5">
+                      <Label htmlFor="meta-studio">发行商</Label>
+                      <Input
+                        id="meta-studio"
+                        value={form.studio}
+                        onChange={(event) =>
+                          setForm({ ...form, studio: event.currentTarget.value })
+                        }
+                      />
+                    </div>
+                    <div className="grid gap-1.5">
+                      <Label htmlFor="meta-series">系列</Label>
+                      <Input
+                        id="meta-series"
+                        value={form.series}
+                        onChange={(event) =>
+                          setForm({ ...form, series: event.currentTarget.value })
+                        }
+                      />
+                    </div>
+                  </div>
+
                   <div className="grid gap-3 sm:grid-cols-2">
                     <div className="grid gap-1.5">
                       <Label htmlFor="meta-category">类别</Label>
@@ -263,48 +332,14 @@ export function MovieDetailSheet({
                       <Input
                         id="meta-release"
                         placeholder="2024-05-01"
-                        value={form.release_date}
+                        value={form.releaseDate}
                         onChange={(event) =>
-                          setForm({ ...form, release_date: event.currentTarget.value })
+                          setForm({ ...form, releaseDate: event.currentTarget.value })
                         }
                       />
                     </div>
                   </div>
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div className="grid gap-1.5">
-                      <Label htmlFor="meta-series">系列</Label>
-                      <Input
-                        id="meta-series"
-                        value={form.series}
-                        onChange={(event) =>
-                          setForm({ ...form, series: event.currentTarget.value })
-                        }
-                      />
-                    </div>
-                    <div className="grid gap-1.5">
-                      <Label htmlFor="meta-studio">发行商</Label>
-                      <Input
-                        id="meta-studio"
-                        value={form.studio}
-                        onChange={(event) =>
-                          setForm({ ...form, studio: event.currentTarget.value })
-                        }
-                      />
-                    </div>
-                  </div>
-                  <div className="grid gap-1.5">
-                    <Label htmlFor="meta-rating">我的评分（0-10）</Label>
-                    <Input
-                      id="meta-rating"
-                      max="10"
-                      min="0"
-                      type="number"
-                      value={form.my_rating}
-                      onChange={(event) =>
-                        setForm({ ...form, my_rating: event.currentTarget.value })
-                      }
-                    />
-                  </div>
+
                   <div className="grid gap-1.5">
                     <Label htmlFor="meta-description">简介</Label>
                     <Textarea
@@ -316,6 +351,7 @@ export function MovieDetailSheet({
                       }
                     />
                   </div>
+
                   <div className="flex gap-2">
                     <Button disabled={busy} type="submit">
                       保存
@@ -334,52 +370,35 @@ export function MovieDetailSheet({
                     </Button>
                   </div>
                 </form>
+              ) : detailRows(detail).length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  还没有元数据。点击「刮削元数据」自动获取，或点击「编辑」手动填写。
+                </p>
               ) : (
-                <dl className="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-[84px_minmax(0,1fr)]">
-                  {[
-                    ["番号", detail.code],
-                    ["标题", detail.title],
-                    ["类别", detail.category],
-                    ["系列", detail.series],
-                    ["发行商", detail.studio],
-                    ["导演", detail.director],
-                    ["演员", detail.actors],
-                    ["发行日期", formatDate(detail.release_date)],
-                    ["时长", formatDuration(detail.duration)],
-                    [
-                      "我的评分",
-                      detail.my_rating !== null ? `${detail.my_rating} / 10` : null,
-                    ],
-                  ].map(([label, value]) => (
+                <dl className="grid grid-cols-[68px_minmax(0,1fr)] gap-x-4 gap-y-2">
+                  {detailRows(detail).map(([label, value]) => (
                     <div className="contents" key={label}>
-                      <dt className="text-xs text-muted-foreground">{label}</dt>
-                      <dd className="min-w-0 break-words">
-                        {value ?? <span className="text-muted-foreground">未填写</span>}
-                      </dd>
+                      <dt className="text-xs leading-6 text-muted-foreground">{label}</dt>
+                      <dd className="min-w-0 leading-6 break-words">{value}</dd>
                     </div>
                   ))}
                 </dl>
               )}
 
-              <section className="rounded-lg border border-border bg-card/60 p-3 text-xs">
-                <p className="text-muted-foreground">
-                  刮削来源：{detail.source ?? "未刮削"}
-                </p>
-                <p className="mt-1 text-muted-foreground">
-                  上次成功：{detail.scraped_at ?? "从未"}
-                </p>
-                {detail.scrape_error ? (
-                  <p className="mt-1 text-destructive">
-                    上次失败：{detail.scrape_error}
-                  </p>
-                ) : null}
-              </section>
-
               {!editing && detail.description ? (
-                <p className="text-sm leading-relaxed text-muted-foreground">
+                <p className="text-[13px] leading-relaxed text-muted-foreground">
                   {detail.description}
                 </p>
               ) : null}
+
+              <section className="rounded-lg border border-border bg-card/50 px-3 py-2 text-[11px] text-muted-foreground">
+                <span>刮削来源：{detail.source ?? "未刮削"}</span>
+                <span className="mx-2 text-border">·</span>
+                <span>上次成功：{detail.scraped_at ?? "从未"}</span>
+                {detail.scrape_error ? (
+                  <p className="mt-1 text-destructive">上次失败：{detail.scrape_error}</p>
+                ) : null}
+              </section>
 
               <Separator />
 
@@ -388,7 +407,7 @@ export function MovieDetailSheet({
                 <ul className="space-y-1.5">
                   {files.map((file) => (
                     <li
-                      className="rounded-md border border-border bg-card/60 px-3 py-2"
+                      className="rounded-md border border-border bg-card/50 px-3 py-2"
                       key={file.id}
                     >
                       <p className="truncate font-mono text-[11px] break-all text-muted-foreground">

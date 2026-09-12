@@ -1,6 +1,11 @@
+use image::codecs::jpeg::JpegEncoder;
+use image::imageops::FilterType;
+use image::{DynamicImage, ExtendedColorType, ImageReader};
 use serde::Serialize;
 use serde_json::Value;
 use std::fs;
+use std::fs::File;
+use std::io::BufWriter;
 use std::path::Path;
 use std::process::Command;
 
@@ -44,80 +49,53 @@ pub fn probe_file(path: &str) -> Result<MediaInfo, String> {
         .ok_or_else(|| "ffprobe 输出无法解析".to_string())
 }
 
-/// Extract an 800px-wide cover frame from a video file.
-///
-/// `VAULTRA_FFMPEG` can override the executable path; otherwise the function
-/// uses `ffmpeg` from the system PATH.
-pub fn extract_cover(input: &str, output_dir: &str, output_name: &str) -> Result<String, String> {
-    let ffmpeg = std::env::var("VAULTRA_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_string());
-    fs::create_dir_all(output_dir).map_err(|error| error.to_string())?;
-
-    let output_path = Path::new(output_dir).join(format!("{output_name}.jpg"));
-    let output_path_text = output_path
-        .to_str()
-        .ok_or_else(|| "封面输出路径不是有效文本".to_string())?;
-
-    let output = Command::new(ffmpeg)
-        .args([
-            "-y",
-            "-ss",
-            "00:00:01",
-            "-i",
-            input,
-            "-frames:v",
-            "1",
-            "-vf",
-            "scale=800:-2",
-            output_path_text,
-        ])
-        .output()
-        .map_err(|error| format!("无法启动 ffmpeg：{error}"))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("封面提取失败：{}", stderr.trim()));
-    }
-
-    Ok(output_path_text.to_string())
+/// Decode a cover image. Covers are the only images this app reads, and the
+/// supported set matches what `set_movie_cover` accepts.
+fn decode_cover(path: &str) -> Result<DynamicImage, String> {
+    ImageReader::open(path)
+        .map_err(|error| format!("无法读取图片：{error}"))?
+        .with_guessed_format()
+        .map_err(|error| format!("无法识别图片格式：{error}"))?
+        .decode()
+        .map_err(|error| format!("图片解码失败：{error}"))
 }
 
-/// Downscale an existing cover image into a small poster-wall thumbnail.
-pub fn extract_thumb_from_cover(
+fn write_jpeg(image: &DynamicImage, path: &Path) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+    let rgb = image.to_rgb8();
+    let file = File::create(path).map_err(|error| format!("无法写入图片：{error}"))?;
+    let mut writer = BufWriter::new(file);
+    JpegEncoder::new_with_quality(&mut writer, 84)
+        .encode(&rgb, rgb.width(), rgb.height(), ExtendedColorType::Rgb8)
+        .map_err(|error| format!("图片编码失败：{error}"))
+}
+
+fn scaled_to_width(image: &DynamicImage, width: u32) -> DynamicImage {
+    if image.width() <= width || image.width() == 0 {
+        return image.clone();
+    }
+    let ratio = width as f32 / image.width() as f32;
+    let height = ((image.height() as f32) * ratio).round().max(1.0) as u32;
+    image.resize_exact(width, height, FilterType::Lanczos3)
+}
+
+/// Build a wall thumbnail in pure Rust.
+///
+/// The Windows build has no bundled ffmpeg, so thumbnail generation must not
+/// depend on an external binary: without this the wall falls back to loading
+/// full-size covers on every card.
+pub fn write_thumbnail(
     cover_path: &str,
     output_dir: &str,
     output_name: &str,
     width: u32,
 ) -> Result<String, String> {
-    let ffmpeg = std::env::var("VAULTRA_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_string());
-    fs::create_dir_all(output_dir).map_err(|error| error.to_string())?;
-
+    let image = decode_cover(cover_path)?;
     let output_path = Path::new(output_dir).join(format!("{output_name}.jpg"));
-    let output_path_text = output_path
-        .to_str()
-        .ok_or_else(|| "缩略图输出路径不是有效文本".to_string())?;
-
-    let output = Command::new(ffmpeg)
-        .args([
-            "-y",
-            "-i",
-            cover_path,
-            "-vf",
-            &format!("scale={width}:-2"),
-            "-frames:v",
-            "1",
-            "-q:v",
-            "4",
-            output_path_text,
-        ])
-        .output()
-        .map_err(|error| format!("无法启动 ffmpeg：{error}"))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("缩略图生成失败：{}", stderr.trim()));
-    }
-
-    Ok(output_path_text.to_string())
+    write_jpeg(&scaled_to_width(&image, width), &output_path)?;
+    Ok(output_path.to_string_lossy().to_string())
 }
 
 pub fn parse_probe_output(json: &str) -> Option<MediaInfo> {
@@ -205,5 +183,25 @@ mod tests {
         assert_eq!(info.file_size, Some(1_234_567));
         assert_eq!(info.video_codec.as_deref(), Some("h264"));
         assert_eq!(info.audio_codec.as_deref(), Some("aac"));
+    }
+
+    #[test]
+    fn writes_thumbnails_without_ffmpeg() {
+        let dir = std::env::temp_dir().join(format!("vaultra-media-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("wide.png");
+        let wide = image::RgbImage::from_fn(800, 535, |x, y| {
+            image::Rgb([(x % 251) as u8, (y % 241) as u8, 120])
+        });
+        wide.save(&source).unwrap();
+        let source_text = source.to_str().unwrap();
+        let dir_text = dir.to_str().unwrap();
+
+        let thumb = write_thumbnail(source_text, dir_text, "thumb", 180).unwrap();
+        let thumb_image = decode_cover(&thumb).unwrap();
+        assert_eq!(thumb_image.width(), 180);
+        assert_eq!(thumb_image.height(), 120);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -105,8 +105,8 @@ export function MovieList({
                   </span>
                 </button>
 
-                <span className="hidden shrink-0 text-xs text-muted-foreground sm:block">
-                  {movie.studio ?? ""}
+                <span className="hidden max-w-[160px] shrink-0 truncate text-xs text-muted-foreground sm:block">
+                  {movie.maker ?? movie.studio ?? ""}
                 </span>
 
                 <Button

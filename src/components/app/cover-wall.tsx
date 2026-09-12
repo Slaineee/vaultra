@@ -6,7 +6,8 @@ import { COVER_MODES, clampCoverSize } from "@/lib/covers";
 import type { CoverMode, MovieSummary } from "@/lib/types";
 
 const GAP = 16;
-const CAPTION_HEIGHT = 46;
+/** `mt-2` plus the fixed caption block in `CoverCard`. */
+const CAPTION_HEIGHT = 42;
 
 type CoverWallProps = {
   movies: MovieSummary[];

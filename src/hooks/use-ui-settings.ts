@@ -10,7 +10,6 @@ const DEFAULT_SETTINGS: UiSettings = {
   view_mode: "grid",
   sort_key: "added",
   scrape_source: "javbus",
-  scrape_fallback: true,
   scrape_base_javbus: "https://www.javbus.com",
   scrape_base_javlibrary: "https://www.javlibrary.com",
   scrape_proxy: "",
