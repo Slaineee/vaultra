@@ -42,6 +42,17 @@
 - **便携版（免安装）**：`npm run tauri build -- --no-bundle` 产出 `src-tauri/target/release/vaultra.exe`，连同 `使用说明.txt` 打包为 `dist-portable/Vaultra-0.4.0-portable.zip`（`dist-portable/` 已加入 .gitignore）。数据默认落在 exe 同级 `data\`，整包可拷贝/U 盘运行。当前版本号 0.4.0（package.json / Cargo.toml / tauri.conf.json 三处保持一致）。
 - 实机冒烟结果（release 便携版）：启动日志写入正常、`mica backdrop requested ok=true`（本机 Win11 生效）、`db self test: sqlite ok, schema_version=3`。
 
+### 第九轮：UI 规范收窄与交付习惯（2026-09-13，文档轮，v0.6.4）
+
+用户指示，无代码改动：
+
+1. **退役 `windows-liquid-glass-ui` skill**。`AGENTS.md` 的「Required design skills」从三个减到两个：`design-taste-frontend`（定方向）与 `impeccable`（操作性界面工艺底线）。同时删掉该 skill 引入的条款：glass token 清单（`--glass-blur/-saturate/-tint/-border/-rim/-radius/-shadow/-highlight` 的强制复用）、"玻璃只能用于导航/工具栏/浮层"的规定、fallback ladder，以及整节「Window backdrop (Mica)」。
+   - 保留为**产品事实**（不是 skill 规范）：窗口仍是 `transparent: true` + 运行时 `enable_window_backdrop` + `.app-foundation` 着色；仍然不得为此新增 `core:window:*` 权限（Rust 侧不受 webview ACL 约束，TWG203 是已知误报）。理由：这是已经在跑的实现，删掉它会让后续轮次误以为可以随意改动窗口结构。
+   - 仍保留的玻璃字样（有意保留）：`AGENTS.md` 里"visual direction is a dark, cinematic, glass-layered interface"、工具栏用 `--glass-tint-strong`、`globals.css` 是设计 token 与玻璃工具类的唯一来源 —— 这些都是对已发布界面的描述。
+   - 新增的可读性底线：不得为了透明感牺牲可读性，内容面保持实心/近实心，文字在封面/照片之上也要满足 WCAG AA。
+2. **交付习惯写进 `AGENTS.md`**：每轮开发完成后，`npm run tauri build -- --no-bundle` 并把 `src-tauri/target/release/vaultra.exe` 复制到 `dist-portable\Vaultra.exe` 供实机测试；**只放 exe**，不再生成 zip、不再写 `使用说明.txt`（用户 2026-09-13 明确要求）。`dist-portable/` 依旧 gitignore，数据仍在 exe 同级 `data\`。
+   - 目录里既有的 `Vaultra-0.6.4-portable.zip` 与 `使用说明.txt` 是历史产物，没有删除；以后不再刷新它们。
+
 ### 第八轮：缓存挡路与「重置刮削状态」（2026-09-13，v0.6.4）
 
 **现象一：清掉凭证后"不验证也能刮削"。** 用户反馈删掉凭证后打开软件直接刮削成功。日志证据：清凭证之后的所有记录都是 `scrape fetched … cache=true`，且 20:35 之后再没有 `scrape verification window opened` —— 说明**请求根本没发出去**。原因：`scrape_cache` 按（番号, 来源）缓存 7 天，**删除影片 / 重新扫描都不会清缓存**（新影片 id 变了，缓存键还是 `STARS-197` + `javlibrary`），命中缓存时 `fetch_metadata` 直接返回，Cloudflare 与凭证都不会被触及。封面仍然显示是因为缓存里存的是封面 URL，图片从 `pics.dmm.co.jp` 重新下载（该 CDN 没有挑战）。
@@ -324,4 +335,4 @@ PowerShell/.NET 自动使用系统代理，所以命令行能抓到 javbus，而
 - 验证前端改动：`npm run build`。
 - 验证桌面集成：`npm run tauri build -- --debug --no-bundle`。
 - 浏览器里审查封面墙（无需 Tauri 运行时）：`npm run dev -- --mode demo`。
-- 玻璃配置审计（只读；TWG203 为已知误报）：`node "<skills>\\windows-liquid-glass-ui\\scripts\\audit-tauri-windows-glass.mjs" F:\\AVLIBRARY`。
+- 玻璃配置审计（只读；TWG203 为已知误报）：`node "<skills>\\windows-liquid-glass-ui\\scripts\\audit-tauri-windows-glass.mjs" F:\\AVLIBRARY`。（该 skill 已于 2026-09-13 退役，脚本仅在需要复核 Mica 配置时手工调用，不再是流程的一部分。）

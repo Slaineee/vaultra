@@ -34,6 +34,11 @@ Frontend layout after the 2026-09 cover-wall rebuild:
 - `cd src-tauri && cargo test` — run Rust unit tests.
 - `npm run tauri build` — create a production desktop build.
 - `npm run tauri build -- --debug --no-bundle` — create a debug exe without an installer.
+- **Every finished round ships a portable exe for real-machine testing**: build
+  with `npm run tauri build -- --no-bundle` and copy
+  `src-tauri/target/release/vaultra.exe` to `dist-portable\Vaultra.exe`. The exe is
+  the only artefact - do not add a zip and do not write or refresh a
+  `使用说明.txt` unless the user asks for one.
 
 ## Coding Style & Naming Conventions
 
@@ -59,7 +64,7 @@ Recommended dials:
 ### Required design skills
 
 Any UI work — a new screen, a redesign, a layout or visual fix — must start by
-reading these three skills and following them, in this order:
+reading these two skills and following them, in this order:
 
 1. **design-taste-frontend** — `C:\Users\Jiawei Lee\.codex\skills\design-taste-frontend\SKILL.md`
    Pick the design direction before writing markup; on redesigns audit the
@@ -68,10 +73,6 @@ reading these three skills and following them, in this order:
    Operate-mode craft floor: hierarchy, spacing rhythm, states (hover /
    focus-visible / disabled / loading / empty), contrast, motion budget, and the
    anti-slop bans. Run its checks as one batched pass, not a polish loop.
-3. **windows-liquid-glass-ui** — `C:\Users\Jiawei Lee\.codex\skills\windows-liquid-glass-ui\SKILL.md`
-   Tauri 2 + Windows glass rules: Mica through the Rust `enable_window_backdrop`
-   command, DOM glass only on navigation/toolbar/transient layers, and the
-   fallback ladder for reduced transparency, remote desktop and forced colors.
 
 Read each `SKILL.md` in full before editing, and keep the rules below consistent
 with what they prescribe. Skills never override product requirements in this
@@ -161,33 +162,16 @@ line in `MEMORY.md`.
 
 - Default to a dark neutral base with **one restrained accent**. Do not use
   AI-purple gradients, neon glow buttons, gradient text, or scattered accent colors.
-- Treat glass as a specific material, not generic decoration. Use layered blur,
-  luminance tint, a 1px inner light rim, a low-contrast border, and a soft
-  top-edge highlight.
 - Keep native Windows title bar and decorations unless a custom title bar is
   explicitly required.
-- Apply glass only to functional surfaces such as navigation, toolbars,
-  transient overlays, and media controls. Keep content cards and dense reading
-  surfaces solid or nearly opaque.
-- Define glass tokens once and reuse them: `--glass-blur`, `--glass-saturate`,
-  `--glass-tint`, `--glass-border`, `--glass-rim`, `--glass-radius`,
-  `--glass-shadow`, and `--glass-highlight`.
-- Provide opaque, high-contrast fallbacks for reduced-transparency, high-contrast,
-  remote desktop, or missing `backdrop-filter`.
-
-### Window backdrop (Mica)
-
-- The window is `transparent: true` with native decorations; the system Mica
-  backdrop is requested at runtime by the Rust command `enable_window_backdrop`
-  (never by a static `windowEffects` array).
-- `html`, `body`, and `#root` stay transparent; the `.app-foundation` layer is
-  opaque until the frontend confirms Windows 11 **and** the command succeeded,
-  then it becomes tinted via `:root[data-system-backdrop="active"]`.
-- Do not add `core:window:*` permissions for this. The Rust side is not subject
-  to the webview ACL, and the static audit rule TWG203 is a known false positive
-  for Rust-side `set_effects` calls.
-- Keep the fallback ladder intact: supported Mica → bounded DOM glass → opaque
-  tinted surface → Windows system colors in forced-colors mode.
+- Never trade readability for translucency: content cards and dense reading
+  surfaces stay solid or nearly opaque, and text must meet WCAG AA whatever sits
+  behind it (including covers and photos).
+- The window surface is already implemented - `transparent: true` in
+  `tauri.conf.json`, the runtime `enable_window_backdrop` command, and
+  `.app-foundation` carrying the tint. Keep that behaviour working, and do not add
+  `core:window:*` permissions for it (the Rust side is not subject to the webview
+  ACL, and the static audit rule TWG203 is a known false positive).
 
 ### Layout & Composition
 
@@ -310,4 +294,4 @@ line in `MEMORY.md`.
 - `src-tauri/src/logger.rs` appends to `<data dir>/logs/vaultra.log` (local timestamps, 4MB rotation to `vaultra.log.1`). Log start-up context, scans, imports, scrapes, cover work, and errors. Never log scraped titles/cast or file contents - paths, counts, statuses and error text only.
 - Frontend errors are forwarded through the `log_frontend` command from the window error handlers in `main.tsx`; there is no webview console in a packaged build.
 - Users open the log from the sidebar 设置 dialog → 打开日志文件夹 (`open_log_folder`).
-- Portable build (no installer): `npm run tauri build -- --no-bundle` → `src-tauri/target/release/vaultra.exe`, then copy the exe plus `使用说明.txt` into `dist-portable/` and zip it. `dist-portable/` is gitignored. Data lives next to the exe, so the folder is fully portable; `VAULTRA_DATA_DIR` can move the data elsewhere.
+- **Portable build (no installer) - the default end of every round:** `npm run tauri build -- --no-bundle` → `src-tauri/target/release/vaultra.exe`, then copy **only the exe** to `dist-portable\Vaultra.exe` for the user's real-machine test. No zip, no `使用说明.txt`, no bundling of `data\` (the user asked for exe-only delivery on 2026-09-13). `dist-portable/` is gitignored; data lives next to the exe, so the folder stays portable, and `VAULTRA_DATA_DIR` can move the data elsewhere.
