@@ -12,7 +12,7 @@ backend is Rust.
 - `src-tauri/src/scanner.rs` — directory scanning and video-code parsing.
 - `src-tauri/src/store.rs` — SQLite schema, migrations, and data access.
 - `src-tauri/src/media.rs` — `ffprobe` probing and parsing.
-- `src-tauri/src/player.rs` — system-player launching and watched-state updates.
+- `src-tauri/src/player.rs` — system-player launching (it writes no state).
 - `src-tauri/src/*.rs` — Rust unit tests live alongside their modules.
 
 Frontend layout after the 2026-09 cover-wall rebuild:
@@ -88,8 +88,16 @@ line in `MEMORY.md`.
 
 ### Product UI Requirements
 
-- Keep the app in landscape HD proportions: default `1280x720`, minimum
+- Keep the app in landscape HD proportions: default `1440x900`, minimum
   `960x540`.
+- Remember the window size, never the position: the window is created hidden
+  (`visible: false` in `tauri.conf.json`, dark `backgroundColor`), the saved
+  logical size from the `settings` table is applied in `setup`, and only then is
+  the window shown, so startup has neither a resize flicker nor a white flash.
+  The size is written on close from the `CloseRequested` event and is clamped to the
+  monitor it reopens on. Never persist window coordinates.
+- No favourite, rating or watched state: playing a movie must not change any
+  data and the wall shows no 已看 badge.
 - Use the left sidebar only for creating and switching between libraries, and
   for the global settings entry at its bottom. The brand block is the wordmark
   `Vaultra` plus the version from `package.json` (injected as `__APP_VERSION__`);
@@ -127,6 +135,9 @@ line in `MEMORY.md`.
 - Right-clicking a cover or a list row opens the movie context menu: 播放 /
   刮削信息 / 修改信息 / 打开位置 / 查看封面（竖版・横版子菜单，缺图时该项禁用）/
   删除. 删除 is the only destructive entry and uses the destructive variant.
+- The menu belongs to movies only: `main.tsx` prevents the webview's default
+  context menu everywhere except inputs/textareas, and batch-select mode renders
+  cards and rows without their menu.
 - Deleting a movie removes the library row, the scraped metadata (tags, cast,
   files rows) and its cover files in `data/covers`; it must never touch the video
   file, and it always asks for confirmation first in a `Dialog` whose confirm

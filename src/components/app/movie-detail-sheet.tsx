@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Clock, Film, Pencil, Play, Sparkles, Star, X } from "lucide-react";
+import { Clock, Film, Pencil, Play, Sparkles, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -27,7 +27,6 @@ type MovieDetailSheetProps = {
   startEditing: boolean;
   onOpenChange: (open: boolean) => void;
   onPlay: (detail: MovieDetail) => void;
-  onToggleFavorite: (detail: MovieDetail) => void;
   onSaveMeta: (input: Omit<MovieMetaInput, "movie_id">) => Promise<boolean>;
   onUploadCover: (kind: CoverKind) => void;
   onClearCover: (kind: CoverKind) => void;
@@ -94,7 +93,6 @@ export function MovieDetailSheet({
   startEditing,
   onOpenChange,
   onPlay,
-  onToggleFavorite,
   onSaveMeta,
   onUploadCover,
   onClearCover,
@@ -136,13 +134,6 @@ export function MovieDetailSheet({
                   <Film className="size-3.5" aria-hidden />
                   {files.length} 个文件
                 </span>
-                {detail.favorite ? (
-                  <span className="inline-flex items-center gap-1 text-primary">
-                    <Star className="size-3.5 fill-current" aria-hidden />
-                    已收藏
-                  </span>
-                ) : null}
-                {detail.watched_at ? <span>已看</span> : null}
               </SheetDescription>
             </SheetHeader>
 
@@ -170,14 +161,6 @@ export function MovieDetailSheet({
                 <Button disabled={busy} onClick={() => onPlay(detail)}>
                   <Play className="size-4" aria-hidden />
                   播放
-                </Button>
-                <Button
-                  disabled={busy}
-                  variant="secondary"
-                  onClick={() => onToggleFavorite(detail)}
-                >
-                  <Star className="size-4" aria-hidden />
-                  {detail.favorite ? "取消收藏" : "收藏"}
                 </Button>
                 <Button
                   disabled={busy || editing}

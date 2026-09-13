@@ -8,7 +8,6 @@ type CoverModeSpec = {
   aspectClass: string;
   /** Card widths the stepped size control stops on. */
   presets: readonly number[];
-  reference: string;
   field: "cover_portrait" | "cover_landscape";
   kind: "portrait" | "landscape";
 };
@@ -19,7 +18,6 @@ export const COVER_MODES: Record<CoverMode, CoverModeSpec> = {
     aspect: 147 / 200,
     aspectClass: "aspect-[147/200]",
     presets: [130, 170, 210, 260],
-    reference: "147 × 200",
     field: "cover_portrait",
     kind: "portrait",
   },
@@ -28,7 +26,6 @@ export const COVER_MODES: Record<CoverMode, CoverModeSpec> = {
     aspect: 800 / 535,
     aspectClass: "aspect-[800/535]",
     presets: [240, 320, 420, 540],
-    reference: "800 × 535",
     field: "cover_landscape",
     kind: "landscape",
   },

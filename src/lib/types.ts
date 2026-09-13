@@ -11,8 +11,6 @@ export type MovieSummary = {
   code: string;
   title: string | null;
   duration: number | null;
-  favorite: boolean;
-  watched_at: string | null;
   cover_portrait: string | null;
   cover_landscape: string | null;
   created_at: string;
@@ -31,8 +29,6 @@ export type MovieDetail = {
   title: string | null;
   description: string | null;
   duration: number | null;
-  favorite: boolean;
-  watched_at: string | null;
   cover_portrait: string | null;
   cover_landscape: string | null;
   series: string | null;

@@ -88,8 +88,6 @@ function buildMovies(): MovieSummary[] {
       code,
       title: TITLES[index % TITLES.length],
       duration: 2400 + ((index * 137) % 5400),
-      favorite: index % 5 === 0,
-      watched_at: index % 3 === 0 ? created.toISOString() : null,
       cover_portrait: hasPortrait ? demoCover(code, "portrait", index) : null,
       cover_landscape: hasLandscape ? demoCover(code, "landscape", index) : null,
       created_at: created.toISOString(),
@@ -187,8 +185,6 @@ function detailFor(movie: MovieSummary): MovieDetail {
     description:
       "这是开发期演示数据，用于在浏览器里检查封面墙与详情面板的排版，不代表任何真实影片信息。",
     duration: movie.duration,
-    favorite: movie.favorite,
-    watched_at: movie.watched_at,
     cover_portrait: movie.cover_portrait,
     cover_landscape: movie.cover_landscape,
     release_date: movie.id % 4 === 0 ? "2024-05-01" : null,
@@ -254,15 +250,6 @@ export async function invokeMock<T>(command: string, args: MockArgs): Promise<T>
         movies = movies.filter((movie) => !ids.includes(movie.id));
         return before - movies.length;
       }
-      case "set_favorite": {
-        const favorite = Boolean(args?.favorite);
-        movies = movies.map((movie) =>
-          movie.id === args?.movieId ? { ...movie, favorite } : movie,
-        );
-        return null;
-      }
-      case "mark_watched":
-        return null;
       case "scan_library":
       case "add_video_files":
         return importStats(command === "scan_library" ? 12 : (args?.paths as string[]).length);

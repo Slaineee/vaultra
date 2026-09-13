@@ -17,6 +17,17 @@ window.addEventListener("unhandledrejection", (event) => {
     .catch(() => {});
 });
 
+// Vaultra only offers a menu on movie cards; everywhere else the webview's
+// default context menu (reload, inspect, ...) belongs to a browser, not to a
+// desktop app. Text fields keep it so paste/copy still work.
+document.addEventListener("contextmenu", (event) => {
+  const target = event.target;
+  if (target instanceof Element && target.closest("input, textarea, [contenteditable]")) {
+    return;
+  }
+  event.preventDefault();
+});
+
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
     <App />

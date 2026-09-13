@@ -70,8 +70,6 @@ export const api = {
   openCoverFile: (movieId: number, kind: CoverKind) =>
     call<string>("open_cover_file", { movieId, kind }),
   deleteMovies: (movieIds: number[]) => call<number>("delete_movies", { movieIds }),
-  setFavorite: (movieId: number, favorite: boolean) =>
-    call<void>("set_favorite", { movieId, favorite }),
 
   scanLibrary: (libraryId: number) =>
     call<ImportStats>("scan_library", { libraryId }),

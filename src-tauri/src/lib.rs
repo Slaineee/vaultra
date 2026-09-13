@@ -390,18 +390,6 @@ fn delete_movies(movie_ids: Vec<i64>) -> Result<usize, String> {
 }
 
 #[tauri::command]
-fn set_favorite(movie_id: i64, favorite: bool) -> Result<(), String> {
-    let conn = store::open_app()?;
-    store::set_favorite(&conn, movie_id, favorite)
-}
-
-#[tauri::command]
-fn mark_watched(movie_id: i64) -> Result<(), String> {
-    let conn = store::open_app()?;
-    store::mark_watched(&conn, movie_id)
-}
-
-#[tauri::command]
 fn set_movie_cover(
     movie_id: i64,
     kind: String,
@@ -963,6 +951,60 @@ async fn scrape_movies(
     Ok(stats)
 }
 
+/// Apply the remembered window size before the window becomes visible.
+///
+/// Only the size is remembered (see `store::set_window_size`); the position
+/// stays with Windows. A stored size is clamped to the monitor the window opens
+/// on, so moving between displays can never produce an oversized window.
+fn restore_window_size(window: &tauri::WebviewWindow) {
+    let Ok(conn) = store::open_app() else {
+        return;
+    };
+    let Some((width, height)) = store::get_window_size(&conn) else {
+        return;
+    };
+
+    let mut width = width as f64;
+    let mut height = height as f64;
+    let monitor = window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| window.primary_monitor().ok().flatten());
+    if let Some(monitor) = monitor {
+        let scale = monitor.scale_factor();
+        width = width.min(monitor.size().width as f64 / scale);
+        height = height.min(monitor.size().height as f64 / scale);
+    }
+
+    match window.set_size(tauri::LogicalSize::new(width, height)) {
+        Ok(()) => logger::info(&format!("window size restored {width}x{height}")),
+        Err(error) => logger::warn(&format!("window size restore failed: {error}")),
+    }
+}
+
+/// Remember the current window size while the app is closing.
+fn store_window_size(window: &tauri::Window) {
+    // A maximised or full-screen size is not the shape the user picked for the
+    // normal window, so it is ignored.
+    if window.is_maximized().unwrap_or(false) || window.is_fullscreen().unwrap_or(false) {
+        return;
+    }
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let Ok(size) = window.inner_size() else {
+        return;
+    };
+    let width = (size.width as f64 / scale).round() as u32;
+    let height = (size.height as f64 / scale).round() as u32;
+    let Ok(conn) = store::open_app() else {
+        return;
+    };
+    match store::set_window_size(&conn, width, height) {
+        Ok(()) => logger::info(&format!("window size saved {width}x{height}")),
+        Err(error) => logger::warn(&format!("window size save failed: {error}")),
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let default_panic_hook = std::panic::take_hook();
@@ -1049,7 +1091,21 @@ pub fn run() {
                     }
                 }
             }
+            // The window starts hidden (see tauri.conf.json) so the saved
+            // size can be applied before the first frame is composited: no
+            // resize flicker and no white flash, because the window also has a
+            // dark background colour from the config.
+            if let Some(window) = app.get_webview_window("main") {
+                restore_window_size(&window);
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { .. } = event {
+                store_window_size(window);
+            }
         })
         .invoke_handler(tauri::generate_handler![
             greet,
@@ -1068,8 +1124,6 @@ pub fn run() {
             open_movie_location,
             open_cover_file,
             delete_movies,
-            set_favorite,
-            mark_watched,
             set_movie_cover,
             read_cover_data_url,
             update_movie_meta,

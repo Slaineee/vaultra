@@ -376,21 +376,6 @@ function App() {
     }
   }, [addPaths]);
 
-  const toggleFavorite = useCallback(
-    async (movieId: number, favorite: boolean) => {
-      try {
-        await api.setFavorite(movieId, favorite);
-        await refreshMovies();
-        if (detail?.id === movieId) {
-          await loadDetail(movieId);
-        }
-      } catch (error) {
-        toast.error(`更新收藏失败：${error}`);
-      }
-    },
-    [detail?.id, loadDetail, refreshMovies],
-  );
-
   const saveMeta = useCallback(
     async (input: Omit<MovieMetaInput, "movie_id">) => {
       if (!detail) {
@@ -815,7 +800,6 @@ function App() {
           onScrape={(movie, force) => void scrapeOne(movie.id, movie.code, force)}
           onSaveMeta={saveMeta}
           startEditing={editIntent}
-          onToggleFavorite={(movie) => void toggleFavorite(movie.id, !movie.favorite)}
           onUploadCover={(kind) => void uploadCover(kind)}
         />
 

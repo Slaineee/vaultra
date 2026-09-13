@@ -6,7 +6,7 @@ use crate::store;
 /// Open a movie with the system default player.
 ///
 /// This is an M1-level implementation: it opens the ordered local file paths
-/// and records `watched_at`. A configurable player path can replace the
+/// with the system default player. A configurable player path can replace the
 /// system-default `cmd /C start` command later without changing the Tauri
 /// command signature.
 pub fn open_movie(movie_id: i64) -> Result<String, String> {
@@ -37,6 +37,5 @@ pub fn open_movie(movie_id: i64) -> Result<String, String> {
         return Err(format!("以下文件不存在：{}", missing.join("、")));
     }
 
-    store::mark_watched(&conn, movie_id)?;
     Ok(format!("已打开 {opened} 个文件"))
 }

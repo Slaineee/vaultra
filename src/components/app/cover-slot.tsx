@@ -28,7 +28,6 @@ export function CoverSlot({
     <div className="rounded-lg border border-border bg-card/60 p-3">
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-medium">{spec.label}封面</span>
-        <span className="text-[11px] text-muted-foreground">{spec.reference}</span>
       </div>
 
       <div

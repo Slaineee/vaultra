@@ -35,8 +35,6 @@ CREATE TABLE IF NOT EXISTS movies (
     source TEXT,
     scraped_at TEXT,
     locked_fields TEXT,
-    favorite INTEGER NOT NULL DEFAULT 0,
-    watched_at TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -145,7 +143,6 @@ CREATE TABLE IF NOT EXISTS settings (
     value TEXT NOT NULL
 );
 
-CREATE INDEX IF NOT EXISTS idx_movies_watched_at ON movies(watched_at);
 CREATE INDEX IF NOT EXISTS idx_movies_created_at ON movies(created_at);
 CREATE INDEX IF NOT EXISTS idx_files_movie_id ON files(movie_id);
 CREATE INDEX IF NOT EXISTS idx_files_library_id ON files(library_id);
@@ -153,7 +150,7 @@ CREATE INDEX IF NOT EXISTS idx_movie_actors_actor_id ON movie_actors(actor_id);
 CREATE INDEX IF NOT EXISTS idx_unmatched_files_library_id ON unmatched_files(library_id);
 "#;
 
-const SCHEMA_VERSION: i64 = 4;
+const SCHEMA_VERSION: i64 = 5;
 
 pub fn migrate(conn: &Connection) -> Result<()> {
     conn.execute_batch("PRAGMA foreign_keys = ON;")?;
@@ -168,8 +165,27 @@ pub fn migrate(conn: &Connection) -> Result<()> {
     if previous < 4 {
         migrate_to_v4(conn)?;
     }
+    if previous < 5 {
+        migrate_to_v5(conn)?;
+    }
     if previous != SCHEMA_VERSION {
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+    }
+    Ok(())
+}
+
+/// v5 retires the favourite and watched flags: the product no longer tracks
+/// them, and playing a movie must not change any state.
+fn migrate_to_v5(conn: &Connection) -> Result<()> {
+    // SQLite refuses to drop a column while an index still references it.
+    let _ = conn.execute_batch("DROP INDEX IF EXISTS idx_movies_watched_at;");
+    if column_exists(conn, "movies", "favorite")? {
+        // Older SQLite builds cannot drop columns; an empty leftover column is
+        // harmless because nothing reads or writes it any more.
+        let _ = conn.execute_batch("ALTER TABLE movies DROP COLUMN favorite;");
+    }
+    if column_exists(conn, "movies", "watched_at")? {
+        let _ = conn.execute_batch("ALTER TABLE movies DROP COLUMN watched_at;");
     }
     Ok(())
 }
@@ -263,8 +279,6 @@ pub struct MovieSummary {
     pub code: String,
     pub title: Option<String>,
     pub duration: Option<i64>,
-    pub favorite: bool,
-    pub watched_at: Option<String>,
     pub cover_portrait: Option<String>,
     pub cover_landscape: Option<String>,
     pub created_at: String,
@@ -295,8 +309,6 @@ pub struct MovieDetail {
     pub title: Option<String>,
     pub description: Option<String>,
     pub duration: Option<i64>,
-    pub favorite: bool,
-    pub watched_at: Option<String>,
     pub cover_portrait: Option<String>,
     pub cover_landscape: Option<String>,
     pub series: Option<String>,
@@ -402,8 +414,6 @@ pub struct UiSettings {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct LibraryStats {
     pub total_movies: i64,
-    pub favorite_movies: i64,
-    pub watched_movies: i64,
     pub with_cover: i64,
     pub without_cover: i64,
     pub total_files: i64,
@@ -582,8 +592,8 @@ fn query_movies(
         format!("WHERE {}", conditions.join(" AND "))
     };
     let sql = format!(
-        "SELECT m.id, m.code, m.title, m.duration, m.favorite,
-                m.watched_at, m.cover_portrait, m.cover_landscape,
+        "SELECT m.id, m.code, m.title, m.duration,
+                m.cover_portrait, m.cover_landscape,
                 m.created_at, s.name, st.name, m.maker,
                 m.scraped_at, m.scrape_error, COUNT(f.id),
                 (SELECT GROUP_CONCAT(a.name, ', ')
@@ -616,18 +626,16 @@ fn map_movie_summary(row: &rusqlite::Row<'_>) -> Result<MovieSummary> {
         code: row.get(1)?,
         title: row.get(2)?,
         duration: row.get(3)?,
-        favorite: row.get::<_, i64>(4)? != 0,
-        watched_at: row.get(5)?,
-        cover_portrait: row.get(6)?,
-        cover_landscape: row.get(7)?,
-        created_at: row.get(8)?,
-        series: row.get(9)?,
-        studio: row.get(10)?,
-        maker: row.get(11)?,
-        scraped_at: row.get(12)?,
-        scrape_error: row.get(13)?,
-        file_count: row.get(14)?,
-        actors: row.get(15)?,
+        cover_portrait: row.get(4)?,
+        cover_landscape: row.get(5)?,
+        created_at: row.get(6)?,
+        series: row.get(7)?,
+        studio: row.get(8)?,
+        maker: row.get(9)?,
+        scraped_at: row.get(10)?,
+        scrape_error: row.get(11)?,
+        file_count: row.get(12)?,
+        actors: row.get(13)?,
     })
 }
 
@@ -643,8 +651,6 @@ pub fn library_stats(
     };
     let movies_sql = format!(
         "SELECT COUNT(*),
-                    COALESCE(SUM(favorite), 0),
-                    COALESCE(SUM(CASE WHEN watched_at IS NOT NULL THEN 1 ELSE 0 END), 0),
                     COALESCE(SUM(CASE
                         WHEN (cover_portrait IS NOT NULL AND cover_portrait <> '')
                           OR (cover_landscape IS NOT NULL AND cover_landscape <> '')
@@ -658,19 +664,16 @@ pub fn library_stats(
             row.get::<_, i64>(0)?,
             row.get::<_, i64>(1)?,
             row.get::<_, i64>(2)?,
-            row.get::<_, i64>(3)?,
-            row.get::<_, i64>(4)?,
         ))
     };
-    let (total_movies, favorite_movies, watched_movies, with_cover, total_duration) =
-        match library_id {
-            Some(id) => conn
-                .query_row(&movies_sql, [id], read_totals)
-                .map_err(|error| error.to_string())?,
-            None => conn
-                .query_row(&movies_sql, [], read_totals)
-                .map_err(|error| error.to_string())?,
-        };
+    let (total_movies, with_cover, total_duration) = match library_id {
+        Some(id) => conn
+            .query_row(&movies_sql, [id], read_totals)
+            .map_err(|error| error.to_string())?,
+        None => conn
+            .query_row(&movies_sql, [], read_totals)
+            .map_err(|error| error.to_string())?,
+    };
 
     let total_files = match library_id {
         Some(id) => conn
@@ -687,8 +690,6 @@ pub fn library_stats(
 
     Ok(LibraryStats {
         total_movies,
-        favorite_movies,
-        watched_movies,
         with_cover,
         without_cover: total_movies - with_cover,
         total_files,
@@ -728,8 +729,8 @@ pub fn get_movie_files(
 
 pub fn get_movie(conn: &Connection, movie_id: i64) -> std::result::Result<MovieDetail, String> {
     conn.query_row(
-        "SELECT m.id, m.code, m.title, m.description, m.duration, m.favorite,
-                m.watched_at, m.cover_portrait, m.cover_landscape,
+        "SELECT m.id, m.code, m.title, m.description, m.duration,
+                m.cover_portrait, m.cover_landscape,
                 s.name, st.name, m.maker, m.release_date,
                 (SELECT GROUP_CONCAT(t.name, ', ')
                    FROM movie_tags mt
@@ -752,46 +753,22 @@ pub fn get_movie(conn: &Connection, movie_id: i64) -> std::result::Result<MovieD
                 title: row.get(2)?,
                 description: row.get(3)?,
                 duration: row.get(4)?,
-                favorite: row.get::<_, i64>(5)? != 0,
-                watched_at: row.get(6)?,
-                cover_portrait: row.get(7)?,
-                cover_landscape: row.get(8)?,
-                series: row.get(9)?,
-                studio: row.get(10)?,
-                maker: row.get(11)?,
-                release_date: row.get(12)?,
-                category: row.get(13)?,
-                director: row.get(14)?,
-                source: row.get(15)?,
-                scraped_at: row.get(16)?,
-                scrape_error: row.get(17)?,
-                actors: row.get(18)?,
+                cover_portrait: row.get(5)?,
+                cover_landscape: row.get(6)?,
+                series: row.get(7)?,
+                studio: row.get(8)?,
+                maker: row.get(9)?,
+                release_date: row.get(10)?,
+                category: row.get(11)?,
+                director: row.get(12)?,
+                source: row.get(13)?,
+                scraped_at: row.get(14)?,
+                scrape_error: row.get(15)?,
+                actors: row.get(16)?,
             })
         },
     )
     .map_err(|error| error.to_string())
-}
-
-pub fn mark_watched(conn: &Connection, movie_id: i64) -> std::result::Result<(), String> {
-    conn.execute(
-        "UPDATE movies SET watched_at = CURRENT_TIMESTAMP WHERE id = ?1",
-        [movie_id],
-    )
-    .map_err(|error| error.to_string())?;
-    Ok(())
-}
-
-pub fn set_favorite(
-    conn: &Connection,
-    movie_id: i64,
-    favorite: bool,
-) -> std::result::Result<(), String> {
-    conn.execute(
-        "UPDATE movies SET favorite = ?2 WHERE id = ?1",
-        params![movie_id, favorite as i64],
-    )
-    .map_err(|error| error.to_string())?;
-    Ok(())
 }
 
 pub fn set_movie_cover(
@@ -1037,6 +1014,52 @@ const TEXT_SETTINGS: [&str; 3] = [
     "scrape_base_javbus",
     "scrape_base_javlibrary",
 ];
+
+const MIN_WINDOW_WIDTH: u32 = 960;
+const MIN_WINDOW_HEIGHT: u32 = 540;
+
+/// Stored window size, if the user ever resized the window.
+///
+/// Only the size is persisted - the position intentionally stays out of the
+/// database so Windows keeps deciding where the window opens.
+pub fn get_window_size(conn: &Connection) -> Option<(u32, u32)> {
+    let lookup = |key: &str| -> Option<i64> {
+        conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| {
+            row.get::<_, String>(0)
+        })
+        .optional()
+        .ok()
+        .flatten()
+        .and_then(|value| value.parse().ok())
+    };
+    let width = lookup("window_width")?;
+    let height = lookup("window_height")?;
+    if width < MIN_WINDOW_WIDTH as i64 || height < MIN_WINDOW_HEIGHT as i64 {
+        return None;
+    }
+    Some((width as u32, height as u32))
+}
+
+/// Remember the logical window size so the next start opens the same shape.
+pub fn set_window_size(
+    conn: &Connection,
+    width: u32,
+    height: u32,
+) -> std::result::Result<(), String> {
+    if width < MIN_WINDOW_WIDTH || height < MIN_WINDOW_HEIGHT {
+        // Ignore impossible sizes instead of failing while the app closes.
+        return Ok(());
+    }
+    for (key, value) in [("window_width", width), ("window_height", height)] {
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, value.to_string()],
+        )
+        .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
 
 pub fn get_ui_settings(conn: &Connection) -> std::result::Result<UiSettings, String> {
     let mut statement = conn
@@ -1824,20 +1847,6 @@ mod tests {
     }
 
     #[test]
-    fn updates_favorite_and_watched_state() {
-        let conn = Connection::open_in_memory().unwrap();
-        migrate(&conn).unwrap();
-        let (movie_id, _) = ensure_movie(&conn, "ABC-123").unwrap();
-
-        set_favorite(&conn, movie_id, true).unwrap();
-        mark_watched(&conn, movie_id).unwrap();
-
-        let movie = get_movie(&conn, movie_id).unwrap();
-        assert!(movie.favorite);
-        assert!(movie.watched_at.is_some());
-    }
-
-    #[test]
     fn reports_import_progress() {
         use crate::scanner::VideoCode;
 
@@ -1883,8 +1892,6 @@ mod tests {
         let library_id = add_library(&conn, "Main", r"E:\Movies").unwrap();
         let (first_id, _) = ensure_movie(&conn, "ABC-123").unwrap();
         let (second_id, _) = ensure_movie(&conn, "DEF-456").unwrap();
-        set_favorite(&conn, first_id, true).unwrap();
-        mark_watched(&conn, second_id).unwrap();
         set_movie_cover(
             &conn,
             second_id,
@@ -1913,8 +1920,6 @@ mod tests {
 
         let stats = library_stats(&conn, None).unwrap();
         assert_eq!(stats.total_movies, 2);
-        assert_eq!(stats.favorite_movies, 1);
-        assert_eq!(stats.watched_movies, 1);
         assert_eq!(stats.with_cover, 1);
         assert_eq!(stats.without_cover, 1);
         assert_eq!(stats.total_files, 1);
@@ -1923,8 +1928,6 @@ mod tests {
         // Library scoping only counts movies that own a file in that folder.
         let scoped = library_stats(&conn, Some(library_id)).unwrap();
         assert_eq!(scoped.total_movies, 1);
-        assert_eq!(scoped.favorite_movies, 1);
-        assert_eq!(scoped.watched_movies, 0);
         assert_eq!(scoped.total_files, 1);
 
         let scoped_movies = list_movies(&conn, Some(library_id)).unwrap();
@@ -1973,11 +1976,13 @@ mod tests {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 4);
+        assert_eq!(version, 5);
         assert!(!column_exists(&conn, "movies", "cover").unwrap());
         assert!(column_exists(&conn, "movies", "scrape_error").unwrap());
         assert!(column_exists(&conn, "movies", "maker").unwrap());
         assert!(!column_exists(&conn, "movies", "my_rating").unwrap());
+        assert!(!column_exists(&conn, "movies", "favorite").unwrap());
+        assert!(!column_exists(&conn, "movies", "watched_at").unwrap());
 
         let movies = list_movies(&conn, None).unwrap();
         assert_eq!(movies.len(), 1);
@@ -2257,5 +2262,32 @@ mod tests {
         assert_eq!(targets[0].id, second);
         assert_eq!(targets[0].code, "BBB-002");
         assert_eq!(targets[1].id, first);
+    }
+
+    #[test]
+    fn stores_the_window_size_without_position() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        assert_eq!(get_window_size(&conn), None);
+
+        set_window_size(&conn, 1440, 900).unwrap();
+        assert_eq!(get_window_size(&conn), Some((1440, 900)));
+
+        // A later resize overwrites both numbers.
+        set_window_size(&conn, 1280, 720).unwrap();
+        assert_eq!(get_window_size(&conn), Some((1280, 720)));
+
+        // Sizes below the configured minimum (960x540) are refused, and no
+        // position key is ever written.
+        set_window_size(&conn, 320, 200).unwrap();
+        assert_eq!(get_window_size(&conn), Some((1280, 720)));
+        let keys: Vec<String> = conn
+            .prepare("SELECT key FROM settings ORDER BY key")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(keys, vec!["window_height", "window_width"]);
     }
 }

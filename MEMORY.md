@@ -9,13 +9,13 @@
 - Tauri 2 + React + TypeScript + Vite 脚手架。
 - 番号解析、目录扫描。
 - SQLite 资料库、影片、文件、未识别文件数据层。
-- 扫描导入、影片列表、播放、收藏、已看、基础元数据更新命令。
+- 扫描导入、影片列表、播放、基础元数据更新命令（收藏/已看在 v0.6.0 已删除）。
 - 技术验证前端页面。
 - 16 个 Rust 单元测试通过，Debug exe 可构建。
 - 产品型 UI 壳层：侧边导航、影片库、资料库设置、影片详情面板；`AppShell.tsx` 已接入 `main.tsx`，前端构建和 Debug exe 均通过。
 - 封面提取命令与 UI 按钮：`extract_movie_cover` 调用 `ffmpeg` 生成 360px 封面，并更新 `movies.cover`。
 - 影片详情手动编辑：标题、简介、评分已接入 `update_movie`，并增加编辑/保存/取消流程。
-- 影片库基础筛选：全部、已收藏、已看，可结合搜索使用。
+- 影片库筛选：全部 / 系列 / 制作商 / 发行商 / 演员，可结合搜索使用（原本的已收藏/已看筛选在 v0.6.0 随功能移除）。
 - UI 重构：横向高清比例、左侧边栏仅保留影片库管理、沉浸式标题搜索、扫描文件夹/拖拽/添加视频文件入口；新入口为 `AppShellV2.tsx`。
 - Skill 驱动的 UI 收口：保留 Windows 原生标题栏，DOM glass 仅用于侧边栏、浮层和瞬时控件，影片卡片改为实心内容面；Tauri 玻璃审计为 0 warnings。
 - 原生文件选择：接入 `@tauri-apps/plugin-dialog` + `tauri-plugin-dialog`，创建影片库时可选择文件夹，添加视频时可多选视频文件；Capability 仅授予 `dialog:allow-open`。
@@ -24,8 +24,8 @@
 - 虚拟滚动海报墙：接入 `@tanstack/react-virtual`，按列数计算行数并只渲染可视行；列数通过 ResizeObserver 随窗口宽度调整。
 - 缩略图缓存：封面下方生成 `covers/thumbs/<番号>.jpg` 的 180px 墙用缩略图；前端优先加载缩略图，失败时回退原封面。
 - 扫描进度：`scan_library` 通过 Tauri 事件发送 `scan-progress`（scanning/importing/done），前端用进度条展示当前进度。
-- 海报墙/列表双视图：两种视图都使用虚拟滚动；列表行显示缩略图、番号、标题、时长、文件数、收藏/已看状态和操作按钮。
-- 统计面板（v0.3.0 已按用户要求从界面移除）：`get_library_stats` 仍聚合影片总数、文件数、收藏/已看、封面覆盖率和总时长，暂无前端入口。
+- 海报墙/列表双视图：两种视图都使用虚拟滚动；列表行显示缩略图、番号、标题、时长、文件数与操作按钮。
+- 统计面板（v0.3.0 已按用户要求从界面移除）：`get_library_stats` 现在只聚合影片总数、文件数、封面覆盖率和总时长（v0.6.0 删除了收藏/已看计数），暂无前端入口。
 - UI 打磨第一轮：影片库标题改为库名本身，路径作为副标题；操作区分为主操作和次级工具；卡片改为“标题优先、番号次之”；详情面板增加遮罩和封面区；通知自动消失。
 - **封面墙 UI 重构（2026-09）**：整壳层迁移到 Tailwind CSS v4 + shadcn/ui，侧栏只做影片库切换（v0.3.0 起底部加「设置」），主区为虚拟滚动封面墙；竖版(147×200)/横版(800×535) 双封面比例切换 + 每档 4 级尺寸预设并持久化；详情改为右侧 Sheet，入库入口改为「扫描文件夹 + 添加视频菜单 + 全屏拖拽浮层」；旧壳层 `App.tsx`/`AppShell.tsx`/`AppShellV2.tsx` 及其 CSS 与 `assets/react.svg` 已删除。
 - 双封面数据模型：`movies.cover_portrait` / `movies.cover_landscape`（v1 的 `cover` 已迁移到横版槽位并删除该列），缩略图 `covers/thumbs/<封面文件名>.jpg`（竖版 180px、横版 480px）。
@@ -42,6 +42,13 @@
 - **便携版（免安装）**：`npm run tauri build -- --no-bundle` 产出 `src-tauri/target/release/vaultra.exe`，连同 `使用说明.txt` 打包为 `dist-portable/Vaultra-0.4.0-portable.zip`（`dist-portable/` 已加入 .gitignore）。数据默认落在 exe 同级 `data\`，整包可拷贝/U 盘运行。当前版本号 0.4.0（package.json / Cargo.toml / tauri.conf.json 三处保持一致）。
 - 实机冒烟结果（release 便携版）：启动日志写入正常、`mica backdrop requested ok=true`（本机 Win11 生效）、`db self test: sqlite ok, schema_version=3`。
 
+### 第五轮实机反馈（2026-09-13，v0.6.0）
+
+1. **默认窗口 1440×900**：`tauri.conf.json` 的 width/height 改为 1440×900（最小仍 960×540）。
+2. **记住窗口尺寸、不记位置**：没有引入第三方插件（官方 window-state 插件会把状态写到 app config 目录，破坏便携版「数据都在 exe 同级 data\」的约定）。做法：窗口配置 `visible: false` + 深色 `backgroundColor: [12,15,20,255]`；`setup` 中先读取 `settings` 表的 `window_width`/`window_height`（逻辑像素）应用到窗口并按当前显示器裁剪，然后才 `show()` —— 既不闪尺寸也不白屏；关闭时在 `CloseRequested` 里写回尺寸（最大化/全屏时跳过，避免把屏幕大小当成窗口大小存下来）。窗口坐标从不落库。
+3. **删除收藏与已看**：schema v5 删除 `movies.favorite` / `movies.watched_at`（先 `DROP INDEX idx_movies_watched_at`，因为 SQLite 不允许删除被索引引用的列）；`player.rs` 不再写 `watched_at`；命令 `set_favorite` / `mark_watched` 删除；卡片上的「已收藏/已看」徒标、详情面板的收藏按钮与状态行、列表星标全部移除。播放现在不改动任何数据。
+4. **右键菜单只属于影片**：`main.tsx` 全局阻止 `contextmenu` 默认菜单（`input`/`textarea`/`contenteditable` 例外，保留粘贴），因此工具栏、空白区、侧栏都不再弹菜单；批量选择模式下卡片与列表行直接不渲染 `ContextMenu`，右键不会触发影片菜单。
+5. **详情封面槽位不再显示分辨率数字**：147×200 / 800×535 的注释文字删除，`COVER_MODES` 的 `reference` 字段一并移除。
 ### 第四轮实机反馈（2026-09-13，v0.5.0）
 
 1. **横版封面与工具栏"重叠"**：实测并非布局错位——1024px 宽时 header 高 196px、`paddingTop` 196.25、首行卡片 top 正好 196，是**紧贴**而非重叠；因为工具栏是半透明玻璃，卡片顶部（尤其"已看"徽标）贴着它就会读成被压住。修法：① 封面墙/列表顶部加 16px 间距；② 工具栏单独使用更密的 `--glass-tint-strong`（88%），侧栏仍保留 74% 的玻璃感，滚动时内容不会透过工具栏。
