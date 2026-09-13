@@ -165,6 +165,38 @@ struct ScrapeBatchStats {
     failed: usize,
     stopped: bool,
     errors: Vec<String>,
+    /// True when a failure was a source asking for a browser check, so the UI
+    /// can offer the verification window instead of just showing an error.
+    needs_verification: bool,
+}
+
+/// Why a scrape failed, in a shape the frontend can act on.
+#[derive(Debug, Clone, serde::Serialize)]
+struct ScrapeFailure {
+    message: String,
+    needs_verification: bool,
+}
+
+impl ScrapeFailure {
+    fn plain(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            needs_verification: false,
+        }
+    }
+}
+
+impl From<String> for ScrapeFailure {
+    fn from(message: String) -> Self {
+        Self::plain(message)
+    }
+}
+
+/// Payload of the `scrape-verification` event.
+#[derive(Clone, serde::Serialize)]
+struct ScrapeVerificationEvent {
+    status: String,
+    message: String,
 }
 
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
@@ -622,7 +654,7 @@ async fn scrape_one(
     code: &str,
     force: bool,
     candidate_url: Option<String>,
-) -> Result<ScrapeOutcome, String> {
+) -> Result<ScrapeOutcome, ScrapeFailure> {
     let mut warnings = Vec::new();
 
     let fetched = match scraper::pipeline::fetch_metadata(
@@ -658,13 +690,16 @@ async fn scrape_one(
         }
         Err(error) => {
             logger::warn(&format!(
-                "scrape failed movie={movie_id} code={code} not_found={} error={}",
-                error.not_found, error.message
+                "scrape failed movie={movie_id} code={code} not_found={} needs_verification={} error={}",
+                error.not_found, error.needs_verification, error.message
             ));
             if let Ok(conn) = store::open_app() {
                 let _ = store::mark_scrape_failure(&conn, movie_id, &error.message);
             }
-            return Err(error.message);
+            return Err(ScrapeFailure {
+                message: error.message,
+                needs_verification: error.needs_verification,
+            });
         }
     };
 
@@ -677,7 +712,7 @@ async fn scrape_one(
     // Both slots are filled with what the source actually publishes; a source
     // without a portrait jacket leaves that slot empty.
     let (previous, missing) = {
-        let conn = store::open_app()?;
+        let conn = store::open_app().map_err(ScrapeFailure::plain)?;
         let movie = store::get_movie(&conn, movie_id)?;
         let blank =
             |value: &Option<String>| value.as_deref().map(str::trim).unwrap_or("").is_empty();
@@ -782,15 +817,17 @@ async fn scrape_movie(
     movie_id: i64,
     force: bool,
     candidate_url: Option<String>,
-) -> Result<ScrapeOutcome, String> {
+) -> Result<ScrapeOutcome, ScrapeFailure> {
     let (settings, code) = {
-        let conn = store::open_app()?;
+        let conn = store::open_app().map_err(ScrapeFailure::plain)?;
         (
-            scraper::pipeline::ScrapeSettings::from_conn(&conn)?,
-            store::get_movie(&conn, movie_id)?.code,
+            scraper::pipeline::ScrapeSettings::from_conn(&conn).map_err(ScrapeFailure::plain)?,
+            store::get_movie(&conn, movie_id)
+                .map_err(ScrapeFailure::plain)?
+                .code,
         )
     };
-    let client = settings.client()?;
+    let client = settings.client().map_err(ScrapeFailure::plain)?;
     logger::info(&format!(
         "scrape requested movie={movie_id} code={code} force={force} source={} proxy={} candidate={}",
         settings.source,
@@ -888,10 +925,15 @@ async fn run_scrape_batch(
                 }
                 Err(error) => {
                     stats.failed += 1;
-                    if stats.errors.len() < 8 {
-                        stats.errors.push(format!("{}：{error}", target.code));
+                    if error.needs_verification {
+                        stats.needs_verification = true;
                     }
-                    (error.clone(), Some(error))
+                    if stats.errors.len() < 8 {
+                        stats
+                            .errors
+                            .push(format!("{}：{}", target.code, error.message));
+                    }
+                    (error.message.clone(), Some(error.message))
                 }
             };
 
@@ -949,6 +991,170 @@ async fn scrape_movies(
         stats.total, stats.succeeded, stats.failed, stats.errors
     ));
     Ok(stats)
+}
+
+/// Label of the window that runs a site's browser check (Cloudflare).
+const VERIFY_WINDOW_LABEL: &str = "scrape-verify";
+
+/// Cloudflare cookies the verification window holds once the check passes.
+///
+/// Only `cf_*` / `__cf*` entries are taken: the window shares its cookie jar
+/// with the rest of the profile, and a login cookie is not ours to copy.
+fn cloudflare_cookie_header(window: &tauri::WebviewWindow, url: &tauri::Url) -> Option<String> {
+    let cookies = window.cookies_for_url(url.clone()).ok()?;
+    let parts = cookies
+        .iter()
+        .filter(|cookie| {
+            let name = cookie.name();
+            name == "cf_clearance" || name.starts_with("cf_") || name.starts_with("__cf")
+        })
+        .map(|cookie| format!("{}={}", cookie.name(), cookie.value()))
+        .collect::<Vec<_>>();
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("; "))
+    }
+}
+
+/// One real request with the captured cookie: a cookie Cloudflare still rejects
+/// must never leave the app looking verified.
+async fn probe_clearance(cookie: &str) -> Result<(), String> {
+    let (settings, base) = {
+        let conn = store::open_app()?;
+        let settings = scraper::pipeline::ScrapeSettings::from_conn(&conn)?;
+        let base = settings.base_for(scraper::Source::Javlibrary).to_string();
+        (settings, base)
+    };
+    let client = settings.client()?;
+    scraper::javlibrary::probe(&client, &base, Some(cookie))
+        .await
+        .map(|_| ())
+        .map_err(|error| error.message)
+}
+
+/// Store the captured cookie and prove it, clearing it again when it fails.
+async fn capture_clearance(cookie: &str) -> Result<(), String> {
+    {
+        let conn = store::open_app()?;
+        store::save_scrape_cookie(&conn, cookie)?;
+    }
+    let probe = probe_clearance(cookie).await;
+    if probe.is_err() {
+        if let Ok(conn) = store::open_app() {
+            let _ = store::clear_scrape_cookie(&conn);
+        }
+    }
+    probe
+}
+
+/// Open the site in a real webview so the user can clear its bot check once.
+///
+/// Scripted requests cannot pass a Cloudflare managed challenge (JavLibrary
+/// answers them with `cf-mitigated: challenge` no matter the headers), so this
+/// is the only way through: the window loads the page like a browser, the
+/// watcher below reads the `cf_clearance` cookie out of its cookie jar, stores
+/// it, and verifies it with one real request before reporting success.
+///
+/// The window pins the same user agent the scraper sends, because
+/// `cf_clearance` is bound to the user agent and the IP that earned it.
+#[tauri::command]
+async fn open_scrape_verification(app: tauri::AppHandle, source: String) -> Result<(), String> {
+    if source != "javlibrary" {
+        return Err("只有 JavLibrary 需要人机验证".to_string());
+    }
+
+    let base = {
+        let conn = store::open_app()?;
+        store::get_ui_settings(&conn)?.scrape_base_javlibrary
+    };
+    let home = format!("{}/cn/", base.trim_end_matches('/'));
+    let url =
+        tauri::Url::parse(&home).map_err(|error| format!("JavLibrary 域名无法解析：{error}"))?;
+
+    if let Some(window) = app.get_webview_window(VERIFY_WINDOW_LABEL) {
+        let _ = window.set_focus();
+        return Ok(());
+    }
+
+    let window = tauri::WebviewWindowBuilder::new(
+        &app,
+        VERIFY_WINDOW_LABEL,
+        tauri::WebviewUrl::External(url.clone()),
+    )
+    .title("JavLibrary 人机验证")
+    .inner_size(1080.0, 800.0)
+    .min_inner_size(720.0, 520.0)
+    .center()
+    .user_agent(scraper::http::BROWSER_USER_AGENT)
+    .build()
+    .map_err(|error| format!("打开验证窗口失败：{error}"))?;
+    let _ = window.set_focus();
+
+    logger::info(&format!(
+        "scrape verification window opened source={source} url={home}"
+    ));
+    let _ = app.emit(
+        "scrape-verification",
+        ScrapeVerificationEvent {
+            status: "opened".to_string(),
+            message: String::new(),
+        },
+    );
+
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        // A human check takes seconds; the cap keeps the watcher from running
+        // forever if the window is left in the background.
+        for _ in 0..900 {
+            tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+
+            let Some(window) = handle.get_webview_window(VERIFY_WINDOW_LABEL) else {
+                logger::info("scrape verification window closed without capturing a cookie");
+                return;
+            };
+            let Some(cookie) = cloudflare_cookie_header(&window, &url) else {
+                continue;
+            };
+
+            match capture_clearance(&cookie).await {
+                Ok(()) => {
+                    logger::info("javlibrary clearance captured and confirmed");
+                    let _ = handle.emit(
+                        "scrape-verification",
+                        ScrapeVerificationEvent {
+                            status: "ok".to_string(),
+                            message: String::new(),
+                        },
+                    );
+                    if let Some(window) = handle.get_webview_window(VERIFY_WINDOW_LABEL) {
+                        let _ = window.close();
+                    }
+                }
+                Err(message) => {
+                    logger::warn(&format!("javlibrary clearance rejected: {message}"));
+                    let _ = handle.emit(
+                        "scrape-verification",
+                        ScrapeVerificationEvent {
+                            status: "failed".to_string(),
+                            message,
+                        },
+                    );
+                }
+            }
+            return;
+        }
+        logger::warn("scrape verification timed out");
+        let _ = handle.emit(
+            "scrape-verification",
+            ScrapeVerificationEvent {
+                status: "timeout".to_string(),
+                message: "仍未检测到已通过验证".to_string(),
+            },
+        );
+    });
+
+    Ok(())
 }
 
 /// Prepare the window before it becomes visible: restore the remembered size
@@ -1114,8 +1320,18 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { .. } = event {
+            // Only the main window's shape is remembered; the verification
+            // window must never overwrite it.
+            if let (tauri::WindowEvent::CloseRequested { .. }, "main") = (event, window.label()) {
                 store_window_size(window);
+                // The verification window is a helper: closing the app must not
+                // leave it behind keeping the process alive.
+                if let Some(verify) = window
+                    .app_handle()
+                    .get_webview_window(VERIFY_WINDOW_LABEL)
+                {
+                    let _ = verify.close();
+                }
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -1141,6 +1357,7 @@ pub fn run() {
             get_ui_settings,
             set_ui_setting,
             enable_window_backdrop,
+            open_scrape_verification,
             scrape_movie,
             scrape_library,
             scrape_movies,

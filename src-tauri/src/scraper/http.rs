@@ -42,12 +42,42 @@ pub fn build_client(config: &HttpConfig) -> std::result::Result<Client, String> 
     builder.build().map_err(|error| error.to_string())
 }
 
+/// A failed page fetch: the readable message plus the HTTP status, so a
+/// provider can tell a bot challenge apart from a missing page.
+#[derive(Debug, Clone)]
+pub struct FetchError {
+    pub message: String,
+    /// `None` when the request never got an answer (DNS, proxy, timeout).
+    pub status: Option<u16>,
+}
+
+impl FetchError {
+    fn transport(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            status: None,
+        }
+    }
+
+    /// Cloudflare answers a blocked scripted request with 403 and rate-limits
+    /// with 429; both need a real browser session, not a retry.
+    pub fn is_challenge(&self) -> bool {
+        matches!(self.status, Some(403 | 429))
+    }
+}
+
+impl std::fmt::Display for FetchError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
 /// Fetch a page as text, mapping non-success statuses to readable errors.
 pub async fn fetch_text(
     client: &Client,
     url: &str,
     extra_headers: &[(&str, &str)],
-) -> std::result::Result<String, String> {
+) -> std::result::Result<String, FetchError> {
     let mut request = client
         .get(url)
         .header(
@@ -64,19 +94,32 @@ pub async fn fetch_text(
     let response = request
         .send()
         .await
-        .map_err(|error| format!("请求失败：{error}"))?;
+        .map_err(|error| FetchError::transport(format!("请求失败：{error}")))?;
 
     let status = response.status();
     if status == reqwest::StatusCode::FORBIDDEN {
-        return Err(format!(
-            "HTTP 403：站点拒绝了本次请求（可能需要代理或稍后重试）"
-        ));
+        return Err(FetchError {
+            message: "HTTP 403：站点拒绝了本次请求（可能需要人机验证或代理）".to_string(),
+            status: Some(403),
+        });
+    }
+    if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        return Err(FetchError {
+            message: "HTTP 429：请求过于频繁，站点要求稍后再试".to_string(),
+            status: Some(429),
+        });
     }
     if !status.is_success() {
-        return Err(format!("HTTP {status}"));
+        return Err(FetchError {
+            message: format!("HTTP {status}"),
+            status: Some(status.as_u16()),
+        });
     }
 
-    response.text().await.map_err(|error| error.to_string())
+    response
+        .text()
+        .await
+        .map_err(|error| FetchError::transport(error.to_string()))
 }
 
 /// Download a binary asset (cover, preview) with a sane size ceiling.

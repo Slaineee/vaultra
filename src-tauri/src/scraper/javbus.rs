@@ -246,7 +246,7 @@ pub async fn fetch_movie(
         }
         Err(error) => {
             // A blocking status is worth reporting; a 404/empty page falls through to search.
-            if !error.contains("404") && !error.contains("HTTP 5") {
+            if !error.message.contains("404") && !error.message.contains("HTTP 5") {
                 return Err(ScrapeError::failed(format!("JavBus 详情页：{error}")));
             }
         }

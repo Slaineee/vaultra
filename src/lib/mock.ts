@@ -130,6 +130,8 @@ const DEFAULT_SETTINGS: UiSettings = {
   scrape_source: "javbus",
   scrape_base_javbus: "https://www.javbus.com",
   scrape_base_javlibrary: "https://www.javlibrary.com",
+  scrape_cookie_javlibrary: "",
+  scrape_cookie_javlibrary_at: 0,
   scrape_proxy: "",
   scrape_cache_days: 7,
   scrape_delay_ms: 1200,
@@ -310,6 +312,9 @@ export async function invokeMock<T>(command: string, args: MockArgs): Promise<T>
       }
       case "enable_window_backdrop":
         return false;
+      case "open_scrape_verification":
+        // The demo runs in a plain browser: there is no window to open.
+        throw new Error("演示模式没有人机验证窗口");
       case "scrape_movie": {
         const movie = movies.find((entry) => entry.id === args?.movieId);
         if (!movie) {
@@ -358,6 +363,7 @@ export async function invokeMock<T>(command: string, args: MockArgs): Promise<T>
           failed: 0,
           stopped: false,
           errors: [],
+          needs_verification: false,
         } satisfies ScrapeBatchStats;
       }
       case "scrape_movies": {
@@ -382,6 +388,7 @@ export async function invokeMock<T>(command: string, args: MockArgs): Promise<T>
           failed: 0,
           stopped: false,
           errors: [],
+          needs_verification: false,
         } satisfies ScrapeBatchStats;
       }
       case "log_frontend":

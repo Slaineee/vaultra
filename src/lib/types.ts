@@ -81,6 +81,10 @@ export type UiSettings = {
   scrape_source: ScrapeSource;
   scrape_base_javbus: string;
   scrape_base_javlibrary: string;
+  /** Cloudflare clearance cookie captured by the verification window. */
+  scrape_cookie_javlibrary: string;
+  /** Unix seconds of the last capture, 0 when the source was never verified. */
+  scrape_cookie_javlibrary_at: number;
   scrape_proxy: string;
   scrape_cache_days: number;
   scrape_delay_ms: number;
@@ -126,6 +130,20 @@ export type ScrapeBatchStats = {
   failed: number;
   stopped: boolean;
   errors: string[];
+  /** True when a failure was a source asking for a browser check. */
+  needs_verification: boolean;
+};
+
+/** Rejection shape of `scrape_movie`: a bot check is not a missing movie. */
+export type ScrapeFailure = {
+  message: string;
+  needs_verification: boolean;
+};
+
+/** Payload of the `scrape-verification` event. */
+export type ScrapeVerificationEvent = {
+  status: "opened" | "ok" | "failed" | "timeout";
+  message: string;
 };
 
 export type MovieMetaInput = {

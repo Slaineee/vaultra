@@ -42,6 +42,29 @@
 - **便携版（免安装）**：`npm run tauri build -- --no-bundle` 产出 `src-tauri/target/release/vaultra.exe`，连同 `使用说明.txt` 打包为 `dist-portable/Vaultra-0.4.0-portable.zip`（`dist-portable/` 已加入 .gitignore）。数据默认落在 exe 同级 `data\`，整包可拷贝/U 盘运行。当前版本号 0.4.0（package.json / Cargo.toml / tauri.conf.json 三处保持一致）。
 - 实机冒烟结果（release 便携版）：启动日志写入正常、`mica backdrop requested ok=true`（本机 Win11 生效）、`db self test: sqlite ok, schema_version=3`。
 
+### 第七轮：JavLibrary 人机验证（2026-09-13，v0.6.2）
+
+**起因**：设置里选 JavLibrary 后刮削用不了，用户怀疑是 Cloudflare 人机验证。
+
+**诊断（全部用应用自己的 reqwest 栈实测）**：
+
+1. `GET https://www.javlibrary.com/cn/vl_searchbyid.php?keyword=SSIS-455` → `403`，响应头 `server=cloudflare` + **`cf-mitigated: challenge`**，页面是 `Just a moment`（命中 `__cf_chl`、`challenge-platform` 标记）。
+2. 同一客户端请求 JavBus 正常（title/date/genres/actors/双封面全解析），所以不是网络、不是 rustls、不是系统代理。
+3. 六种请求头组合（带/不带 `over18` cookie、补齐 `sec-ch-ua`/`Sec-Fetch-*`/`Referer`）× HTTP/1.1 与 HTTP/2 → **全部 403 同一挑战页**。结论：拦的是 TLS/浏览器指纹层的 bot 判定，改请求头不可能绕过，也不再尝试。
+4. 真实 Chromium（WebView/内置浏览器）打开同一 URL 直接出结果页（SSIS-455 有 2 条命中），说明站点可用、IP 未封，只要求「像真浏览器」。
+
+**实现（主方案：借浏览器拿 `cf_clearance`，交回 reqwest）**：
+
+- 新命令 `open_scrape_verification(source)`：用 `WebviewWindowBuilder` 开一个真实 WebView 窗口（label `scrape-verify`，1080×800 居中，UA 固定为 `BROWSER_USER_AGENT`），后台每 1s 轮询 `cookies_for_url` 找 `cf_*`/`__cf*` cookie（**不碰登录 cookie**）。
+- 捕获后先存 `scrape_cookie_javlibrary`(+`_at`)，再用同一 cookie 发一次真实请求确认；确认成功才 emit `scrape-verification=ok` 并自动关窗；失败则清除凭证并 emit `failed`。凭证与 UA/IP 绑定，所以窗口与请求共用同一 UA 字符串。
+- `pipeline` 把凭证透传给 provider；凭证存在但被站点拒绝时自动 `clear_scrape_cookie`，避免界面一直显示「已验证」。
+- 前端：设置里 JavLibrary 模块加「验证」按钮 + 凭证状态（未验证 / 已验证 · MM-DD HH:mm）；刮削失败且 `needs_verification=true` 时，toast 带「去验证」按钮直接开窗。
+- 顺带修掉两个连带 bug：①搜索结果链接是相对路径 `./javxxxx.html`（在 `/cn/` 下），旧的 `absolute_url` 按裸域名拼会得到 404 路径 —— 现在按页面 URL 解析并处理 `./`/`../`；②`detail_url()` 造的 `/cn/?v=` 是过时形状，删除。
+
+**封面（用户提供实测样例，STARS-197）**：JavLibrary 的封面在 DMM CDN，`…1stars197ps.jpg` = **147×200 竖版**、`…1stars197pl.jpg` = **800×535 横版**（本轮用 `image` crate 实测两张图：147x200 与 800x535；SSIS-455 为 800x538）。页面只给其中一个，另一个按同前缀推出（`dmm_cover_pair`），正好对上本项目的两个封面规格。
+
+**测试**：新增 `parses_live_shaped_search_cards`、`maps_dmm_cover_pairs`、`classifies_bot_challenges`、`derives_both_covers_from_the_portrait_jacket`、`stores_and_clears_the_javlibrary_clearance_cookie` 等；两个 ignored 实时探针 `live_reports_cloudflare_challenge`（必须报 `needs_verification`）与 `live_dmm_cover_dimensions`（打印 ps/pl 尺寸）。`cargo test` 51 passed / 0 failed。
+
 ### 第六轮实机反馈（2026-09-13，v0.6.1）
 
 - **窗口位置固定为居中**：v0.6.0 只记尺寸、位置交给 Windows，结果「隐藏创建 + 稍后 show」的窗口被 Windows 级联算法随机摆放，每次启动位置都不同。现在 `apply_initial_window_geometry` 在 `show()` 之前额外调用 `window.center()`，并在 show 之后记录实际 outer_position 以便排查；坐标依旧不落库。
@@ -239,7 +262,7 @@ PowerShell/.NET 自动使用系统代理，所以命令行能抓到 javbus，而
 
 ### JavLibrary 对本机脚本请求返回 403
 
-带浏览器 UA、`over18=1` cookie、并经过系统代理后仍然是 403（Cloudflare 类防护，不尝试绕过）。provider 已按 id 选择器写好并用合成夹具覆盖；等有可用镜像域名（设置里的 `scrape_base_javlibrary`）或浏览器级代理后再实测，届时只需改 `javlibrary.rs` 的选择器。
+已解决（v0.6.2）：不是镜像/代理问题，而是 Cloudflare **托管挑战**（`cf-mitigated: challenge`），任何请求头组合都过不去。做法是让用户在应用内的真实 WebView 窗口通过一次检查，取 `cf_clearance` 存进 `settings` 并先用一次真实请求验证，之后 reqwest 带着它刮削即可（详见「第七轮」）。仍不可行时才考虑改 `scrape_base_javlibrary` 到镜像域名。
 
 ### `actors` 表没有 UNIQUE(name)
 

@@ -23,6 +23,8 @@ type SettingsDialogProps = {
   logPath: string | null;
   onOpenChange: (open: boolean) => void;
   onSave: (values: Partial<UiSettings>) => void;
+  /** Opens the browser-check window for the source that needs it. */
+  onVerify: () => void;
   onOpenLogFolder: () => void;
 };
 
@@ -57,9 +59,16 @@ const SOURCES: Array<{ value: ScrapeSource; label: string; hint: string }> = [
   {
     value: "javlibrary",
     label: "JavLibrary",
-    hint: "站点对本机会返回 403，可在此换成可用镜像域名",
+    hint: "站点有 Cloudflare 人机验证：点右侧「验证」在弹窗里通过一次即可正常刮削",
   },
 ];
+
+/** `MM-DD HH:mm` in local time, used for the stored-cookie stamp. */
+function formatStamp(seconds: number): string {
+  const date = new Date(seconds * 1000);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
 
 /** Global settings: scrape source, network route and log location. */
 export function SettingsDialog({
@@ -69,9 +78,11 @@ export function SettingsDialog({
   logPath,
   onOpenChange,
   onSave,
+  onVerify,
   onOpenLogFolder,
 }: SettingsDialogProps) {
   const [draft, setDraft] = useState<Draft>(() => draftFrom(settings));
+  const verified = settings.scrape_cookie_javlibrary.trim().length > 0;
 
   useEffect(() => {
     if (open) {
@@ -168,6 +179,32 @@ export function SettingsDialog({
                   <p className="mt-2 pl-6 text-[11px] leading-relaxed text-muted-foreground">
                     {source.hint}
                   </p>
+
+                  {source.value === "javlibrary" ? (
+                    <div className="mt-2.5 flex items-center gap-2 pl-6">
+                      <span
+                        aria-hidden
+                        className={cn(
+                          "size-1.5 shrink-0 rounded-full",
+                          verified ? "bg-primary" : "bg-muted-foreground/40",
+                        )}
+                      />
+                      <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">
+                        {verified
+                          ? `已验证 · ${formatStamp(settings.scrape_cookie_javlibrary_at)}`
+                          : "未验证，刮削会被 Cloudflare 拦截"}
+                      </span>
+                      <Button
+                        disabled={busy}
+                        size="xs"
+                        type="button"
+                        variant="outline"
+                        onClick={onVerify}
+                      >
+                        验证
+                      </Button>
+                    </div>
+                  ) : null}
                 </div>
               ))}
             </RadioGroup>

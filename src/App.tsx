@@ -21,9 +21,10 @@ import { useElementHeight } from "@/hooks/use-element-height";
 import { useLibraries } from "@/hooks/use-libraries";
 import { useMovies } from "@/hooks/use-movies";
 import { useScanProgress } from "@/hooks/use-scan-progress";
+import { useScrapeVerification } from "@/hooks/use-scrape-verification";
 import { useScrapeProgress } from "@/hooks/use-scrape-progress";
 import { useUiSettings } from "@/hooks/use-ui-settings";
-import { api, isDemoMode } from "@/lib/api";
+import { api, isDemoMode, scrapeFailure } from "@/lib/api";
 import { clampCoverSize } from "@/lib/covers";
 import { pickCoverImage, pickVideoFiles } from "@/lib/pickers";
 import type {
@@ -34,6 +35,8 @@ import type {
   MovieMetaInput,
   MovieSummary,
   ScrapeCandidate,
+  ScrapeSource,
+  ScrapeVerificationEvent,
   UiSettings,
 } from "@/lib/types";
 
@@ -104,7 +107,7 @@ function App() {
     create: createLibrary,
   } = useLibraries();
   const { movies, loading: moviesLoading, refresh: refreshMovies } = useMovies(selectedId);
-  const { settings, update: updateSetting } = useUiSettings();
+  const { settings, update: updateSetting, reload: reloadSettings } = useUiSettings();
   const { progress, setProgress, clear: clearProgress } = useScanProgress();
   const {
     progress: scrapeProgress,
@@ -471,6 +474,41 @@ function App() {
     [movies],
   );
 
+  /** Open the browser-check window for a source that sits behind Cloudflare. */
+  const startVerification = useCallback(async (source: ScrapeSource = "javlibrary") => {
+    try {
+      await api.openScrapeVerification(source);
+    } catch (error) {
+      toast.error(`无法打开验证窗口：${String(error)}`);
+    }
+  }, []);
+
+  const handleVerification = useCallback(
+    (event: ScrapeVerificationEvent) => {
+      if (event.status === "failed") {
+        toast.error(`验证未通过：${event.message}`, {
+          action: {
+            label: "重新验证",
+            onClick: () => void startVerification("javlibrary"),
+          },
+        });
+        void reloadSettings();
+        return;
+      }
+      if (event.status === "timeout") {
+        toast.warning("还没有检测到通过验证，请在窗口中完成人机验证");
+        return;
+      }
+      if (event.status === "ok") {
+        toast.success("JavLibrary 验证已通过，现在可以刮削了");
+        void reloadSettings();
+      }
+    },
+    [reloadSettings, startVerification],
+  );
+
+  useScrapeVerification(handleVerification);
+
   const scrapeOne = useCallback(
     async (movieId: number, code: string, force: boolean, candidateUrl?: string | null) => {
       setScrapeBusy(true);
@@ -495,13 +533,25 @@ function App() {
         outcome.warnings.forEach((warning) => toast.warning(warning));
         await Promise.all([refreshMovies(), loadDetail(movieId)]);
       } catch (error) {
-        toast.error(`刮削失败：${error}`);
+        const failure = scrapeFailure(error);
+        if (failure.needs_verification) {
+          // The source wants a browser check, not a retry: offer the window.
+          toast.error(failure.message, {
+            duration: 15000,
+            action: {
+              label: "去验证",
+              onClick: () => void startVerification("javlibrary"),
+            },
+          });
+        } else {
+          toast.error(`刮削失败：${failure.message}`);
+        }
         await loadDetail(movieId);
       } finally {
         setScrapeBusy(false);
       }
     },
-    [loadDetail, refreshMovies],
+    [loadDetail, refreshMovies, startVerification],
   );
 
   const scrapeBatch = useCallback(
@@ -515,7 +565,17 @@ function App() {
         toast.success(
           `刮削完成：成功 ${stats.succeeded} / ${stats.total}，失败 ${stats.failed}`,
         );
-        stats.errors.forEach((error) => toast.error(error));
+        if (stats.needs_verification) {
+          toast.error("JavLibrary 需要人机验证，通过后重新刮削即可", {
+            duration: 15000,
+            action: {
+              label: "去验证",
+              onClick: () => void startVerification("javlibrary"),
+            },
+          });
+        } else {
+          stats.errors.forEach((error) => toast.error(error));
+        }
         await Promise.all([refreshMovies(), refreshLibraries()]);
       } catch (error) {
         toast.error(`批量刮削失败：${error}`);
@@ -524,7 +584,13 @@ function App() {
         clearScrapeProgress();
       }
     },
-    [clearScrapeProgress, refreshLibraries, refreshMovies, selectedId],
+    [
+      clearScrapeProgress,
+      refreshLibraries,
+      refreshMovies,
+      selectedId,
+      startVerification,
+    ],
   );
 
   const saveScrapeSettings = useCallback(
@@ -596,7 +662,17 @@ function App() {
       toast.success(
         `刮削完成：成功 ${stats.succeeded} / ${stats.total}，失败 ${stats.failed}`,
       );
-      stats.errors.forEach((error) => toast.error(error));
+      if (stats.needs_verification) {
+        toast.error("JavLibrary 需要人机验证，通过后重新刮削即可", {
+          duration: 15000,
+          action: {
+            label: "去验证",
+            onClick: () => void startVerification("javlibrary"),
+          },
+        });
+      } else {
+        stats.errors.forEach((error) => toast.error(error));
+      }
       await refreshMovies();
     } catch (error) {
       toast.error(`批量刮削失败：${error}`);
@@ -604,7 +680,7 @@ function App() {
       setScrapeBusy(false);
       clearScrapeProgress();
     }
-  }, [clearScrapeProgress, refreshMovies, selectedIds]);
+  }, [clearScrapeProgress, refreshMovies, selectedIds, startVerification]);
 
   const confirmDelete = useCallback(async () => {
     if (!deleteTargets || deleteTargets.length === 0) {
@@ -846,6 +922,7 @@ function App() {
               .catch((error) => toast.error(`打开日志目录失败：${error}`));
           }}
           onSave={saveScrapeSettings}
+          onVerify={() => void startVerification("javlibrary")}
         />
 
         <LibraryDialog

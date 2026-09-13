@@ -89,6 +89,9 @@ pub struct ScrapeError {
     pub not_found: bool,
     /// Several works share the requested code: the user has to pick one.
     pub candidates: Vec<SearchHit>,
+    /// The source demanded a browser check (Cloudflare) instead of the page,
+    /// so the user has to pass it once in the app's verification window.
+    pub needs_verification: bool,
 }
 
 impl ScrapeError {
@@ -97,6 +100,7 @@ impl ScrapeError {
             message: message.into(),
             not_found: true,
             candidates: Vec::new(),
+            needs_verification: false,
         }
     }
 
@@ -105,6 +109,7 @@ impl ScrapeError {
             message: message.into(),
             not_found: false,
             candidates: Vec::new(),
+            needs_verification: false,
         }
     }
 
@@ -114,6 +119,18 @@ impl ScrapeError {
             message: message.into(),
             not_found: false,
             candidates,
+            needs_verification: false,
+        }
+    }
+
+    /// The site answered with a bot challenge: only a real browser session can
+    /// clear it, so the UI offers the verification window instead of retrying.
+    pub fn challenge(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            not_found: false,
+            candidates: Vec::new(),
+            needs_verification: true,
         }
     }
 }
@@ -203,19 +220,58 @@ pub fn split_label(text: &str) -> Option<(String, String)> {
 }
 
 /// Resolve a possibly relative URL against the page it came from.
-pub fn absolute_url(base: &str, href: &str) -> String {
+///
+/// Sites link their results in every shape - absolute, protocol-relative,
+/// root-relative and `./`-relative - so the page URL (not the bare origin) is
+/// the base: JavLibrary serves `./javxxxx.html` from `/cn/`, and resolving that
+/// against the origin would silently point at a path that does not exist.
+pub fn absolute_url(page_url: &str, href: &str) -> String {
     let href = href.trim();
+    if href.is_empty() {
+        return page_url.to_string();
+    }
     if href.starts_with("http://") || href.starts_with("https://") {
         return href.to_string();
     }
     if href.starts_with("//") {
         return format!("https:{href}");
     }
-    let base = base.trim_end_matches('/');
+
+    let page = page_url.split(['?', '#']).next().unwrap_or(page_url);
+    let scheme_end = page.find("://").map(|index| index + 3).unwrap_or(0);
+    let host_end = page[scheme_end..].find('/').map(|index| scheme_end + index);
+
     if let Some(rest) = href.strip_prefix('/') {
-        return format!("{base}/{rest}");
+        let origin = match host_end {
+            Some(index) => &page[..index],
+            None => page,
+        };
+        return format!("{origin}/{rest}");
     }
-    format!("{base}/{href}")
+
+    let Some(host_end) = host_end else {
+        // No path on the page URL: it is already the directory.
+        return format!("{}/{}", page.trim_end_matches('/'), href);
+    };
+    let mut directory = match page.rfind('/') {
+        Some(index) if index >= host_end => page[..=index].to_string(),
+        _ => format!("{}/", &page[..host_end]),
+    };
+
+    let mut target = href;
+    while let Some(rest) = target.strip_prefix("./") {
+        target = rest;
+    }
+    while let Some(rest) = target.strip_prefix("../") {
+        target = rest;
+        let trimmed = directory.trim_end_matches('/');
+        if let Some(index) = trimmed.rfind('/') {
+            if index + 1 > scheme_end {
+                directory = format!("{}/", &trimmed[..index]);
+            }
+        }
+    }
+    format!("{directory}{target}")
 }
 
 /// `ABC-123` / `abc 123` -> `ABC-123`, used to compare a code with page text.
@@ -274,6 +330,33 @@ mod tests {
         assert_eq!(
             absolute_url("https://www.javbus.com", "https://cdn.test/a.jpg"),
             "https://cdn.test/a.jpg"
+        );
+        // Protocol-relative and page-relative links resolve against the page.
+        assert_eq!(
+            absolute_url("https://www.javbus.com/STARS-197", "//cdn.test/a.jpg"),
+            "https://cdn.test/a.jpg"
+        );
+        assert_eq!(
+            absolute_url(
+                "https://www.javlibrary.com/cn/vl_searchbyid.php?keyword=SSIS-455&page=1",
+                "./javme4i65e.html"
+            ),
+            "https://www.javlibrary.com/cn/javme4i65e.html"
+        );
+        assert_eq!(
+            absolute_url("https://www.javlibrary.com/cn/javabc.html", "javdef.html"),
+            "https://www.javlibrary.com/cn/javdef.html"
+        );
+        assert_eq!(
+            absolute_url(
+                "https://www.javlibrary.com/cn/javabc.html",
+                "../en/javdef.html"
+            ),
+            "https://www.javlibrary.com/en/javdef.html"
+        );
+        assert_eq!(
+            absolute_url("https://www.javbus.com/", "pics/cover/a.jpg"),
+            "https://www.javbus.com/pics/cover/a.jpg"
         );
         assert!(codes_match("abc-123", "ABC-123"));
         assert!(codes_match("ssis 455", "SSIS-455"));

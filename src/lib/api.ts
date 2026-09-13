@@ -9,7 +9,9 @@ import type {
   MovieMetaInput,
   MovieSummary,
   ScrapeBatchStats,
+  ScrapeFailure,
   ScrapeOutcome,
+  ScrapeSource,
   UiSettings,
 } from "./types";
 
@@ -31,6 +33,22 @@ function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
     }
     throw error;
   });
+}
+
+/**
+ * Normalise a scrape rejection. A source that answers with a bot challenge
+ * rejects with `{ message, needs_verification }`; demo mode and IPC-level
+ * failures reject with a plain string.
+ */
+export function scrapeFailure(error: unknown): ScrapeFailure {
+  if (error && typeof error === "object" && "message" in error) {
+    const value = error as Partial<ScrapeFailure>;
+    return {
+      message: String(value.message ?? "刮削失败"),
+      needs_verification: Boolean(value.needs_verification),
+    };
+  }
+  return { message: String(error), needs_verification: false };
 }
 
 // Tauri v2 converts Rust parameter names to camelCase for the JS side
@@ -99,6 +117,10 @@ export const api = {
     }),
   scrapeMovies: (movieIds: number[], force: boolean) =>
     call<ScrapeBatchStats>("scrape_movies", { movieIds, force }),
+
+  /** Open the browser-check window for a source that uses Cloudflare. */
+  openScrapeVerification: (source: ScrapeSource) =>
+    call<void>("open_scrape_verification", { source }),
 
   getUiSettings: () => call<UiSettings>("get_ui_settings"),
   setUiSetting: (key: keyof UiSettings, value: string) =>

@@ -405,6 +405,11 @@ pub struct UiSettings {
     pub scrape_source: String,
     pub scrape_base_javbus: String,
     pub scrape_base_javlibrary: String,
+    /// Cloudflare clearance cookie for JavLibrary, captured from the app's
+    /// verification window. Empty until the user passes the check once.
+    pub scrape_cookie_javlibrary: String,
+    /// Unix seconds of the last successful capture, 0 when never verified.
+    pub scrape_cookie_javlibrary_at: i64,
     pub scrape_proxy: String,
     pub scrape_cache_days: i64,
     pub scrape_delay_ms: i64,
@@ -1003,16 +1008,18 @@ const ENUM_SETTING_VALUES: [(&str, &[&str]); 6] = [
     ("scrape_source", &["javbus", "javlibrary"]),
 ];
 
-const NUMBER_SETTING_RANGES: [(&str, i64, i64); 3] = [
+const NUMBER_SETTING_RANGES: [(&str, i64, i64); 4] = [
     ("scrape_cache_days", 0, 365),
     ("scrape_delay_ms", 0, 10_000),
     ("scrape_timeout_secs", 5, 120),
+    ("scrape_cookie_javlibrary_at", 0, 9_999_999_999),
 ];
 
-const TEXT_SETTINGS: [&str; 3] = [
+const TEXT_SETTINGS: [&str; 4] = [
     "scrape_proxy",
     "scrape_base_javbus",
     "scrape_base_javlibrary",
+    "scrape_cookie_javlibrary",
 ];
 
 const MIN_WINDOW_WIDTH: u32 = 960;
@@ -1102,11 +1109,41 @@ pub fn get_ui_settings(conn: &Connection) -> std::result::Result<UiSettings, Str
         scrape_source: lookup("scrape_source").unwrap_or_else(|| "javbus".to_string()),
         scrape_base_javbus: text("scrape_base_javbus", "https://www.javbus.com"),
         scrape_base_javlibrary: text("scrape_base_javlibrary", "https://www.javlibrary.com"),
+        scrape_cookie_javlibrary: lookup("scrape_cookie_javlibrary").unwrap_or_default(),
+        scrape_cookie_javlibrary_at: number("scrape_cookie_javlibrary_at", 0),
         scrape_proxy: lookup("scrape_proxy").unwrap_or_default(),
         scrape_cache_days: number("scrape_cache_days", 7).clamp(0, 365),
         scrape_delay_ms: number("scrape_delay_ms", 1200).clamp(0, 10_000),
         scrape_timeout_secs: number("scrape_timeout_secs", 20).clamp(5, 120),
     })
+}
+
+/// Store the Cloudflare clearance cookie the verification window captured.
+pub fn save_scrape_cookie(conn: &Connection, cookie: &str) -> std::result::Result<(), String> {
+    let trimmed = cookie.trim();
+    if trimmed.is_empty() {
+        return Err("验证窗口没有捕获到任何凭证".to_string());
+    }
+    set_ui_setting(conn, "scrape_cookie_javlibrary", trimmed)?;
+    set_ui_setting(
+        conn,
+        "scrape_cookie_javlibrary_at",
+        &crate::store::unix_seconds().to_string(),
+    )
+}
+
+/// Drop the stored cookie once Cloudflare rejects it (or the user re-verifies).
+pub fn clear_scrape_cookie(conn: &Connection) -> std::result::Result<(), String> {
+    set_ui_setting(conn, "scrape_cookie_javlibrary", "")?;
+    set_ui_setting(conn, "scrape_cookie_javlibrary_at", "0")
+}
+
+/// Wall-clock seconds since the Unix epoch, used for cookie timestamps.
+pub fn unix_seconds() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs() as i64)
+        .unwrap_or_default()
 }
 
 pub fn set_ui_setting(
@@ -1131,10 +1168,16 @@ pub fn set_ui_setting(
         }
     } else if TEXT_SETTINGS.contains(&key) {
         let trimmed = value.trim();
-        if trimmed.chars().count() > 300 {
+        // A clearance cookie is a long opaque blob, not a URL.
+        let limit = if key == "scrape_cookie_javlibrary" {
+            2000
+        } else {
+            300
+        };
+        if trimmed.chars().count() > limit {
             return Err(format!("设置项 {key} 过长"));
         }
-        if key != "scrape_proxy"
+        if !matches!(key, "scrape_proxy" | "scrape_cookie_javlibrary")
             && !trimmed.is_empty()
             && !(trimmed.starts_with("http://") || trimmed.starts_with("https://"))
         {
@@ -2262,6 +2305,39 @@ mod tests {
         assert_eq!(targets[0].id, second);
         assert_eq!(targets[0].code, "BBB-002");
         assert_eq!(targets[1].id, first);
+    }
+
+    #[test]
+    fn stores_and_clears_the_javlibrary_clearance_cookie() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+
+        // Nothing stored yet.
+        let settings = get_ui_settings(&conn).unwrap();
+        assert!(settings.scrape_cookie_javlibrary.is_empty());
+        assert_eq!(settings.scrape_cookie_javlibrary_at, 0);
+
+        save_scrape_cookie(&conn, "  cf_clearance=abc123  ").unwrap();
+        let settings = get_ui_settings(&conn).unwrap();
+        assert_eq!(settings.scrape_cookie_javlibrary, "cf_clearance=abc123");
+        assert!(settings.scrape_cookie_javlibrary_at > 0);
+
+        // A long opaque cookie is accepted (the URL rule does not apply to it).
+        let long = format!("cf_clearance={}", "a".repeat(900));
+        save_scrape_cookie(&conn, &long).unwrap();
+        assert_eq!(
+            get_ui_settings(&conn).unwrap().scrape_cookie_javlibrary,
+            long
+        );
+
+        // Clearing resets both the value and the timestamp.
+        clear_scrape_cookie(&conn).unwrap();
+        let settings = get_ui_settings(&conn).unwrap();
+        assert!(settings.scrape_cookie_javlibrary.is_empty());
+        assert_eq!(settings.scrape_cookie_javlibrary_at, 0);
+
+        // An empty capture is a failure, not a silent wipe.
+        assert!(save_scrape_cookie(&conn, "   ").is_err());
     }
 
     #[test]

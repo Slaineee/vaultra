@@ -15,6 +15,9 @@ pub struct ScrapeSettings {
     pub source: String,
     pub base_javbus: String,
     pub base_javlibrary: String,
+    /// Cloudflare clearance cookie for JavLibrary, harvested from the app's
+    /// verification window (`cf_clearance=...`); empty until the user verifies.
+    pub cookie_javlibrary: String,
     pub proxy: Option<String>,
     pub timeout_secs: u64,
     pub delay_ms: u64,
@@ -27,6 +30,7 @@ impl Default for ScrapeSettings {
             source: "javbus".to_string(),
             base_javbus: Source::Javbus.default_base().to_string(),
             base_javlibrary: Source::Javlibrary.default_base().to_string(),
+            cookie_javlibrary: String::new(),
             proxy: None,
             timeout_secs: 20,
             delay_ms: 1200,
@@ -42,11 +46,22 @@ impl ScrapeSettings {
             source: stored.scrape_source,
             base_javbus: stored.scrape_base_javbus,
             base_javlibrary: stored.scrape_base_javlibrary,
+            cookie_javlibrary: stored.scrape_cookie_javlibrary,
             proxy: Some(stored.scrape_proxy).filter(|value| !value.trim().is_empty()),
             timeout_secs: stored.scrape_timeout_secs.max(5) as u64,
             delay_ms: stored.scrape_delay_ms.max(0) as u64,
             cache_days: stored.scrape_cache_days.max(0),
         })
+    }
+
+    /// The stored JavLibrary cookie, or `None` when the user never verified.
+    pub fn clearance(&self) -> Option<&str> {
+        let value = self.cookie_javlibrary.trim();
+        if value.is_empty() {
+            None
+        } else {
+            Some(value)
+        }
     }
 
     pub fn base_for(&self, source: Source) -> &str {
@@ -124,8 +139,10 @@ pub async fn fetch_metadata(
             None => javbus::fetch_movie(client, base, code).await,
         },
         Source::Javlibrary => match chosen_url {
-            Some(url) => javlibrary::fetch_detail_url(client, base, code, url).await,
-            None => javlibrary::fetch_movie(client, base, code).await,
+            Some(url) => {
+                javlibrary::fetch_detail_url(client, base, code, url, settings.clearance()).await
+            }
+            None => javlibrary::fetch_movie(client, base, code, settings.clearance()).await,
         },
     };
 
@@ -140,11 +157,26 @@ pub async fn fetch_metadata(
                 from_cache: false,
             })
         }
-        Err(error) => Err(ScrapeError {
-            message: format!("{}：{}", source.label(), error.message),
-            not_found: error.not_found,
-            candidates: error.candidates,
-        }),
+        Err(error) => {
+            // A stored cookie that no longer works would keep every later
+            // attempt "verified" in the UI, so drop it and ask again.
+            if error.needs_verification && settings.clearance().is_some() {
+                if let Ok(conn) = store::open_app() {
+                    match store::clear_scrape_cookie(&conn) {
+                        Ok(()) => crate::logger::warn(
+                            "stored javlibrary clearance was rejected; cleared for re-verification",
+                        ),
+                        Err(clear_error) => crate::logger::warn(&format!(
+                            "clearing the rejected javlibrary clearance failed: {clear_error}"
+                        )),
+                    }
+                }
+            }
+            Err(ScrapeError {
+                message: format!("{}：{}", source.label(), error.message),
+                ..error
+            })
+        }
     }
 }
 
@@ -357,6 +389,9 @@ mod tests {
             &client,
             Source::Javlibrary.default_base(),
             "SSIS-455",
+            // No stored cookie: this run must report the Cloudflare challenge
+            // class (the app's own verified cookie lives in its settings).
+            None,
         ));
         match result {
             Ok(movie) => println!(
@@ -368,9 +403,8 @@ mod tests {
                 movie.cover_url_portrait.is_some(),
             ),
             Err(error) => println!(
-                "javlibrary live unavailable: not_found={} message_len={}",
-                error.not_found,
-                error.message.len()
+                "javlibrary live unavailable: not_found={} message={}",
+                error.not_found, error.message
             ),
         }
     }

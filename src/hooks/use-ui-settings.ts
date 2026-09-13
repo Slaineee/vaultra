@@ -12,6 +12,8 @@ const DEFAULT_SETTINGS: UiSettings = {
   scrape_source: "javbus",
   scrape_base_javbus: "https://www.javbus.com",
   scrape_base_javlibrary: "https://www.javlibrary.com",
+  scrape_cookie_javlibrary: "",
+  scrape_cookie_javlibrary_at: 0,
   scrape_proxy: "",
   scrape_cache_days: 7,
   scrape_delay_ms: 1200,
@@ -23,6 +25,17 @@ type SettingKey = keyof UiSettings;
 export function useUiSettings() {
   const [settings, setSettings] = useState<UiSettings>(DEFAULT_SETTINGS);
   const [ready, setReady] = useState(false);
+
+  /** Re-read the stored settings (used after the verification window runs). */
+  const reload = useCallback(async () => {
+    try {
+      const stored = await api.getUiSettings();
+      setSettings({ ...DEFAULT_SETTINGS, ...stored });
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
 
   useEffect(() => {
     let disposed = false;
@@ -55,5 +68,5 @@ export function useUiSettings() {
     });
   }, []);
 
-  return { settings, ready, update };
+  return { settings, ready, update, reload };
 }
