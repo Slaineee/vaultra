@@ -951,35 +951,40 @@ async fn scrape_movies(
     Ok(stats)
 }
 
-/// Apply the remembered window size before the window becomes visible.
+/// Prepare the window before it becomes visible: restore the remembered size
+/// and pin the position to the centre of the monitor.
 ///
-/// Only the size is remembered (see `store::set_window_size`); the position
-/// stays with Windows. A stored size is clamped to the monitor the window opens
-/// on, so moving between displays can never produce an oversized window.
-fn restore_window_size(window: &tauri::WebviewWindow) {
-    let Ok(conn) = store::open_app() else {
-        return;
-    };
-    let Some((width, height)) = store::get_window_size(&conn) else {
-        return;
-    };
+/// Only the size is remembered (see `store::set_window_size`). A window that is
+/// created hidden and shown later otherwise lands wherever Windows cascades it,
+/// which reads as a random spot on every launch, so the position is set
+/// explicitly instead - coordinates are never persisted. A stored size is
+/// clamped to the monitor the window opens on, so moving between displays can
+/// never produce an oversized window.
+fn apply_initial_window_geometry(window: &tauri::WebviewWindow) {
+    if let Ok(conn) = store::open_app() {
+        if let Some((width, height)) = store::get_window_size(&conn) {
+            let mut width = width as f64;
+            let mut height = height as f64;
+            let monitor = window
+                .current_monitor()
+                .ok()
+                .flatten()
+                .or_else(|| window.primary_monitor().ok().flatten());
+            if let Some(monitor) = monitor {
+                let scale = monitor.scale_factor();
+                width = width.min(monitor.size().width as f64 / scale);
+                height = height.min(monitor.size().height as f64 / scale);
+            }
 
-    let mut width = width as f64;
-    let mut height = height as f64;
-    let monitor = window
-        .current_monitor()
-        .ok()
-        .flatten()
-        .or_else(|| window.primary_monitor().ok().flatten());
-    if let Some(monitor) = monitor {
-        let scale = monitor.scale_factor();
-        width = width.min(monitor.size().width as f64 / scale);
-        height = height.min(monitor.size().height as f64 / scale);
+            match window.set_size(tauri::LogicalSize::new(width, height)) {
+                Ok(()) => logger::info(&format!("window size restored {width}x{height}")),
+                Err(error) => logger::warn(&format!("window size restore failed: {error}")),
+            }
+        }
     }
 
-    match window.set_size(tauri::LogicalSize::new(width, height)) {
-        Ok(()) => logger::info(&format!("window size restored {width}x{height}")),
-        Err(error) => logger::warn(&format!("window size restore failed: {error}")),
+    if let Err(error) = window.center() {
+        logger::warn(&format!("window centring failed: {error}"));
     }
 }
 
@@ -1096,9 +1101,15 @@ pub fn run() {
             // resize flicker and no white flash, because the window also has a
             // dark background colour from the config.
             if let Some(window) = app.get_webview_window("main") {
-                restore_window_size(&window);
+                apply_initial_window_geometry(&window);
                 let _ = window.show();
                 let _ = window.set_focus();
+                match window.outer_position() {
+                    Ok(position) => {
+                        logger::info(&format!("window shown at {},{}", position.x, position.y))
+                    }
+                    Err(error) => logger::warn(&format!("window position unreadable: {error}")),
+                }
             }
             Ok(())
         })

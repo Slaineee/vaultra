@@ -90,12 +90,15 @@ line in `MEMORY.md`.
 
 - Keep the app in landscape HD proportions: default `1440x900`, minimum
   `960x540`.
-- Remember the window size, never the position: the window is created hidden
+- Remember the window size and pin the position: the window is created hidden
   (`visible: false` in `tauri.conf.json`, dark `backgroundColor`), the saved
-  logical size from the `settings` table is applied in `setup`, and only then is
-  the window shown, so startup has neither a resize flicker nor a white flash.
+  logical size from the `settings` table is applied in `setup`, the window is
+  centred on its monitor with `window.center()`, and only then is it shown - no resize
+  flicker, no white flash and no random spot. Windows otherwise cascades a
+  window that is created hidden and shown later, which reads as a random
+  position on every launch.
   The size is written on close from the `CloseRequested` event and is clamped to the
-  monitor it reopens on. Never persist window coordinates.
+  monitor it reopens on. Window coordinates are never persisted.
 - No favourite, rating or watched state: playing a movie must not change any
   data and the wall shows no 已看 badge.
 - Use the left sidebar only for creating and switching between libraries, and

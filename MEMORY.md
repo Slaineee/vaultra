@@ -42,6 +42,11 @@
 - **便携版（免安装）**：`npm run tauri build -- --no-bundle` 产出 `src-tauri/target/release/vaultra.exe`，连同 `使用说明.txt` 打包为 `dist-portable/Vaultra-0.4.0-portable.zip`（`dist-portable/` 已加入 .gitignore）。数据默认落在 exe 同级 `data\`，整包可拷贝/U 盘运行。当前版本号 0.4.0（package.json / Cargo.toml / tauri.conf.json 三处保持一致）。
 - 实机冒烟结果（release 便携版）：启动日志写入正常、`mica backdrop requested ok=true`（本机 Win11 生效）、`db self test: sqlite ok, schema_version=3`。
 
+### 第六轮实机反馈（2026-09-13，v0.6.1）
+
+- **窗口位置固定为居中**：v0.6.0 只记尺寸、位置交给 Windows，结果「隐藏创建 + 稍后 show」的窗口被 Windows 级联算法随机摆放，每次启动位置都不同。现在 `apply_initial_window_geometry` 在 `show()` 之前额外调用 `window.center()`，并在 show 之后记录实际 outer_position 以便排查；坐标依旧不落库。
+- 实测：连续两次启动日志均为 `window shown at 232,50`（1440×900 窗口在 1920 宽显示器居中），尺寸也保持 `1440x900`。
+
 ### 第五轮实机反馈（2026-09-13，v0.6.0）
 
 1. **默认窗口 1440×900**：`tauri.conf.json` 的 width/height 改为 1440×900（最小仍 960×540）。
