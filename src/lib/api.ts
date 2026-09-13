@@ -11,6 +11,7 @@ import type {
   ScrapeBatchStats,
   ScrapeFailure,
   ScrapeOutcome,
+  ScrapeResetSummary,
   ScrapeSource,
   UiSettings,
 } from "./types";
@@ -121,6 +122,9 @@ export const api = {
   /** Open the browser-check window for a source that uses Cloudflare. */
   openScrapeVerification: (source: ScrapeSource) =>
     call<void>("open_scrape_verification", { source }),
+
+  /** Clear the stored credential, the metadata cache and the webview data. */
+  resetScrapeState: () => call<ScrapeResetSummary>("reset_scrape_state"),
 
   getUiSettings: () => call<UiSettings>("get_ui_settings"),
   setUiSetting: (key: keyof UiSettings, value: string) =>

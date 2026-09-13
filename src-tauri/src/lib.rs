@@ -199,6 +199,14 @@ struct ScrapeVerificationEvent {
     message: String,
 }
 
+/// What a scrape-state reset actually removed, so the UI can report it.
+#[derive(serde::Serialize)]
+struct ScrapeResetSummary {
+    credential_cleared: bool,
+    cache_rows: usize,
+    browsing_data_cleared: bool,
+}
+
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 #[tauri::command]
 fn greet(name: &str) -> String {
@@ -1006,6 +1014,16 @@ fn has_clearance_token<'a>(cookies: impl IntoIterator<Item = (&'a str, &'a str)>
         .any(|(name, value)| name == "cf_clearance" && !value.trim().is_empty())
 }
 
+/// The URL the check window opens.
+///
+/// The stamp keeps this navigation out of the WebView2 HTML cache: a cached
+/// copy renders without a network round-trip, which is exactly how a cleared
+/// credential once produced "the page is fine, but nothing was captured" and no
+/// Cloudflare challenge (see MEMORY.md, 第八轮).
+fn verification_url(base: &str, stamp: i64) -> String {
+    format!("{}/cn/?vaultra_verify={stamp}", base.trim_end_matches('/'))
+}
+
 /// Cloudflare cookies the verification window holds once the check passes.
 ///
 /// Only `cf_*` / `__cf*` entries are taken: the window shares its cookie jar
@@ -1081,7 +1099,7 @@ async fn open_scrape_verification(app: tauri::AppHandle, source: String) -> Resu
         let conn = store::open_app()?;
         store::get_ui_settings(&conn)?.scrape_base_javlibrary
     };
-    let home = format!("{}/cn/", base.trim_end_matches('/'));
+    let home = verification_url(&base, store::unix_seconds());
     let url =
         tauri::Url::parse(&home).map_err(|error| format!("JavLibrary 域名无法解析：{error}"))?;
 
@@ -1206,6 +1224,54 @@ async fn open_scrape_verification(app: tauri::AppHandle, source: String) -> Resu
     });
 
     Ok(())
+}
+
+/// Drop everything that can make a source look "already handled": the stored
+/// Cloudflare credential, the metadata cache and the WebView2 browsing data.
+///
+/// The browsing data matters most: it holds both the cookies *and* the HTML
+/// cache, and a cached page is what once made the verification window look
+/// "already passed" while no cookie existed to capture.
+#[tauri::command]
+async fn reset_scrape_state(app: tauri::AppHandle) -> Result<ScrapeResetSummary, String> {
+    let (credential_cleared, cache_rows) = {
+        let conn = store::open_app()?;
+        let had_credential = !store::get_ui_settings(&conn)?
+            .scrape_cookie_javlibrary
+            .trim()
+            .is_empty();
+        store::clear_scrape_cookie(&conn)?;
+        let rows = store::clear_scrape_cache(&conn)?;
+        (had_credential, rows)
+    };
+
+    // A window that is mid-check would otherwise keep rendering its stale page.
+    if let Some(window) = app.get_webview_window(VERIFY_WINDOW_LABEL) {
+        let _ = window.close();
+    }
+
+    let browsing_data_cleared = match app.get_webview_window("main") {
+        Some(window) => match window.clear_all_browsing_data() {
+            Ok(()) => true,
+            Err(error) => {
+                logger::warn(&format!("clearing webview browsing data failed: {error}"));
+                false
+            }
+        },
+        None => {
+            logger::warn("scrape reset could not find the main window");
+            false
+        }
+    };
+
+    logger::info(&format!(
+        "scrape state reset credential={credential_cleared} cache_rows={cache_rows} browsing_data={browsing_data_cleared}"
+    ));
+    Ok(ScrapeResetSummary {
+        credential_cleared,
+        cache_rows,
+        browsing_data_cleared,
+    })
 }
 
 /// Prepare the window before it becomes visible: restore the remembered size
@@ -1409,6 +1475,7 @@ pub fn run() {
             set_ui_setting,
             enable_window_backdrop,
             open_scrape_verification,
+            reset_scrape_state,
             scrape_movie,
             scrape_library,
             scrape_movies,
@@ -1468,5 +1535,15 @@ mod tests {
             ("__cf_bm", "abc"),
             ("cf_clearance", "token-value"),
         ]));
+    }
+
+    #[test]
+    fn verifies_through_a_cache_busting_url() {
+        // The stamp keeps the check window off the WebView2 HTML cache; the
+        // site ignores the unknown parameter (checked against the live page).
+        assert_eq!(
+            verification_url("https://www.javlibrary.com/", 1789305000),
+            "https://www.javlibrary.com/cn/?vaultra_verify=1789305000"
+        );
     }
 }

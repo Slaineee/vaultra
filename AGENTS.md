@@ -274,6 +274,19 @@ line in `MEMORY.md`.
   probed on any `cf_*` cookie reported `未通过` on the first attempt and only
   succeeded the second time. The probe also re-reads the jar and retries three
   times (1.5s apart) before the run counts as a failure.
+- `verification_url(base, stamp)` appends `?vaultra_verify=<unix seconds>` so the
+  check window can never be answered from the WebView2 HTML cache. A cached page
+  renders without a network round-trip, so no challenge appears and no cookie can
+  be captured - that is exactly the "the window still shows the old page" report
+  from 2026-09-13. The site ignores the parameter.
+- `reset_scrape_state()` is the one-shot recovery for everything that can make a
+  source look handled: it clears the stored credential, every `scrape_cache` row
+  and the webview browsing data (`WebviewWindow::clear_all_browsing_data`, i.e.
+  WebView2's `ClearBrowsingDataAll` = cookies **and** HTML cache), closes a
+  mid-check window and returns `ScrapeResetSummary` so the UI can report what was
+  removed. It never touches movies, covers or video files. UI entry: settings →
+  重置刮削状态 → confirmation `Dialog` (`reset-scrape-dialog.tsx`), because a
+  reset silently emptying caches would be surprising.
 - Cover URLs: JavBus uses `pics/thumb/<hash>.jpg` + `pics/cover/<hash>_b.jpg`;
   JavLibrary serves DMM jackets where `…ps.jpg` is 147x200 (portrait) and
   `…pl.jpg` is 800x535 (landscape), so one linked file yields both slots

@@ -42,6 +42,23 @@
 - **便携版（免安装）**：`npm run tauri build -- --no-bundle` 产出 `src-tauri/target/release/vaultra.exe`，连同 `使用说明.txt` 打包为 `dist-portable/Vaultra-0.4.0-portable.zip`（`dist-portable/` 已加入 .gitignore）。数据默认落在 exe 同级 `data\`，整包可拷贝/U 盘运行。当前版本号 0.4.0（package.json / Cargo.toml / tauri.conf.json 三处保持一致）。
 - 实机冒烟结果（release 便携版）：启动日志写入正常、`mica backdrop requested ok=true`（本机 Win11 生效）、`db self test: sqlite ok, schema_version=3`。
 
+### 第八轮：缓存挡路与「重置刮削状态」（2026-09-13，v0.6.4）
+
+**现象一：清掉凭证后"不验证也能刮削"。** 用户反馈删掉凭证后打开软件直接刮削成功。日志证据：清凭证之后的所有记录都是 `scrape fetched … cache=true`，且 20:35 之后再没有 `scrape verification window opened` —— 说明**请求根本没发出去**。原因：`scrape_cache` 按（番号, 来源）缓存 7 天，**删除影片 / 重新扫描都不会清缓存**（新影片 id 变了，缓存键还是 `STARS-197` + `javlibrary`），命中缓存时 `fetch_metadata` 直接返回，Cloudflare 与凭证都不会被触及。封面仍然显示是因为缓存里存的是封面 URL，图片从 `pics.dmm.co.jp` 重新下载（该 CDN 没有挑战）。
+
+**现象二：验证窗口显示"上一次验证通过的页面"。** 手工把 `…\Network\Cookies` 移走后，验证窗口仍然渲染出正常页面、一个 cookie 都抓不到（日志两条 `scrape verification window closed without capturing a cookie`），只有手动点站内 logo 重新加载才出现挑战。原因是 **WebView2 的 HTML 缓存**（`…\Default\Cache`、`Code Cache`）：同一 URL 直接命中缓存 → 不发请求 → 没有挑战、没有 cookie。教训：清"验证状态"必须同时考虑 cookie 与网页缓存两层。
+
+**做法（v0.6.4）**：
+
+1. 验证窗口 URL 改为 `verification_url(base, stamp)` = `…/cn/?vaultra_verify=<epoch>`，每次打开都是新 URL，永远走网络（实测站点忽略该参数、正常返回首页）。凭证有效就静默通过，无效就一定弹挑战。
+2. 新增命令 `reset_scrape_state()`：清凭证（`clear_scrape_cookie`）+ 清全部 `scrape_cache` 行（`clear_scrape_cache`）+ `WebviewWindow::clear_all_browsing_data()`（Tauri 2.11 暴露的 WebView2 `ClearBrowsingDataAll`，**运行时**就能清 cookie 与网页缓存，不需要重启、也不需要删 `EBWebView` 目录）+ 关掉进行中的验证窗口，返回 `ScrapeResetSummary{credential_cleared, cache_rows, browsing_data_cleared}` 供界面如实汇报。
+3. 界面：设置 → 「重置刮削状态」区块（说明 + 当前是否有凭证 + 「重置」按钮）→ `reset-scrape-dialog.tsx` 确认框（列清会清什么、并说明影片/封面/元数据不受影响）。清完自动 `reload` 设置，凭证行回到"未验证"。
+4. 顺带纠正：`ClearBrowsingDataAll` 也清 localStorage，但本应用前端只在 `mock.ts`（演示模式）用 localStorage，正式运行不受影响 —— 已确认。
+
+**测试**：`store::clear_scrape_cache` 的回归用例（清缓存但保留已应用元数据）、`verification_url` 单测；`cargo test` 54 passed / 0 failed。
+
+**顺带回答的疑问**：影片 id 会随"删除 + 重新扫描"单调递增（`movies.id INTEGER PRIMARY KEY AUTOINCREMENT`，SQLite 的 `sqlite_sequence` 不复用已删 id），纯内部主键、无副作用；封面文件名按番号而非 id；不删除直接重扫会命中已有行（`ON CONFLICT(code) DO NOTHING`），不会新增 id。想归零只能删 `data\vaultra.db`。
+
 ### 第七轮：JavLibrary 人机验证（2026-09-13，v0.6.2）
 
 **起因**：设置里选 JavLibrary 后刮削用不了，用户怀疑是 Cloudflare 人机验证。

@@ -25,6 +25,8 @@ type SettingsDialogProps = {
   onSave: (values: Partial<UiSettings>) => void;
   /** Opens the browser-check window for the source that needs it. */
   onVerify: () => void;
+  /** Opens the confirmation for clearing credential, cache and webview data. */
+  onRequestReset: () => void;
   onOpenLogFolder: () => void;
 };
 
@@ -79,6 +81,7 @@ export function SettingsDialog({
   onOpenChange,
   onSave,
   onVerify,
+  onRequestReset,
   onOpenLogFolder,
 }: SettingsDialogProps) {
   const [draft, setDraft] = useState<Draft>(() => draftFrom(settings));
@@ -276,6 +279,26 @@ export function SettingsDialog({
                   }
                 />
               </div>
+            </div>
+          </section>
+
+          <Separator />
+
+          <section className="space-y-2">
+            <div className="space-y-1">
+              <h3 className="text-[13px] font-medium">重置刮削状态</h3>
+              <p className="text-[11px] text-muted-foreground">
+                清除保存的验证凭证、全部来源的元数据缓存，以及应用内浏览器的 cookie
+                与网页缓存。已刮到的元数据、封面图片与影片文件都不受影响。
+              </p>
+            </div>
+            <div className="flex items-center gap-2 rounded-lg border border-border bg-card/50 px-3 py-2">
+              <span className="min-w-0 flex-1 text-[11px] text-muted-foreground">
+                {verified ? "当前已保存验证凭证" : "当前没有保存的验证凭证"}
+              </span>
+              <Button size="xs" type="button" variant="outline" onClick={onRequestReset}>
+                重置
+              </Button>
             </div>
           </section>
 

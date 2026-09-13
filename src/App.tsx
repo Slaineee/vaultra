@@ -11,6 +11,7 @@ import { LibraryHeader, type GroupFilter } from "@/components/app/library-header
 import { ManualPathDialog } from "@/components/app/manual-path-dialog";
 import { MovieDetailSheet } from "@/components/app/movie-detail-sheet";
 import { MovieList } from "@/components/app/movie-list";
+import { ResetScrapeDialog } from "@/components/app/reset-scrape-dialog";
 import { ScrapeCandidateDialog } from "@/components/app/scrape-candidate-dialog";
 import { SettingsDialog } from "@/components/app/settings-dialog";
 import { Button } from "@/components/ui/button";
@@ -125,6 +126,7 @@ function App() {
   const [libraryDialogOpen, setLibraryDialogOpen] = useState(false);
   const [manualDialogOpen, setManualDialogOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [resetOpen, setResetOpen] = useState(false);
   const [scrapeBusy, setScrapeBusy] = useState(false);
   /** Set when several works share the code and the user has to choose one. */
   const [scrapeChoice, setScrapeChoice] = useState<{
@@ -508,6 +510,31 @@ function App() {
   );
 
   useScrapeVerification(handleVerification);
+
+  /**
+   * One-shot reset of everything that can keep a source looking handled: the
+   * saved credential, the metadata cache and the webview's cookies + HTML
+   * cache (a cached page is why the check window once skipped the challenge).
+   */
+  const confirmReset = useCallback(async () => {
+    setBusyAction("scrape-reset");
+    try {
+      const summary = await api.resetScrapeState();
+      const parts = [
+        summary.credential_cleared ? "验证凭证已清除" : "没有保存的凭证",
+        `元数据缓存 ${summary.cache_rows} 条`,
+        summary.browsing_data_cleared ? "浏览器数据已清除" : "浏览器数据清除失败",
+      ];
+      const toastFn = summary.browsing_data_cleared ? toast.success : toast.warning;
+      toastFn(`已重置刮削状态：${parts.join(" · ")}`);
+      await reloadSettings();
+      setResetOpen(false);
+    } catch (error) {
+      toast.error(`重置失败：${String(error)}`);
+    } finally {
+      setBusyAction(null);
+    }
+  }, [reloadSettings]);
 
   const scrapeOne = useCallback(
     async (movieId: number, code: string, force: boolean, candidateUrl?: string | null) => {
@@ -923,6 +950,17 @@ function App() {
           }}
           onSave={saveScrapeSettings}
           onVerify={() => void startVerification("javlibrary")}
+          onRequestReset={() => {
+            setSettingsOpen(false);
+            setResetOpen(true);
+          }}
+        />
+
+        <ResetScrapeDialog
+          busy={busyAction === "scrape-reset"}
+          open={resetOpen}
+          onConfirm={() => void confirmReset()}
+          onOpenChange={setResetOpen}
         />
 
         <LibraryDialog

@@ -315,6 +315,20 @@ export async function invokeMock<T>(command: string, args: MockArgs): Promise<T>
       case "open_scrape_verification":
         // The demo runs in a plain browser: there is no window to open.
         throw new Error("演示模式没有人机验证窗口");
+      case "reset_scrape_state": {
+        const hadCredential = settings.scrape_cookie_javlibrary.length > 0;
+        settings = {
+          ...settings,
+          scrape_cookie_javlibrary: "",
+          scrape_cookie_javlibrary_at: 0,
+        };
+        writeSettings(settings);
+        return {
+          credential_cleared: hadCredential,
+          cache_rows: 0,
+          browsing_data_cleared: true,
+        };
+      }
       case "scrape_movie": {
         const movie = movies.find((entry) => entry.id === args?.movieId);
         if (!movie) {

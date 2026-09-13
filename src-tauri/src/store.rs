@@ -1138,6 +1138,15 @@ pub fn clear_scrape_cookie(conn: &Connection) -> std::result::Result<(), String>
     set_ui_setting(conn, "scrape_cookie_javlibrary_at", "0")
 }
 
+/// Drop every cached provider payload.
+///
+/// The cache is only a fetch cache: metadata that was already applied lives in
+/// `movies`/`tags`/`cast` and is deliberately left alone.
+pub fn clear_scrape_cache(conn: &Connection) -> std::result::Result<usize, String> {
+    conn.execute("DELETE FROM scrape_cache", [])
+        .map_err(|error| error.to_string())
+}
+
 /// Wall-clock seconds since the Unix epoch, used for cookie timestamps.
 pub fn unix_seconds() -> i64 {
     std::time::SystemTime::now()
@@ -2338,6 +2347,28 @@ mod tests {
 
         // An empty capture is a failure, not a silent wipe.
         assert!(save_scrape_cookie(&conn, "   ").is_err());
+    }
+
+    #[test]
+    fn clears_the_scrape_cache_but_keeps_applied_metadata() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        let (id, _) = ensure_movie(&conn, "AAA-001").unwrap();
+        conn.execute("UPDATE movies SET title = '标题' WHERE id = ?1", [id])
+            .unwrap();
+        scrape_cache_put(&conn, "AAA-001", "javbus", "{}").unwrap();
+        scrape_cache_put(&conn, "AAA-001", "javlibrary", "{}").unwrap();
+        assert!(scrape_cache_get(&conn, "AAA-001", "javbus", 7)
+            .unwrap()
+            .is_some());
+
+        assert_eq!(clear_scrape_cache(&conn).unwrap(), 2);
+
+        assert!(scrape_cache_get(&conn, "AAA-001", "javbus", 7)
+            .unwrap()
+            .is_none());
+        // Applied metadata is not part of the cache.
+        assert_eq!(get_movie(&conn, id).unwrap().title.as_deref(), Some("标题"));
     }
 
     #[test]

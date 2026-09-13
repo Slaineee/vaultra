@@ -146,6 +146,13 @@ export type ScrapeVerificationEvent = {
   message: string;
 };
 
+/** What a scrape-state reset removed. */
+export type ScrapeResetSummary = {
+  credential_cleared: boolean;
+  cache_rows: number;
+  browsing_data_cleared: boolean;
+};
+
 export type MovieMetaInput = {
   movie_id: number;
   title: string | null;
