@@ -1,0 +1,16 @@
+# Line endings: the repository and the working tree both use LF.
+# The Windows system default (core.autocrlf=true) made every tool-written
+# LF file look modified and spammed "LF will be replaced by CRLF" warnings.
+* text=auto eol=lf
+
+# Binary assets are never converted.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.icns binary
+*.exe binary
+*.dll binary
+*.zip binary
+*.woff2 binary
