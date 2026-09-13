@@ -996,12 +996,31 @@ async fn scrape_movies(
 /// Label of the window that runs a site's browser check (Cloudflare).
 const VERIFY_WINDOW_LABEL: &str = "scrape-verify";
 
+/// True when a cookie jar carries the actual clearance token.
+///
+/// `__cf_bm` and `cf_chl_*` are set while the challenge is still running, so
+/// their presence says nothing about whether the page is cleared.
+fn has_clearance_token<'a>(cookies: impl IntoIterator<Item = (&'a str, &'a str)>) -> bool {
+    cookies
+        .into_iter()
+        .any(|(name, value)| name == "cf_clearance" && !value.trim().is_empty())
+}
+
 /// Cloudflare cookies the verification window holds once the check passes.
 ///
 /// Only `cf_*` / `__cf*` entries are taken: the window shares its cookie jar
 /// with the rest of the profile, and a login cookie is not ours to copy.
+///
+/// The challenge writes `__cf_bm` (and short-lived `cf_chl_*` entries) *before*
+/// the page is cleared, so a jar without `cf_clearance` is not a clearance at
+/// all - probing with it only produces a failure the user cannot act on. The
+/// first real-machine run reported exactly that: the first attempt said
+/// "未通过" while the second (same window, token by then present) succeeded.
 fn cloudflare_cookie_header(window: &tauri::WebviewWindow, url: &tauri::Url) -> Option<String> {
     let cookies = window.cookies_for_url(url.clone()).ok()?;
+    if !has_clearance_token(cookies.iter().map(|cookie| (cookie.name(), cookie.value()))) {
+        return None;
+    }
     let parts = cookies
         .iter()
         .filter(|cookie| {
@@ -1010,11 +1029,7 @@ fn cloudflare_cookie_header(window: &tauri::WebviewWindow, url: &tauri::Url) -> 
         })
         .map(|cookie| format!("{}={}", cookie.name(), cookie.value()))
         .collect::<Vec<_>>();
-    if parts.is_empty() {
-        None
-    } else {
-        Some(parts.join("; "))
-    }
+    Some(parts.join("; "))
 }
 
 /// One real request with the captured cookie: a cookie Cloudflare still rejects
@@ -1033,19 +1048,17 @@ async fn probe_clearance(cookie: &str) -> Result<(), String> {
         .map_err(|error| error.message)
 }
 
-/// Store the captured cookie and prove it, clearing it again when it fails.
-async fn capture_clearance(cookie: &str) -> Result<(), String> {
-    {
-        let conn = store::open_app()?;
-        store::save_scrape_cookie(&conn, cookie)?;
+/// Keep the captured cookie so scraping can use it immediately.
+fn store_clearance(cookie: &str) -> Result<(), String> {
+    let conn = store::open_app()?;
+    store::save_scrape_cookie(&conn, cookie)
+}
+
+/// Drop a cookie the site refused, so the UI stops claiming "已验证".
+fn forget_clearance() {
+    if let Ok(conn) = store::open_app() {
+        let _ = store::clear_scrape_cookie(&conn);
     }
-    let probe = probe_clearance(cookie).await;
-    if probe.is_err() {
-        if let Ok(conn) = store::open_app() {
-            let _ = store::clear_scrape_cookie(&conn);
-        }
-    }
-    probe
 }
 
 /// Open the site in a real webview so the user can clear its bot check once.
@@ -1113,34 +1126,72 @@ async fn open_scrape_verification(app: tauri::AppHandle, source: String) -> Resu
                 logger::info("scrape verification window closed without capturing a cookie");
                 return;
             };
-            let Some(cookie) = cloudflare_cookie_header(&window, &url) else {
+            let Some(mut cookie) = cloudflare_cookie_header(&window, &url) else {
                 continue;
             };
 
-            match capture_clearance(&cookie).await {
-                Ok(()) => {
-                    logger::info("javlibrary clearance captured and confirmed");
-                    let _ = handle.emit(
-                        "scrape-verification",
-                        ScrapeVerificationEvent {
-                            status: "ok".to_string(),
-                            message: String::new(),
-                        },
-                    );
+            if let Err(message) = store_clearance(&cookie) {
+                logger::warn(&format!(
+                    "storing the javlibrary clearance failed: {message}"
+                ));
+            }
+
+            // The token is re-issued while the challenge settles and a fresh
+            // clearance can need a moment before the site honours it, so the
+            // probe re-reads the window's cookies and retries before the run is
+            // called a failure.
+            let mut failure = String::new();
+            let mut confirmed = false;
+            for attempt in 1..=3 {
+                if attempt > 1 {
+                    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
                     if let Some(window) = handle.get_webview_window(VERIFY_WINDOW_LABEL) {
-                        let _ = window.close();
+                        cookie = cloudflare_cookie_header(&window, &url).unwrap_or(cookie);
                     }
                 }
-                Err(message) => {
-                    logger::warn(&format!("javlibrary clearance rejected: {message}"));
-                    let _ = handle.emit(
-                        "scrape-verification",
-                        ScrapeVerificationEvent {
-                            status: "failed".to_string(),
-                            message,
-                        },
-                    );
+                match probe_clearance(&cookie).await {
+                    Ok(()) => {
+                        confirmed = true;
+                        break;
+                    }
+                    Err(message) => {
+                        logger::warn(&format!(
+                            "javlibrary clearance probe {attempt}/3 failed: {message}"
+                        ));
+                        failure = message;
+                    }
                 }
+            }
+
+            if !confirmed {
+                forget_clearance();
+                logger::warn(&format!("javlibrary clearance rejected: {failure}"));
+                let _ = handle.emit(
+                    "scrape-verification",
+                    ScrapeVerificationEvent {
+                        status: "failed".to_string(),
+                        message: failure,
+                    },
+                );
+                return;
+            }
+
+            // Keep whatever the last successful attempt used.
+            if let Err(message) = store_clearance(&cookie) {
+                logger::warn(&format!(
+                    "storing the javlibrary clearance failed: {message}"
+                ));
+            }
+            logger::info("javlibrary clearance captured and confirmed");
+            let _ = handle.emit(
+                "scrape-verification",
+                ScrapeVerificationEvent {
+                    status: "ok".to_string(),
+                    message: String::new(),
+                },
+            );
+            if let Some(window) = handle.get_webview_window(VERIFY_WINDOW_LABEL) {
+                let _ = window.close();
             }
             return;
         }
@@ -1402,5 +1453,20 @@ mod tests {
             thumbnail_file_name(r"F:\data\covers\abc-123_portrait.png").as_deref(),
             Some("abc-123_portrait.jpg")
         );
+    }
+
+    #[test]
+    fn needs_the_clearance_token_before_a_cookie_jar_counts() {
+        // What Cloudflare sets while the challenge is still running.
+        assert!(!has_clearance_token([
+            ("__cf_bm", "abc"),
+            ("cf_chl_2", "0.123"),
+        ]));
+        // An empty token is not a clearance either.
+        assert!(!has_clearance_token([("cf_clearance", "   ")]));
+        assert!(has_clearance_token([
+            ("__cf_bm", "abc"),
+            ("cf_clearance", "token-value"),
+        ]));
     }
 }

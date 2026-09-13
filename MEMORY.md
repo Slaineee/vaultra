@@ -65,6 +65,8 @@
 
 **测试**：新增 `parses_live_shaped_search_cards`、`maps_dmm_cover_pairs`、`classifies_bot_challenges`、`derives_both_covers_from_the_portrait_jacket`、`stores_and_clears_the_javlibrary_clearance_cookie` 等；两个 ignored 实时探针 `live_reports_cloudflare_challenge`（必须报 `needs_verification`）与 `live_dmm_cover_dimensions`（打印 ps/pl 尺寸）。`cargo test` 51 passed / 0 failed。
 
+**首验误报（v0.6.3 修复）**：实机反馈「第一次点验证、明明通过了却提示未通过，再点一次才说通过」。原因是轮询条件写得太松：`cloudflare_cookie_header` 命中任意 `cf_*`/`__cf*` cookie 就认为可以探测，而 Cloudflare 在挑战**还没通过时**就已经写入 `__cf_bm`（以及临时的 `cf_chl_*`），于是窗口刚打开就抓了一个不完整 cookie 去探测 → 失败 → 清除凭证并报「未通过」；用户此时才刚通过验证，watcher 已经退出。第二次点验证时 WebView 里已有真正的 `cf_clearance`，所以立刻成功。修法：①只有 jar 里存在非空 `cf_clearance` 才算拿到凭证（`has_clearance_token`，附单测）；②探测失败前重读窗口 cookie 并重试 3 次（间隔 1.5s），防止挑战结算期间 token 被重新签发；③日志新增 `javlibrary clearance probe n/3 failed: …` 便于区分「时机问题」与「真的被拒」。
+
 ### 第六轮实机反馈（2026-09-13，v0.6.1）
 
 - **窗口位置固定为居中**：v0.6.0 只记尺寸、位置交给 Windows，结果「隐藏创建 + 稍后 show」的窗口被 Windows 级联算法随机摆放，每次启动位置都不同。现在 `apply_initial_window_geometry` 在 `show()` 之前额外调用 `window.center()`，并在 show 之后记录实际 outer_position 以便排查；坐标依旧不落库。

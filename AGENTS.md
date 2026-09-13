@@ -268,6 +268,12 @@ line in `MEMORY.md`.
   cleared again (`store::clear_scrape_cookie`) so the UI never claims to be
   verified when it is not. The window pins `BROWSER_USER_AGENT` because
   `cf_clearance` is bound to the user agent and the IP that earned it.
+- The watcher only accepts a cookie jar that actually contains `cf_clearance`
+  (`has_clearance_token`): Cloudflare writes `__cf_bm` and transient `cf_chl_*`
+  entries while the challenge is still running, and an earlier build that
+  probed on any `cf_*` cookie reported `未通过` on the first attempt and only
+  succeeded the second time. The probe also re-reads the jar and retries three
+  times (1.5s apart) before the run counts as a failure.
 - Cover URLs: JavBus uses `pics/thumb/<hash>.jpg` + `pics/cover/<hash>_b.jpg`;
   JavLibrary serves DMM jackets where `…ps.jpg` is 147x200 (portrait) and
   `…pl.jpg` is 800x535 (landscape), so one linked file yields both slots
