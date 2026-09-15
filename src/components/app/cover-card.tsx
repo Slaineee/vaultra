@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import {
   Check,
   FolderOpen,
@@ -43,6 +44,7 @@ export function CoverCard({
   actions,
   onToggleSelect,
 }: CoverCardProps) {
+  const [overlayVisible, setOverlayVisible] = useState(false);
   const spec = COVER_MODES[mode];
   const cover = coverPathFor(movie, mode);
   const title = movie.title?.trim() || movie.code;
@@ -52,8 +54,24 @@ export function CoverCard({
         .join(" · ")
     : `${movie.file_count} 个文件`;
 
+  useEffect(() => {
+    const clear = () => setOverlayVisible(false);
+    window.addEventListener("blur", clear);
+    document.addEventListener("visibilitychange", clear);
+    return () => {
+      window.removeEventListener("blur", clear);
+      document.removeEventListener("visibilitychange", clear);
+    };
+  }, []);
+
   const card = (
-    <div className="group relative">
+    <div
+      className="relative"
+      onPointerEnter={() => setOverlayVisible(true)}
+      onPointerLeave={() => setOverlayVisible(false)}
+      onFocusCapture={() => setOverlayVisible(true)}
+      onBlurCapture={() => setOverlayVisible(false)}
+    >
       <div
         className={cn(
           "relative w-full overflow-hidden rounded-lg border bg-muted/50",
@@ -93,7 +111,12 @@ export function CoverCard({
         ) : null}
 
         {!selectionMode ? (
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between gap-2 bg-gradient-to-t from-black/85 via-black/35 to-transparent p-2 opacity-0 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100">
+          <div
+            className={cn(
+              "pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between gap-2 bg-gradient-to-t from-black/85 via-black/35 to-transparent p-2 transition-opacity duration-150",
+              overlayVisible ? "opacity-100" : "opacity-0",
+            )}
+          >
             <span className="truncate text-[11px] text-white/85">
               {formatClock(movie.duration)}
             </span>
@@ -102,7 +125,11 @@ export function CoverCard({
               className="pointer-events-auto"
               size="icon-sm"
               variant="secondary"
-              onClick={() => actions.play(movie)}
+              onClick={(event) => {
+                setOverlayVisible(false);
+                event.currentTarget.blur();
+                actions.play(movie);
+              }}
             >
               <Play className="size-3.5" aria-hidden />
             </Button>

@@ -14,7 +14,8 @@ CREATE TABLE IF NOT EXISTS libraries (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     path TEXT NOT NULL UNIQUE,
-    enabled INTEGER NOT NULL DEFAULT 1
+    enabled INTEGER NOT NULL DEFAULT 1,
+    position INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS movies (
@@ -153,7 +154,7 @@ CREATE INDEX IF NOT EXISTS idx_movie_actors_actor_id ON movie_actors(actor_id);
 CREATE INDEX IF NOT EXISTS idx_unmatched_files_library_id ON unmatched_files(library_id);
 "#;
 
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 6;
 
 /// SQLite caps how many variables a single statement may carry; the selection
 /// query batches well below that limit.
@@ -205,9 +206,24 @@ pub fn migrate(conn: &Connection) -> Result<()> {
     if previous < 5 {
         migrate_to_v5(conn)?;
     }
+    if previous < 6 {
+        migrate_to_v6(conn)?;
+    }
     if previous != SCHEMA_VERSION {
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
+    Ok(())
+}
+
+/// v6 gives the sidebar a persistent order. Existing libraries fall back to
+/// their id order, which is the order they were created in.
+fn migrate_to_v6(conn: &Connection) -> Result<()> {
+    if !column_exists(conn, "libraries", "position")? {
+        conn.execute_batch(
+            "ALTER TABLE libraries ADD COLUMN position INTEGER NOT NULL DEFAULT 0;",
+        )?;
+    }
+    conn.execute("UPDATE libraries SET position = id WHERE position = 0", [])?;
     Ok(())
 }
 
@@ -308,6 +324,15 @@ pub struct Library {
     pub path: String,
     pub enabled: bool,
     pub movie_count: i64,
+}
+
+/// Result of removing one library. Covers are returned so the command layer
+/// can delete the files only after the database transaction has committed.
+pub struct DeletedLibrary {
+    pub name: String,
+    pub movies_deleted: usize,
+    pub files_deleted: usize,
+    pub cover_paths: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -504,18 +529,32 @@ pub fn open_app() -> std::result::Result<Connection, String> {
 }
 
 pub fn add_library(conn: &Connection, name: &str, path: &str) -> std::result::Result<i64, String> {
-    conn.execute(
-        "INSERT INTO libraries (name, path, enabled)
-         VALUES (?1, ?2, 1)
+    let transaction = conn
+        .unchecked_transaction()
+        .map_err(|error| error.to_string())?;
+    let position: i64 = transaction
+        .query_row(
+            "SELECT COALESCE(MAX(position), -1) + 1 FROM libraries",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|error| error.to_string())?;
+    transaction
+        .execute(
+            "INSERT INTO libraries (name, path, enabled, position)
+         VALUES (?1, ?2, 1, ?3)
          ON CONFLICT(path) DO UPDATE SET name = excluded.name, enabled = 1",
-        params![name, path],
-    )
-    .map_err(|error| error.to_string())?;
+            params![name, path, position],
+        )
+        .map_err(|error| error.to_string())?;
 
-    conn.query_row("SELECT id FROM libraries WHERE path = ?1", [path], |row| {
-        row.get(0)
-    })
-    .map_err(|error| error.to_string())
+    let id = transaction
+        .query_row("SELECT id FROM libraries WHERE path = ?1", [path], |row| {
+            row.get(0)
+        })
+        .map_err(|error| error.to_string())?;
+    transaction.commit().map_err(|error| error.to_string())?;
+    Ok(id)
 }
 
 pub fn list_libraries(conn: &Connection) -> std::result::Result<Vec<Library>, String> {
@@ -524,7 +563,7 @@ pub fn list_libraries(conn: &Connection) -> std::result::Result<Vec<Library>, St
             "SELECT l.id, l.name, l.path, l.enabled,
                     (SELECT COUNT(DISTINCT f.movie_id) FROM files f WHERE f.library_id = l.id)
              FROM libraries l
-             ORDER BY l.name COLLATE NOCASE",
+             ORDER BY l.position ASC, l.id ASC",
         )
         .map_err(|error| error.to_string())?;
     let libraries = statement
@@ -563,6 +602,124 @@ pub fn get_library(conn: &Connection, id: i64) -> std::result::Result<Library, S
     .optional()
     .map_err(|error| error.to_string())?
     .ok_or_else(|| format!("找不到资料库：{id}"))
+}
+
+pub fn rename_library(conn: &Connection, id: i64, name: &str) -> std::result::Result<(), String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("影片库名称不能为空".to_string());
+    }
+    let changed = conn
+        .execute(
+            "UPDATE libraries SET name = ?1 WHERE id = ?2",
+            params![name, id],
+        )
+        .map_err(|error| error.to_string())?;
+    if changed == 0 {
+        return Err(format!("找不到资料库：{id}"));
+    }
+    Ok(())
+}
+
+pub fn reorder_libraries(
+    conn: &Connection,
+    library_ids: &[i64],
+) -> std::result::Result<(), String> {
+    let mut unique = HashSet::new();
+    if library_ids.iter().any(|id| !unique.insert(*id)) {
+        return Err("排序列表中有重复的影片库".to_string());
+    }
+
+    let transaction = conn
+        .unchecked_transaction()
+        .map_err(|error| error.to_string())?;
+    let existing: i64 = transaction
+        .query_row("SELECT COUNT(*) FROM libraries", [], |row| row.get(0))
+        .map_err(|error| error.to_string())?;
+    if existing != library_ids.len() as i64 {
+        return Err("影片库列表已经变化，请重试".to_string());
+    }
+
+    for (position, id) in library_ids.iter().enumerate() {
+        let changed = transaction
+            .execute(
+                "UPDATE libraries SET position = ?1 WHERE id = ?2",
+                params![position as i64, id],
+            )
+            .map_err(|error| error.to_string())?;
+        if changed == 0 {
+            return Err(format!("找不到资料库：{id}"));
+        }
+    }
+    transaction.commit().map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+/// Remove one library and the movie records that only existed in it.
+///
+/// Video files are never touched. A movie that still has a file in another
+/// library survives with that file; a movie with no remaining file is deleted
+/// through the normal movie cleanup path.
+pub fn delete_library(conn: &Connection, id: i64) -> std::result::Result<DeletedLibrary, String> {
+    let library = get_library(conn, id)?;
+    let transaction = conn
+        .unchecked_transaction()
+        .map_err(|error| error.to_string())?;
+    let movie_ids: Vec<i64> = transaction
+        .prepare("SELECT DISTINCT movie_id FROM files WHERE library_id = ?1")
+        .map_err(|error| error.to_string())?
+        .query_map([id], |row| row.get(0))
+        .map_err(|error| error.to_string())?
+        .collect::<Result<Vec<_>>>()
+        .map_err(|error| error.to_string())?;
+
+    let files_deleted = transaction
+        .execute("DELETE FROM files WHERE library_id = ?1", [id])
+        .map_err(|error| error.to_string())?;
+    let mut movies_deleted = 0usize;
+    let mut cover_paths = Vec::new();
+
+    for movie_id in movie_ids {
+        let remaining: i64 = transaction
+            .query_row(
+                "SELECT COUNT(*) FROM files WHERE movie_id = ?1",
+                [movie_id],
+                |row| row.get(0),
+            )
+            .map_err(|error| error.to_string())?;
+        if remaining > 0 {
+            continue;
+        }
+
+        if let Ok(movie) = get_movie(&transaction, movie_id) {
+            cover_paths.extend(
+                [movie.cover_portrait, movie.cover_landscape]
+                    .into_iter()
+                    .flatten(),
+            );
+        }
+        if delete_movie(&transaction, movie_id)
+            .map_err(|error| error.to_string())?
+            .is_some()
+        {
+            movies_deleted += 1;
+        }
+    }
+
+    let removed = transaction
+        .execute("DELETE FROM libraries WHERE id = ?1", [id])
+        .map_err(|error| error.to_string())?;
+    if removed == 0 {
+        return Err(format!("找不到资料库：{id}"));
+    }
+    transaction.commit().map_err(|error| error.to_string())?;
+
+    Ok(DeletedLibrary {
+        name: library.name,
+        movies_deleted,
+        files_deleted,
+        cover_paths,
+    })
 }
 
 pub fn import_scan(
@@ -2151,7 +2308,7 @@ mod tests {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 5);
+        assert_eq!(version, 6);
         assert!(!column_exists(&conn, "movies", "cover").unwrap());
         assert!(column_exists(&conn, "movies", "scrape_error").unwrap());
         assert!(column_exists(&conn, "movies", "maker").unwrap());
@@ -2590,6 +2747,65 @@ mod tests {
             .collect::<Result<Vec<_>>>()
             .unwrap();
         assert_eq!(keys, vec!["window_height", "window_width"]);
+    }
+
+    #[test]
+    fn renames_reorders_and_deletes_libraries_without_orphans() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        let first = add_library(&conn, "First", r"E:\First").unwrap();
+        let second = add_library(&conn, "Second", r"E:\Second").unwrap();
+        let third = add_library(&conn, "Third", r"E:\Third").unwrap();
+
+        rename_library(&conn, second, "Renamed").unwrap();
+        reorder_libraries(&conn, &[third, first, second]).unwrap();
+        let libraries = list_libraries(&conn).unwrap();
+        assert_eq!(
+            libraries
+                .iter()
+                .map(|library| library.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Third", "First", "Renamed"]
+        );
+        assert!(reorder_libraries(&conn, &[first, first]).is_err());
+
+        let (shared_movie, _) = ensure_movie(&conn, "SHR-001").unwrap();
+        let (removed_movie, _) = ensure_movie(&conn, "DEL-001").unwrap();
+        set_movie_cover(
+            &conn,
+            removed_movie,
+            CoverKind::Landscape,
+            Some("covers/del-001_landscape.jpg"),
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO files (movie_id, library_id, path) VALUES
+                (?1, ?2, 'E:\\First\\SHR-001.mp4'),
+                (?1, ?3, 'E:\\Third\\SHR-001.mp4'),
+                (?4, ?3, 'E:\\Third\\DEL-001.mp4')",
+            params![shared_movie, first, third, removed_movie],
+        )
+        .unwrap();
+
+        let third_summary = delete_library(&conn, third).unwrap();
+        assert_eq!(third_summary.files_deleted, 2);
+        assert_eq!(third_summary.movies_deleted, 1);
+        assert_eq!(
+            third_summary.cover_paths,
+            vec!["covers/del-001_landscape.jpg".to_string()]
+        );
+        let remaining = list_movies(&conn, None, None).unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].id, shared_movie);
+        assert_eq!(remaining[0].file_count, 1);
+
+        let first_summary = delete_library(&conn, first).unwrap();
+        assert_eq!(first_summary.files_deleted, 1);
+        assert_eq!(first_summary.movies_deleted, 1);
+        assert!(list_movies(&conn, None, None).unwrap().is_empty());
+        let remaining_libraries = list_libraries(&conn).unwrap();
+        assert_eq!(remaining_libraries.len(), 1);
+        assert_eq!(remaining_libraries[0].name, "Renamed");
     }
 
     #[test]

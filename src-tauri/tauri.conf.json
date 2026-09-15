@@ -20,7 +20,7 @@
         "minHeight": 540,
         "resizable": true,
         "maximized": false,
-        "decorations": true,
+        "decorations": false,
         "transparent": true,
         "visible": false,
         "backgroundColor": [12, 15, 20, 255]

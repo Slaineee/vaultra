@@ -66,7 +66,7 @@ Recommended dials:
 Any UI work — a new screen, a redesign, a layout or visual fix — must start by
 reading these two skills and following them, in this order:
 
-1. **design-taste-frontend** — `C:\Users\Jiawei Lee\.codex\skills\design-taste-frontend\SKILL.md`
+1. **design-taste-frontend** — `C:\Users\Jiawei Lee\.codex\skills\taste-skill\SKILL.md`
    Pick the design direction before writing markup; on redesigns audit the
    incumbent UI first instead of repainting it.
 2. **impeccable** — `C:\Users\Jiawei Lee\.codex\skills\impeccable\SKILL.md`
@@ -102,10 +102,11 @@ line in `MEMORY.md`.
   monitor it reopens on. Window coordinates are never persisted.
 - No favourite, rating or watched state: playing a movie must not change any
   data and the wall shows no 已看 badge.
-- Use the left sidebar only for creating and switching between libraries, and
-  for the global settings entry at its bottom. The brand block is the wordmark
-  `Vaultra` plus the version from `package.json` (injected as `__APP_VERSION__`);
-  do not reintroduce a logo tile, a tagline or any subtitle under the wordmark.
+- Use the left sidebar only for creating, ordering, renaming, deleting and
+  switching libraries, plus the global settings entry at its bottom. The custom
+  title bar owns the wordmark `Vaultra`, the version from `package.json`
+  (injected as `__APP_VERSION__`) and the minimize / maximize / close controls;
+  do not reintroduce a sidebar brand block, logo tile, tagline or subtitle.
 - Show an immersive title and search area when a library is selected.
 - Provide three library-ingest actions in the main library view: scan folder,
   drag and drop video files, and add a video file path manually.
@@ -162,8 +163,9 @@ line in `MEMORY.md`.
 
 - Default to a dark neutral base with **one restrained accent**. Do not use
   AI-purple gradients, neon glow buttons, gradient text, or scattered accent colors.
-- Keep native Windows title bar and decorations unless a custom title bar is
-  explicitly required.
+- The native Windows title bar is disabled. Keep the custom title bar draggable,
+  retain normal resizing, and provide working minimize, maximize/restore and
+  close controls.
 - Never trade readability for translucency: content cards and dense reading
   surfaces stay solid or nearly opaque, and text must meet WCAG AA whatever sits
   behind it (including covers and photos).
@@ -195,8 +197,8 @@ line in `MEMORY.md`.
 
 - Use motion only to explain state, hierarchy, or feedback, not as decoration.
 - Respect `prefers-reduced-motion` and `prefers-reduced-transparency`.
-- Keep standard Windows window chrome, shortcuts, dialogs, snap/resize behavior,
-  and context menus.
+- Keep standard Windows window behavior, shortcuts, dialogs, snap/resize and
+  context menus; the custom title bar only replaces the decorations.
 - Verify text and controls meet WCAG AA contrast on blurred or photographic
   backdrops.
 

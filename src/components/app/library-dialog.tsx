@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { FolderOpen, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -11,6 +12,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { api, isDemoMode } from "@/lib/api";
 import { pickFolder } from "@/lib/pickers";
 
 type LibraryDialogProps = {
@@ -28,18 +30,109 @@ export function LibraryDialog({
 }: LibraryDialogProps) {
   const [name, setName] = useState("");
   const [path, setPath] = useState("");
+  const [dragActive, setDragActive] = useState(false);
+  const [dropError, setDropError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      setName("");
+      setPath("");
+      setDragActive(false);
+      setDropError(null);
+    }
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || isDemoMode) {
+      return;
+    }
+
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void getCurrentWebview()
+      .onDragDropEvent((event) => {
+        if (event.payload.type === "over") {
+          setDragActive(true);
+          setDropError(null);
+          return;
+        }
+        if (event.payload.type === "leave") {
+          setDragActive(false);
+          return;
+        }
+        if (event.payload.type !== "drop") {
+          return;
+        }
+
+        setDragActive(false);
+        const paths = event.payload.paths;
+        void (async () => {
+          if (paths.length !== 1) {
+            setDropError("一次只能拖入一个文件夹");
+            return;
+          }
+          try {
+            const folder = await api.validateLibraryFolder(paths[0]);
+            if (disposed) {
+              return;
+            }
+            setPath(folder);
+            setDropError(null);
+            setName((current) => {
+              if (current.trim()) {
+                return current;
+              }
+              const segments = folder.split(/[\\/]/).filter(Boolean);
+              return segments[segments.length - 1] ?? "";
+            });
+          } catch (error) {
+            if (!disposed) {
+              setDropError(String(error));
+            }
+          }
+        })();
+      })
+      .then((cleanup) => {
+        if (disposed) {
+          cleanup();
+        } else {
+          unlisten = cleanup;
+        }
+      })
+      .catch(() => {
+        /* Dragging remains unavailable if the webview API is unavailable. */
+      });
+
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [open]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[480px]">
+      <DialogContent className="relative overflow-hidden sm:max-w-[480px]">
+        {dragActive ? (
+          <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center rounded-lg bg-background/92 backdrop-blur-sm">
+            <div className="flex flex-col items-center gap-2 text-center">
+              <span className="grid size-10 place-items-center rounded-full bg-primary/15 text-primary">
+                <FolderOpen className="size-5" aria-hidden />
+              </span>
+              <span className="text-sm font-medium">松开以填入文件夹</span>
+            </div>
+          </div>
+        ) : null}
+
         <DialogHeader>
           <DialogTitle>新建影片库</DialogTitle>
           <DialogDescription>
-            指向一个本地文件夹。Vaultra 只读取其中的视频文件，不会修改或移动它们。
+            指向一个本地文件夹，或直接把文件夹拖进来。Vaultra 只读取其中的视频文件，
+            不会修改或移动它们。
           </DialogDescription>
         </DialogHeader>
 
         <form
+          autoComplete="off"
           className="grid gap-3"
           onSubmit={async (event) => {
             event.preventDefault();
@@ -86,6 +179,9 @@ export function LibraryDialog({
                 浏览
               </Button>
             </div>
+            {dropError ? (
+              <p className="text-[11px] leading-relaxed text-destructive">{dropError}</p>
+            ) : null}
           </div>
 
           <DialogFooter className="mt-2">

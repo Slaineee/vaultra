@@ -4,6 +4,7 @@ import type {
   CoverKind,
   ImportStats,
   Library,
+  LibraryDeleteSummary,
   MovieDetail,
   MovieFile,
   MovieMetaInput,
@@ -61,6 +62,14 @@ export const api = {
   listLibraries: () => call<Library[]>("list_libraries"),
   addLibrary: (name: string, path: string) =>
     call<number>("add_library", { name, path }),
+  renameLibrary: (libraryId: number, name: string) =>
+    call<void>("rename_library", { libraryId, name }),
+  reorderLibraries: (libraryIds: number[]) =>
+    call<void>("reorder_libraries", { libraryIds }),
+  deleteLibrary: (libraryId: number) =>
+    call<LibraryDeleteSummary>("delete_library", { libraryId }),
+  validateLibraryFolder: (path: string) =>
+    call<string>("validate_library_folder", { path }),
 
   /** \`search\` filters in SQLite; null means "the whole library". */
   listMovies: (libraryId: number | null, search?: string) =>

@@ -227,6 +227,8 @@ struct ScrapeBatchStats {
     succeeded: usize,
     failed: usize,
     stopped: bool,
+    /// True when a source-level failure stopped the run after the first error.
+    aborted: bool,
     errors: Vec<String>,
     /// True when a failure was a source asking for a browser check, so the UI
     /// can offer the verification window instead of just showing an error.
@@ -255,6 +257,30 @@ impl From<String> for ScrapeFailure {
     }
 }
 
+fn batch_preflight_failure(
+    settings: &scraper::pipeline::ScrapeSettings,
+    target_count: usize,
+) -> Option<ScrapeFailure> {
+    if target_count > 0
+        && settings.source == scraper::Source::Javlibrary.id()
+        && settings.clearance().is_none()
+    {
+        return Some(ScrapeFailure {
+            message: "JavLibrary 尚未验证，请先完成人机验证后再批量刮削".to_string(),
+            needs_verification: true,
+        });
+    }
+    None
+}
+
+/// JavLibrary sits behind a browser challenge. Once a verified run starts to
+/// fail, continuing every remaining movie only repeats the same rejected
+/// request. Batch runs therefore stop on the first failure instead of walking
+/// the whole library.
+fn batch_aborts_after_failure(settings: &scraper::pipeline::ScrapeSettings) -> bool {
+    settings.source == scraper::Source::Javlibrary.id()
+}
+
 /// Payload of the `scrape-verification` event.
 #[derive(Clone, serde::Serialize)]
 struct ScrapeVerificationEvent {
@@ -270,14 +296,29 @@ struct ScrapeResetSummary {
     browsing_data_cleared: bool,
 }
 
+#[derive(serde::Serialize)]
+struct LibraryDeleteSummary {
+    name: String,
+    movies_deleted: usize,
+    files_deleted: usize,
+}
+
 // Only the commands the webview actually calls are registered: any other
 // handler is reachable from the renderer and adds attack surface for nothing.
 // `scan_directory` and `probe_media_file` in particular returned file-system
 // information for an arbitrary path.
 #[tauri::command]
 fn add_library(name: String, path: String) -> Result<i64, String> {
+    let name = name.trim();
+    let path = path.trim();
+    if name.is_empty() {
+        return Err("影片库名称不能为空".to_string());
+    }
+    if !Path::new(path).is_dir() {
+        return Err(format!("文件夹不存在：{path}"));
+    }
     let conn = store::open_app()?;
-    let id = store::add_library(&conn, &name, &path)?;
+    let id = store::add_library(&conn, name, path)?;
     logger::info(&format!("add_library id={id} path={path}"));
     Ok(id)
 }
@@ -286,6 +327,62 @@ fn add_library(name: String, path: String) -> Result<i64, String> {
 fn list_libraries() -> Result<Vec<store::Library>, String> {
     let conn = store::open_app()?;
     store::list_libraries(&conn)
+}
+
+#[tauri::command]
+fn rename_library(library_id: i64, name: String) -> Result<(), String> {
+    let conn = store::open_app()?;
+    store::rename_library(&conn, library_id, &name)?;
+    logger::info(&format!("rename_library id={library_id}"));
+    Ok(())
+}
+
+#[tauri::command]
+fn reorder_libraries(library_ids: Vec<i64>) -> Result<(), String> {
+    let conn = store::open_app()?;
+    store::reorder_libraries(&conn, &library_ids)?;
+    logger::info(&format!("reorder_libraries count={}", library_ids.len()));
+    Ok(())
+}
+
+#[tauri::command]
+async fn delete_library(library_id: i64) -> Result<LibraryDeleteSummary, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = store::open_app()?;
+        let deleted = store::delete_library(&conn, library_id)?;
+        let mut covers_removed = 0usize;
+        for cover in &deleted.cover_paths {
+            covers_removed += remove_cover_files(cover);
+        }
+        logger::info(&format!(
+            "delete_library id={library_id} name={} movies_deleted={} files_deleted={} covers_removed={covers_removed}",
+            deleted.name, deleted.movies_deleted, deleted.files_deleted
+        ));
+        Ok(LibraryDeleteSummary {
+            name: deleted.name,
+            movies_deleted: deleted.movies_deleted,
+            files_deleted: deleted.files_deleted,
+        })
+    })
+    .await
+    .map_err(|error| format!("删除影片库任务异常结束：{error}"))?
+}
+
+/// Validate a folder dropped onto the New Library dialog before it is stored.
+#[tauri::command]
+async fn validate_library_folder(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = path.trim();
+        if path.is_empty() {
+            return Err("没有收到文件夹路径".to_string());
+        }
+        if !Path::new(path).is_dir() {
+            return Err(format!("拖入的不是文件夹：{path}"));
+        }
+        Ok(path.to_string())
+    })
+    .await
+    .map_err(|error| format!("检查文件夹任务异常结束：{error}"))?
 }
 
 /// Scanning walks the folder tree, spawns ffprobe for changed files and writes
@@ -1067,7 +1164,7 @@ async fn scrape_library(
     library_id: Option<i64>,
     only_missing: bool,
     force: bool,
-) -> Result<ScrapeBatchStats, String> {
+) -> Result<ScrapeBatchStats, ScrapeFailure> {
     let (settings, targets) = {
         let conn = store::open_app()?;
         (
@@ -1075,6 +1172,11 @@ async fn scrape_library(
             store::list_scrape_targets(&conn, library_id, only_missing)?,
         )
     };
+
+    if let Some(failure) = batch_preflight_failure(&settings, targets.len()) {
+        logger::warn("javlibrary batch blocked before the first request: source is not verified");
+        return Err(failure);
+    }
 
     let client = settings.client()?;
     logger::info(&format!(
@@ -1162,7 +1264,7 @@ async fn run_scrape_batch(
             break;
         }
 
-        let (phase_message, error) =
+        let (phase_message, error, abort_after_failure) =
             match scrape_one(client, settings, target.id, &target.code, force, None).await {
                 Ok(outcome) if !outcome.candidates.is_empty() => {
                     // A batch cannot ask which work is meant; report it and let
@@ -1176,13 +1278,18 @@ async fn run_scrape_batch(
                     if stats.errors.len() < 8 {
                         stats.errors.push(message.clone());
                     }
-                    (message, Some(String::new()))
+                    (
+                        message,
+                        Some(String::new()),
+                        batch_aborts_after_failure(settings),
+                    )
                 }
                 Ok(outcome) => {
                     stats.succeeded += 1;
                     (
                         outcome.title.clone().unwrap_or_else(|| target.code.clone()),
                         None,
+                        false,
                     )
                 }
                 Err(error) => {
@@ -1195,7 +1302,11 @@ async fn run_scrape_batch(
                             .errors
                             .push(format!("{}：{}", target.code, error.message));
                     }
-                    (error.message.clone(), Some(error.message))
+                    (
+                        error.message.clone(),
+                        Some(error.message),
+                        batch_aborts_after_failure(settings),
+                    )
                 }
             };
 
@@ -1209,6 +1320,11 @@ async fn run_scrape_batch(
                 message: phase_message,
             },
         );
+
+        if abort_after_failure {
+            stats.aborted = true;
+            break;
+        }
     }
 
     if stats.stopped {
@@ -1226,6 +1342,33 @@ async fn run_scrape_batch(
                 total,
                 code: String::new(),
                 message: "已停止刮削".to_string(),
+            },
+        );
+        return stats;
+    }
+
+    if stats.aborted {
+        // Clear the flag so the next batch starts clean. `aborted` is separate
+        // from `stopped`: the UI must report the source failure, not a user
+        // cancellation.
+        SCRAPE_CANCEL.store(false, Ordering::SeqCst);
+        let message = stats
+            .errors
+            .last()
+            .cloned()
+            .unwrap_or_else(|| "刮削失败".to_string());
+        logger::warn(&format!(
+            "scrape batch aborted after first failure succeeded={} failed={}",
+            stats.succeeded, stats.failed
+        ));
+        let _ = app.emit(
+            "scrape-progress",
+            ScrapeProgress {
+                phase: "aborted".to_string(),
+                current: stats.succeeded + stats.failed,
+                total,
+                code: String::new(),
+                message,
             },
         );
         return stats;
@@ -1251,7 +1394,7 @@ async fn scrape_movies(
     app: tauri::AppHandle,
     movie_ids: Vec<i64>,
     force: bool,
-) -> Result<ScrapeBatchStats, String> {
+) -> Result<ScrapeBatchStats, ScrapeFailure> {
     let (settings, targets) = {
         let conn = store::open_app()?;
         (
@@ -1259,6 +1402,13 @@ async fn scrape_movies(
             store::list_scrape_targets_by_ids(&conn, &movie_ids)?,
         )
     };
+
+    if let Some(failure) = batch_preflight_failure(&settings, targets.len()) {
+        logger::warn(
+            "javlibrary selection blocked before the first request: source is not verified",
+        );
+        return Err(failure);
+    }
 
     let client = settings.client()?;
     logger::info(&format!(
@@ -1724,6 +1874,10 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             add_library,
             list_libraries,
+            rename_library,
+            reorder_libraries,
+            delete_library,
+            validate_library_folder,
             scan_library,
             add_video_files,
             list_movies,
@@ -1883,5 +2037,39 @@ mod tests {
             masked_proxy("socks5://user:secret@127.0.0.1:1080"),
             "socks5://user:***@127.0.0.1:1080"
         );
+    }
+
+    #[test]
+    fn blocks_unverified_javlibrary_batches_before_the_first_request() {
+        let unverified = scraper::pipeline::ScrapeSettings {
+            source: "javlibrary".to_string(),
+            cookie_javlibrary: String::new(),
+            ..scraper::pipeline::ScrapeSettings::default()
+        };
+        let failure = batch_preflight_failure(&unverified, 12).expect("preflight should fail");
+        assert!(failure.needs_verification);
+
+        let verified = scraper::pipeline::ScrapeSettings {
+            cookie_javlibrary: "cf_clearance=token".to_string(),
+            ..unverified.clone()
+        };
+        assert!(batch_preflight_failure(&verified, 12).is_none());
+
+        let javbus = scraper::pipeline::ScrapeSettings::default();
+        assert!(batch_preflight_failure(&javbus, 12).is_none());
+        // Empty target lists do not need a verification prompt.
+        assert!(batch_preflight_failure(&unverified, 0).is_none());
+    }
+
+    #[test]
+    fn stops_javlibrary_batches_after_the_first_failure() {
+        let javlibrary = scraper::pipeline::ScrapeSettings {
+            source: "javlibrary".to_string(),
+            ..scraper::pipeline::ScrapeSettings::default()
+        };
+        assert!(batch_aborts_after_failure(&javlibrary));
+
+        let javbus = scraper::pipeline::ScrapeSettings::default();
+        assert!(!batch_aborts_after_failure(&javbus));
     }
 }

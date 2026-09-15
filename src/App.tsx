@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SearchX } from "lucide-react";
 import { toast } from "sonner";
+import { AppTitleBar } from "@/components/app/app-title-bar";
 import { AppSidebar } from "@/components/app/app-sidebar";
 import { CoverWall } from "@/components/app/cover-wall";
+import { DeleteLibraryDialog } from "@/components/app/delete-library-dialog";
 import { DeleteMoviesDialog } from "@/components/app/delete-movies-dialog";
 import { DropOverlay } from "@/components/app/drop-overlay";
 import {
@@ -15,6 +17,7 @@ import { LibraryHeader, type GroupFilter } from "@/components/app/library-header
 import { ManualPathDialog } from "@/components/app/manual-path-dialog";
 import { MovieDetailSheet } from "@/components/app/movie-detail-sheet";
 import { MovieList } from "@/components/app/movie-list";
+import { RenameLibraryDialog } from "@/components/app/rename-library-dialog";
 import { ResetScrapeDialog } from "@/components/app/reset-scrape-dialog";
 import { ScrapeCandidateDialog } from "@/components/app/scrape-candidate-dialog";
 import { SettingsDialog } from "@/components/app/settings-dialog";
@@ -35,6 +38,7 @@ import { clampCoverSize } from "@/lib/covers";
 import { pickCoverImage, pickVideoFiles } from "@/lib/pickers";
 import type {
   CoverKind,
+  Library,
   MovieActions,
   MovieDetail,
   MovieFile,
@@ -111,6 +115,9 @@ function App() {
     setSelectedId,
     refresh: refreshLibraries,
     create: createLibrary,
+    rename: renameLibrary,
+    reorder: reorderLibraries,
+    remove: removeLibrary,
   } = useLibraries();
   const { settings, update: updateSetting, reload: reloadSettings } = useUiSettings();
   const { progress, setProgress, clear: clearProgress } = useScanProgress();
@@ -140,6 +147,8 @@ function App() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [libraryDialogOpen, setLibraryDialogOpen] = useState(false);
+  const [renameLibraryTarget, setRenameLibraryTarget] = useState<Library | null>(null);
+  const [deleteLibraryTarget, setDeleteLibraryTarget] = useState<Library | null>(null);
   const [manualDialogOpen, setManualDialogOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
@@ -399,7 +408,13 @@ function App() {
       },
       [addPaths],
     ),
-    selectedId !== null && busyAction === null,
+    selectedId !== null &&
+      busyAction === null &&
+      !libraryDialogOpen &&
+      renameLibraryTarget === null &&
+      deleteLibraryTarget === null &&
+      !settingsOpen &&
+      !manualDialogOpen,
   );
 
   const pickFiles = useCallback(async () => {
@@ -491,6 +506,43 @@ function App() {
     },
     [createLibrary],
   );
+
+  const renameLibraryAndClose = useCallback(
+    async (name: string) => {
+      if (!renameLibraryTarget) {
+        return;
+      }
+      setBusyAction("library-rename");
+      try {
+        await renameLibrary(renameLibraryTarget.id, name);
+        toast.success("影片库名称已更新。");
+        setRenameLibraryTarget(null);
+      } catch (error) {
+        toast.error(`重命名失败：${error}`);
+      } finally {
+        setBusyAction(null);
+      }
+    },
+    [renameLibrary, renameLibraryTarget],
+  );
+
+  const deleteLibraryAndClose = useCallback(async () => {
+    if (!deleteLibraryTarget) {
+      return;
+    }
+    setBusyAction("library-delete");
+    try {
+      const summary = await removeLibrary(deleteLibraryTarget.id);
+      toast.success(
+        `已删除影片库“${summary.name}”：移除 ${summary.movies_deleted} 部影片记录，视频文件未改动。`,
+      );
+      setDeleteLibraryTarget(null);
+    } catch (error) {
+      toast.error(`删除影片库失败：${error}`);
+    } finally {
+      setBusyAction(null);
+    }
+  }, [deleteLibraryTarget, removeLibrary]);
 
   const pendingScrapeCount = useMemo(
     () =>
@@ -618,7 +670,11 @@ function App() {
       setScrapeBusy(true);
       try {
         const stats = await api.scrapeLibrary(selectedId, onlyMissing, force);
-        if (stats.stopped) {
+        if (stats.aborted) {
+          toast.error(
+            `刮削已中止：成功 ${stats.succeeded} / ${stats.total}，失败 ${stats.failed}`,
+          );
+        } else if (stats.stopped) {
           toast.info(
             `已停止刮削：成功 ${stats.succeeded} / ${stats.total}，失败 ${stats.failed}`,
           );
@@ -640,7 +696,18 @@ function App() {
         }
         await Promise.all([refreshMovies(), refreshLibraries()]);
       } catch (error) {
-        toast.error(`批量刮削失败：${error}`);
+        const failure = scrapeFailure(error);
+        if (failure.needs_verification) {
+          toast.error(failure.message, {
+            duration: 15000,
+            action: {
+              label: "去验证",
+              onClick: () => void startVerification("javlibrary"),
+            },
+          });
+        } else {
+          toast.error(`批量刮削失败：${failure.message}`);
+        }
       } finally {
         setScrapeBusy(false);
         clearScrapeProgress();
@@ -728,7 +795,11 @@ function App() {
     setScrapeBusy(true);
     try {
       const stats = await api.scrapeMovies(ids, false);
-      if (stats.stopped) {
+      if (stats.aborted) {
+        toast.error(
+          `刮削已中止：成功 ${stats.succeeded} / ${stats.total}，失败 ${stats.failed}`,
+        );
+      } else if (stats.stopped) {
         toast.info(
           `已停止刮削：成功 ${stats.succeeded} / ${stats.total}，失败 ${stats.failed}`,
         );
@@ -750,7 +821,18 @@ function App() {
       }
       await refreshMovies();
     } catch (error) {
-      toast.error(`批量刮削失败：${error}`);
+      const failure = scrapeFailure(error);
+      if (failure.needs_verification) {
+        toast.error(failure.message, {
+          duration: 15000,
+          action: {
+            label: "去验证",
+            onClick: () => void startVerification("javlibrary"),
+          },
+        });
+      } else {
+        toast.error(`批量刮削失败：${failure.message}`);
+      }
     } finally {
       setScrapeBusy(false);
       clearScrapeProgress();
@@ -820,17 +902,23 @@ function App() {
 
   return (
     <TooltipProvider>
-      <div className="app-foundation flex h-full w-full overflow-hidden">
-        <AppSidebar
-          dbReady={dbReady}
-          libraries={libraries}
-          selectedId={selectedId}
-          onCreate={() => setLibraryDialogOpen(true)}
-          onOpenSettings={() => setSettingsOpen(true)}
-          onSelect={setSelectedId}
-        />
+      <div className="app-foundation flex h-full w-full flex-col overflow-hidden">
+        <AppTitleBar />
 
-        <main className="relative flex min-w-0 flex-1 flex-col">
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          <AppSidebar
+            dbReady={dbReady}
+            libraries={libraries}
+            selectedId={selectedId}
+            onCreate={() => setLibraryDialogOpen(true)}
+            onDelete={setDeleteLibraryTarget}
+            onOpenSettings={() => setSettingsOpen(true)}
+            onRename={setRenameLibraryTarget}
+            onReorder={(ids) => void reorderLibraries(ids)}
+            onSelect={setSelectedId}
+          />
+
+          <main className="relative flex min-w-0 flex-1 flex-col">
           {selected ? (
             <div className="relative min-h-0 flex-1">
               <LibraryHeader
@@ -939,7 +1027,8 @@ function App() {
           ) : (
             <NoLibraryState onCreate={() => setLibraryDialogOpen(true)} />
           )}
-        </main>
+          </main>
+        </div>
 
         <DropOverlay active={dragging} />
 
@@ -1018,6 +1107,28 @@ function App() {
           open={resetOpen}
           onConfirm={() => void confirmReset()}
           onOpenChange={setResetOpen}
+        />
+
+        <RenameLibraryDialog
+          busy={busyAction === "library-rename"}
+          library={renameLibraryTarget}
+          onOpenChange={(open) => {
+            if (!open) {
+              setRenameLibraryTarget(null);
+            }
+          }}
+          onSubmit={renameLibraryAndClose}
+        />
+
+        <DeleteLibraryDialog
+          busy={busyAction === "library-delete"}
+          library={deleteLibraryTarget}
+          onConfirm={() => void deleteLibraryAndClose()}
+          onOpenChange={(open) => {
+            if (!open) {
+              setDeleteLibraryTarget(null);
+            }
+          }}
         />
 
         <LibraryDialog

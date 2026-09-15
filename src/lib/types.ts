@@ -6,6 +6,12 @@ export type Library = {
   movie_count: number;
 };
 
+export type LibraryDeleteSummary = {
+  name: string;
+  movies_deleted: number;
+  files_deleted: number;
+};
+
 export type MovieSummary = {
   id: number;
   code: string;
@@ -129,6 +135,8 @@ export type ScrapeBatchStats = {
   succeeded: number;
   failed: number;
   stopped: boolean;
+  /** A source-level failure stopped the batch after the first failed movie. */
+  aborted: boolean;
   errors: string[];
   /** True when a failure was a source asking for a browser check. */
   needs_verification: boolean;

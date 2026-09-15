@@ -17,7 +17,7 @@
 - 影片详情手动编辑：标题、简介、评分已接入 `update_movie`，并增加编辑/保存/取消流程。
 - 影片库筛选：全部 / 系列 / 制作商 / 发行商 / 演员，可结合搜索使用（原本的已收藏/已看筛选在 v0.6.0 随功能移除）。
 - UI 重构：横向高清比例、左侧边栏仅保留影片库管理、沉浸式标题搜索、扫描文件夹/拖拽/添加视频文件入口；新入口为 `AppShellV2.tsx`。
-- Skill 驱动的 UI 收口：保留 Windows 原生标题栏，DOM glass 仅用于侧边栏、浮层和瞬时控件，影片卡片改为实心内容面；Tauri 玻璃审计为 0 warnings。
+- Skill 驱动的 UI 收口：DOM glass 仅用于侧边栏、标题栏、浮层和瞬时控件，影片卡片改为实心内容面；Tauri 玻璃审计为 0 warnings。
 - 原生文件选择：接入 `@tauri-apps/plugin-dialog` + `tauri-plugin-dialog`，创建影片库时可选择文件夹，添加视频时可多选视频文件；Capability 仅授予 `dialog:allow-open`。
 - 封面访问：启用 Tauri `assetProtocol`，scope 限定为 `$EXE/data/covers/**`，封面可通过 `convertFileSrc` 显示。
 - 批量封面补齐：`generate_missing_covers` 会找出未设置封面的影片，用主文件调用 ffmpeg 生成封面并写回 `movies.cover`；前端影片库增加“补齐封面”。
@@ -31,7 +31,7 @@
 - 双封面数据模型：`movies.cover_portrait` / `movies.cover_landscape`（v1 的 `cover` 已迁移到横版槽位并删除该列），缩略图 `covers/thumbs/<封面文件名>.jpg`（竖版 180px、横版 480px）。
 - 影片库作用域：`files.library_id` 让切换影片库真正过滤封面墙与统计，库列表显示每个库的影片数。
 - UI 偏好持久化：新增 `settings` 表，保存 `cover_mode`、`cover_size_portrait`、`cover_size_landscape`、`view_mode`、`sort_key`。
-- Windows 11 Mica：窗口 `transparent: true` + 原生标题栏；Rust 命令 `enable_window_backdrop()` 在运行时申请 Mica，前端在确认 Win11 且命令成功后才打开底层透明度，否则保持纯色可读底。
+- Windows 11 Mica：窗口 `transparent: true` + 自定义应用标题栏；Rust 命令 `enable_window_backdrop()` 在运行时申请 Mica，前端在确认 Win11 且命令成功后才打开底层透明度，否则保持纯色可读底。
 - 开发期演示数据：`VITE_VAULTRA_DEMO=1`（配合 `.env.demo` 与 `npm run dev -- --mode demo`）可在纯浏览器里检查封面墙，生产构建不生效。
 - Rust 测试 23 项全部通过；`npm run build` 与 `npm run tauri build -- --debug --no-bundle` 均通过。
 - **应用图标（2026-09）**：用 `app-icon-gen` skill 直接语义授权出图标 —— 深色舞台 + 两张横版封面卡（后卡 slate、前卡冰青蓝）+ 前卡上的深色播放三角。交付目录 `design/vaultra-icon/`（`vaultra-icon.preview.svg/png` 圆角预览、`vaultra-icon.svg/png` 未圆角源、`layers/01-stage|02-back-cover|03-front-cover|04-play-glyph.svg`、`tmp/reports/style-report.json`）。平台图标由 Tauri 生成：`npx tauri icon design/vaultra-icon/vaultra-icon.png` → `src-tauri/icons/`（含 `icon.ico`、`icon.png`、`Square*Logo.png`），生成时删除多余的 `android/`、`ios/` 目录（本项目仅 Windows）。窗口 favicon 指向 `public/vaultra-icon.svg`。
@@ -41,6 +41,19 @@
 - **日志系统（2026-09，为实机测试加）**：`src-tauri/src/logger.rs` 写 `<数据目录>\logs\vaultra.log`（本地时间戳；超过 4MB 轮转为 `vaultra.log.1`）。记录启动上下文（版本/exe/数据目录/刮削设置/代理/Mica 结果/schema 版本）、扫描与入库统计、每部刮削（来源/缓存/URL/填充与跳过字段/封面/错误）、封面生成与上传、panic；前端 `error`/`unhandledrejection` 通过 `log_frontend` 命令回传。界面入口：侧栏「设置」→ 打开日志文件夹（`open_log_folder`）。日志只记录路径、状态与错误，不记录刮削到的标题/演员。
 - **便携版（免安装）**：`npm run tauri build -- --no-bundle` 产出 `src-tauri/target/release/vaultra.exe`，连同 `使用说明.txt` 打包为 `dist-portable/Vaultra-0.4.0-portable.zip`（`dist-portable/` 已加入 .gitignore）。数据默认落在 exe 同级 `data\`，整包可拷贝/U 盘运行。当前版本号 0.4.0（package.json / Cargo.toml / tauri.conf.json 三处保持一致）。
 - 实机冒烟结果（release 便携版）：启动日志写入正常、`mica backdrop requested ok=true`（本机 Win11 生效）、`db self test: sqlite ok, schema_version=3`。
+
+### 第十轮：标题栏、库管理与刮削失败策略（2026-09-16，v0.6.6）
+
+本轮按用户实机反馈集中处理六组问题：
+
+1. **JavLibrary 批量刮削不再空跑**：未保存 `cf_clearance` 时，`scrape_library` / `scrape_movies` 在第一次请求前返回 `needs_verification`，界面 toast 直接提供「去验证」；已保存凭证但首次请求失败时，批量在**第一部失败后立即中止**，不再把整个库试一遍。`ScrapeBatchStats` 增加 `aborted`，与用户主动停止的 `stopped` 分开。
+2. **设置弹窗横排**：对话框加宽为两列，JavBus / JavLibrary 两个来源并排；点击来源卡片除域名输入框外的任意区域都会切换来源，JavLibrary 的「验证」按钮仍可用。
+3. **自定义应用标题栏**：`tauri.conf.json` 改为 `decorations: false`，新增 `AppTitleBar`，把 `Vaultra` 与版本号从侧栏移到标题栏左侧，右侧提供最小化、最大化/还原、关闭；标题栏支持拖拽和双击最大化，Tauri 的无边框窗口运行时继续负责边缘缩放。
+4. **影片库管理**：侧栏库条目可拖拽排序，并有「重命名 / 删除」右键菜单。删除有破坏性确认，只删库记录、对应入库信息与封面；只属于该库的影片记录会删除，视频文件永不触碰。schema v6 增加 `libraries.position`，新增 rename/reorder/delete 命令。
+5. **新建影片库支持拖入文件夹**：新建库对话框监听原生 drag/drop，单文件夹会先经 Rust `validate_library_folder` 校验后填入路径，并自动补默认名称；对话框打开时全局“拖入视频”暂停，避免同一路径被当成视频导入。
+6. **输入框与播放态修正**：全局 Input / Textarea 关闭 autocomplete、拼写检查和常见密码管理器提示；封面卡播放遮罩不再依赖 `group-hover` / `focus-within`，点击播放先主动失焦并在窗口失焦时清除，关闭外部播放器后不会残留播放按钮和渐变。
+
+验证：`npm run build`、`cargo clippy --all-targets` 通过；`cargo test` 66 passed / 0 failed / 7 ignored。新增库排序/删除、JavLibrary 预检与首败中止的回归测试。`npm run tauri build -- --no-bundle` 已产出并刷新 `dist-portable\Vaultra.exe`（12,211,200 bytes），release 启动冒烟确认可写 `vaultra.log` 且进程保持运行。
 
 ### 第九轮：UI 规范收窄与交付习惯（2026-09-13，文档轮，v0.6.4）
 
@@ -193,7 +206,7 @@
 
 `main.tsx` 加载新的 `App.tsx`（2026-09 重构版）。壳层包含影片库侧边栏（品牌 + 新建 + 列表 + 设置）、沉浸式库工具栏（标题/搜索/入库/视图控制/筛选）、虚拟滚动封面墙与列表、右侧详情 Sheet、全局设置 Dialog。旧壳层文件已删除，统计 Dialog 已在 v0.3.0 移除。
 
-窗口保持 Windows 原生标题栏与 decorations；当前不启用 Mica/Acrylic，也未设置 `transparent: true`。玻璃效果是 solid-first 的 DOM 方案，仅在 `@supports` 和 `prefers-reduced-transparency: no-preference` 下增强，并提供 forced-colors 回退。
+窗口当前使用 `decorations: false` 的自定义标题栏，并保留 `transparent: true` 的 Mica 运行时增强；玻璃效果仍是 solid-first 的 DOM 方案，仅在 `@supports` 和 `prefers-reduced-transparency: no-preference` 下增强，并提供 forced-colors 回退。
 
 > 上述窗口描述已被本次重构取代：现在启用 `transparent: true` 并在运行时申请 Mica（见“架构决策”）。
 
