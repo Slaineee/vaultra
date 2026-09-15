@@ -5,7 +5,11 @@ import { AppSidebar } from "@/components/app/app-sidebar";
 import { CoverWall } from "@/components/app/cover-wall";
 import { DeleteMoviesDialog } from "@/components/app/delete-movies-dialog";
 import { DropOverlay } from "@/components/app/drop-overlay";
-import { EmptyLibraryState, NoLibraryState } from "@/components/app/empty-states";
+import {
+  EmptyLibraryState,
+  LibraryErrorState,
+  NoLibraryState,
+} from "@/components/app/empty-states";
 import { LibraryDialog } from "@/components/app/library-dialog";
 import { LibraryHeader, type GroupFilter } from "@/components/app/library-header";
 import { ManualPathDialog } from "@/components/app/manual-path-dialog";
@@ -126,6 +130,7 @@ function App() {
     movies,
     libraryMovies,
     loading: moviesLoading,
+    error: moviesError,
     refresh: refreshMovies,
   } = useMovies(selectedId, debouncedQuery);
   const [group, setGroup] = useState<GroupFilter>({ kind: "all", value: null });
@@ -613,9 +618,15 @@ function App() {
       setScrapeBusy(true);
       try {
         const stats = await api.scrapeLibrary(selectedId, onlyMissing, force);
-        toast.success(
-          `刮削完成：成功 ${stats.succeeded} / ${stats.total}，失败 ${stats.failed}`,
-        );
+        if (stats.stopped) {
+          toast.info(
+            `已停止刮削：成功 ${stats.succeeded} / ${stats.total}，失败 ${stats.failed}`,
+          );
+        } else {
+          toast.success(
+            `刮削完成：成功 ${stats.succeeded} / ${stats.total}，失败 ${stats.failed}`,
+          );
+        }
         if (stats.needs_verification) {
           toast.error("JavLibrary 需要人机验证，通过后重新刮削即可", {
             duration: 15000,
@@ -654,6 +665,13 @@ function App() {
     },
     [updateSetting],
   );
+
+  /** Ask the batch that is running to stop after the current movie. */
+  const cancelScrape = useCallback(() => {
+    void api
+      .cancelScrapeBatch()
+      .catch((error) => toast.error(`停止刮削失败：${error}`));
+  }, []);
 
   const revealLocation = useCallback(async (movie: MovieSummary) => {
     try {
@@ -710,9 +728,15 @@ function App() {
     setScrapeBusy(true);
     try {
       const stats = await api.scrapeMovies(ids, false);
-      toast.success(
-        `刮削完成：成功 ${stats.succeeded} / ${stats.total}，失败 ${stats.failed}`,
-      );
+      if (stats.stopped) {
+        toast.info(
+          `已停止刮削：成功 ${stats.succeeded} / ${stats.total}，失败 ${stats.failed}`,
+        );
+      } else {
+        toast.success(
+          `刮削完成：成功 ${stats.succeeded} / ${stats.total}，失败 ${stats.failed}`,
+        );
+      }
       if (stats.needs_verification) {
         toast.error("JavLibrary 需要人机验证，通过后重新刮削即可", {
           duration: 15000,
@@ -839,6 +863,7 @@ function App() {
                 pendingScrapeCount={pendingScrapeCount}
                 onScrapeMissing={() => void scrapeBatch(true, false)}
                 onScrapeAll={() => void scrapeBatch(false, true)}
+                onCancelScrape={cancelScrape}
                 query={query}
                 selectedCount={selectedIds.size}
                 selectionMode={selectionMode}
@@ -850,7 +875,12 @@ function App() {
 
               <div className="h-full overflow-y-auto" ref={scrollRef}>
                 <div style={{ paddingTop: headerHeight }}>
-                  {visibleMovies.length === 0 && !moviesLoading ? (
+                  {moviesError ? (
+                    <LibraryErrorState
+                      message={moviesError}
+                      onRetry={() => void refreshMovies()}
+                    />
+                  ) : visibleMovies.length === 0 && !moviesLoading ? (
                     libraryMovies.length === 0 ? (
                       <EmptyLibraryState
                         libraryName={selected.name}

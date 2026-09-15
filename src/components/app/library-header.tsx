@@ -10,6 +10,7 @@ import {
   List,
   Search,
   Sparkles,
+  Square,
   Trash2,
   X,
 } from "lucide-react";
@@ -65,6 +66,8 @@ type LibraryHeaderProps = {
   selectedCount: number;
   onScrapeMissing: () => void;
   onScrapeAll: () => void;
+  /** Stops the batch that is currently running. */
+  onCancelScrape: () => void;
   onToggleSelectionMode: () => void;
   onSelectAllVisible: () => void;
   onClearSelection: () => void;
@@ -99,6 +102,7 @@ export const LibraryHeader = forwardRef<HTMLElement, LibraryHeaderProps>(
       selectedCount,
       onScrapeMissing,
       onScrapeAll,
+      onCancelScrape,
       onToggleSelectionMode,
       onSelectAllVisible,
       onClearSelection,
@@ -219,6 +223,17 @@ export const LibraryHeader = forwardRef<HTMLElement, LibraryHeaderProps>(
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
+
+            {/*
+              A batch can run for thousands of movies, so the run has to be
+              stoppable from the toolbar instead of by closing the window.
+            */}
+            {scrapeBusy ? (
+              <Button size="sm" variant="outline" onClick={onCancelScrape}>
+                <Square className="size-3.5" strokeWidth={1.5} aria-hidden />
+                停止
+              </Button>
+            ) : null}
           </div>
         </div>
 

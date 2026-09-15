@@ -338,6 +338,48 @@ PowerShell/.NET 自动使用系统代理，所以命令行能抓到 javbus，而
 
 仍未做：没有分页与 FTS5（10k 量级下 SQLite `LIKE` 足够快，先不动架构）；`image` 解码像素上限未改。
 
+### 代码审查 P3 收口（2026-09-16，v0.6.6）
+
+上一轮 review 剩余的 8 条 P3 全部处理完毕，`cargo clippy --all-targets` 与 `cargo build` 均无告警：
+
+1. **扫描正则静态化**：`scanner.rs` 的 6 个特例前缀 + 通用编号 + 分P 共 8 个 `Regex` 改为
+   `LazyLock` 进程级静态。实测（release，3000 个文件名）原来每次扫描要花 **3.1 s 纯正则编译**（约 1 ms/文件），
+   占"遍历 + 解析"这一步的 94%；静态化后这一整步从 3.37 s 降到 0.21 s。首次入库被 ffprobe 掩盖，
+   但**重扫**（跳过未改动文件的 ffprobe 之后）它是最大单项开销。
+2. **影片列表读取失败不再假装空库**：`use-movies.ts` 新增 `error` 状态，失败时不再返回空数组；
+   新增 `LibraryErrorState`（globals.css 的 surface-content + destructive 图标底）显示原因并提供「重新读取」。
+   空库与读不到库现在是两个可区分、可操作的状态。
+3. **小写文件名的分P / 主文件**：`detect_part` 改在大写副本上查找番号（`to_ascii_uppercase` 保持字节长度，
+   切片仍落在字符边界）。此前 `abc-123-cd1.mp4` 找不到 `ABC-123` → `part = None` → 每个分片都被标成主文件。
+   同时 `insert_file` 保证 **每部影片只有一个主文件**：显式 CD1 会夺回主文件位并降级其他行，无 part 标记的文件仅在
+   无人占用时成为主文件；`ON CONFLICT` 分支也同步 `is_primary`。
+4. **批量刮削可中断**：新增 `cancel_scrape_batch` 命令 + `static SCRAPE_CANCEL: AtomicBool`。
+   `run_scrape_batch` 在开始前清标志、每部影片前检查、礼貌延迟改为 200 ms 切片等待（否则最长 10 s 才响应停止），
+   停下后把 `stopped = true` 返回并广播 `scrape-progress = stopped`。工具栏在刮削中显示「停止」按钮，
+   前端按 `stats.stopped` 用 info toast 而不是"刮削完成"。
+5. **CSP 收紧**：`csp` 从 `null` 改为
+   `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost data:; font-src 'self'; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; base-uri 'self'; frame-ancestors 'none'`。
+   `asset:` + `http://asset.localhost` 是封面三级回退的必需项（Tauri 官方文档给的就是这个形状），
+   `data:` 供内联回退与演示封面，`'unsafe-inline'` 仅用于 style（sonner/Radix 运行时注入 `<style>`）。
+   **已实测**：用 `VAULTRA_DATA_DIR` 指向临时目录启动 release exe，日志出现 `db self test: sqlite ok`，
+   说明 bundle 加载、IPC、capability 均未被 CSP 拦截。
+6. **最小权限**：`capabilities/default.json` 去掉 `opener:default`（前端从不调用 plugin-opener JS API，
+   文件打开都在 Rust 侧）；删除 5 个零调用命令 `greet` / `parse_video_code` / `scan_directory` /
+   `probe_media_file` / `get_library_stats`（其中 `scan_directory`、`probe_media_file` 能读取任意路径的信息，
+   是真实的信息泄露面），并连带移除只服务于它们的 `store::library_stats` + `LibraryStats` + 其测试。
+7. **打开路径的纵深防御**：`open_cover_file` 先 `canonicalize` 并校验路径在 `data/covers` 内才交给系统看图程序
+   （打开的是原路径，不是 `\\?\` 前缀的规范化路径，避免 ShellExecute 不认）；`open_movie_location` 与
+   `player::open_movie` 增加"必须是受支持视频容器"的检查——数据库里的路径不再被无条件交给 shell 执行。
+8. **封面下载校验与孤儿清理**：`download_cover` 先用 `image::guess_format` 校验字节确实是图片（HTML 错误页不再被
+   存成 .jpg）；`scrape_one` 在 `persist` 失败时删除刚下载的封面文件，不再留下无人引用的孤儿。
+
+附带修掉的两处（不属 P3 但顺手）：`scan_directory` 遇到单个不可读文件（权限/断链/与删除竞争）不再让整次扫描失败，
+改为记日志跳过；`scraper::Source::parse`、`ScrapedMeta::code` 两个死代码字段/函数删除，Rust 侧编译告警归零。
+
+测试：Rust 63 passed / 0 failed / 7 ignored（新增 `parses_parts_from_lowercase_names`、
+`recognises_video_containers_case_insensitively`、`keeps_one_primary_file_per_movie`、
+`refuses_bytes_that_are_not_an_image`）；前端 `npm run build` 通过。
+
 ## 用户纠正
 
 - Debug 构建不是最终交付软件。最终交付应该是 release 构建和 NSIS 安装包。

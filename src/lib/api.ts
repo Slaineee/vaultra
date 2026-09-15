@@ -119,6 +119,8 @@ export const api = {
     }),
   scrapeMovies: (movieIds: number[], force: boolean) =>
     call<ScrapeBatchStats>("scrape_movies", { movieIds, force }),
+  /** Ask the running batch to stop after the movie it is working on. */
+  cancelScrapeBatch: () => call<void>("cancel_scrape_batch"),
 
   /** Open the browser-check window for a source that uses Cloudflare. */
   openScrapeVerification: (source: ScrapeSource) =>

@@ -363,7 +363,6 @@ pub struct MovieDetail {
 /// Metadata handed to [`apply_scraped_metadata`].
 pub struct ScrapedMeta<'a> {
     pub source: &'a str,
-    pub code: &'a str,
     pub title: Option<&'a str>,
     pub release_date: Option<&'a str>,
     pub duration_secs: Option<i64>,
@@ -451,15 +450,6 @@ pub struct UiSettings {
     pub scrape_cache_days: i64,
     pub scrape_delay_ms: i64,
     pub scrape_timeout_secs: i64,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct LibraryStats {
-    pub total_movies: i64,
-    pub with_cover: i64,
-    pub without_cover: i64,
-    pub total_files: i64,
-    pub total_duration: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -823,64 +813,6 @@ fn map_movie_summary(row: &rusqlite::Row<'_>) -> Result<MovieSummary> {
         scrape_error: row.get(11)?,
         file_count: row.get(12)?,
         actors: row.get(13)?,
-    })
-}
-
-pub fn library_stats(
-    conn: &Connection,
-    library_id: Option<i64>,
-) -> std::result::Result<LibraryStats, String> {
-    let scope = if library_id.is_some() {
-        "WHERE EXISTS (SELECT 1 FROM files scope
-                        WHERE scope.movie_id = m.id AND scope.library_id = ?1)"
-    } else {
-        ""
-    };
-    let movies_sql = format!(
-        "SELECT COUNT(*),
-                    COALESCE(SUM(CASE
-                        WHEN (cover_portrait IS NOT NULL AND cover_portrait <> '')
-                          OR (cover_landscape IS NOT NULL AND cover_landscape <> '')
-                        THEN 1 ELSE 0 END), 0),
-                    COALESCE(SUM(duration), 0)
-             FROM movies m
-             {scope}"
-    );
-    let read_totals = |row: &rusqlite::Row<'_>| {
-        Ok((
-            row.get::<_, i64>(0)?,
-            row.get::<_, i64>(1)?,
-            row.get::<_, i64>(2)?,
-        ))
-    };
-    let (total_movies, with_cover, total_duration) = match library_id {
-        Some(id) => conn
-            .query_row(&movies_sql, [id], read_totals)
-            .map_err(|error| error.to_string())?,
-        None => conn
-            .query_row(&movies_sql, [], read_totals)
-            .map_err(|error| error.to_string())?,
-    };
-
-    let total_files = match library_id {
-        Some(id) => conn
-            .query_row(
-                "SELECT COUNT(*) FROM files WHERE library_id = ?1",
-                [id],
-                |row| row.get::<_, i64>(0),
-            )
-            .map_err(|error| error.to_string())?,
-        None => conn
-            .query_row("SELECT COUNT(*) FROM files", [], |row| row.get::<_, i64>(0))
-            .map_err(|error| error.to_string())?,
-    };
-
-    Ok(LibraryStats {
-        total_movies,
-        with_cover,
-        without_cover: total_movies - with_cover,
-        total_files,
-        total_duration,
     })
 }
 
@@ -1504,10 +1436,7 @@ pub fn list_scrape_targets_by_ids(
     // One query per batch instead of one query per id: a batch selection can be
     // thousands of movies long, and N round trips are measurable.
     for chunk in movie_ids.chunks(SQL_PARAMETER_CHUNK) {
-        let placeholders = std::iter::repeat("?")
-            .take(chunk.len())
-            .collect::<Vec<_>>()
-            .join(",");
+        let placeholders = vec!["?"; chunk.len()].join(",");
         let sql = format!(
             "SELECT id, code, scraped_at, scrape_error FROM movies WHERE id IN ({placeholders})"
         );
@@ -1619,6 +1548,7 @@ fn fill_number_column(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn fill_named_fk(
     conn: &Connection,
     movie_id: i64,
@@ -1653,6 +1583,7 @@ fn fill_named_fk(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn fill_relation(
     conn: &Connection,
     movie_id: i64,
@@ -1875,6 +1806,22 @@ fn ensure_movie(conn: &Connection, code: &str) -> std::result::Result<(i64, bool
     Ok((id, inserted > 0))
 }
 
+fn has_primary_file(
+    conn: &Connection,
+    movie_id: i64,
+    path: &str,
+) -> std::result::Result<bool, String> {
+    let count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM files
+              WHERE movie_id = ?1 AND path <> ?2 AND is_primary = 1",
+            params![movie_id, path],
+            |row| row.get(0),
+        )
+        .map_err(|error| error.to_string())?;
+    Ok(count > 0)
+}
+
 fn insert_file(
     conn: &Connection,
     library_id: i64,
@@ -1882,8 +1829,21 @@ fn insert_file(
     file: &ScannedFile,
     media_info: Option<&media::MediaInfo>,
 ) -> std::result::Result<bool, String> {
-    let part = file.code.as_ref().and_then(|code| code.part).unwrap_or(1);
-    let is_primary = if part == 1 { 1 } else { 0 };
+    let part = file.code.as_ref().and_then(|code| code.part);
+    // Exactly one file per movie carries the primary flag: an explicit first
+    // part always takes it over, a file with no part marker only claims it when
+    // nobody has it yet. Before the part marker was parsed case-insensitively,
+    // "abc-123-cd1.mp4" and "abc-123-cd2.mp4" were both stored as primary.
+    let takes_primary =
+        part == Some(1) || (part.is_none() && !has_primary_file(conn, movie_id, &file.path)?);
+    let is_primary = if takes_primary { 1 } else { 0 };
+    if is_primary == 1 {
+        conn.execute(
+            "UPDATE files SET is_primary = 0 WHERE movie_id = ?1 AND path <> ?2",
+            params![movie_id, file.path],
+        )
+        .map_err(|error| error.to_string())?;
+    }
     let duration = media_info
         .and_then(|info| info.duration_secs)
         .map(|value| value as i64);
@@ -1906,7 +1866,8 @@ fn insert_file(
                 width = COALESCE(excluded.width, files.width),
                 height = COALESCE(excluded.height, files.height),
                 bitrate = COALESCE(excluded.bitrate, files.bitrate),
-                duration = COALESCE(excluded.duration, files.duration)",
+                duration = COALESCE(excluded.duration, files.duration),
+                is_primary = excluded.is_primary",
             params![
                 movie_id,
                 library_id,
@@ -2147,58 +2108,6 @@ mod tests {
         .unwrap();
 
         assert_eq!(events, vec![(1, 2), (2, 2)]);
-    }
-
-    #[test]
-    fn computes_library_stats() {
-        use crate::scanner::VideoCode;
-
-        let conn = Connection::open_in_memory().unwrap();
-        migrate(&conn).unwrap();
-        let library_id = add_library(&conn, "Main", r"E:\Movies").unwrap();
-        let (first_id, _) = ensure_movie(&conn, "ABC-123").unwrap();
-        let (second_id, _) = ensure_movie(&conn, "DEF-456").unwrap();
-        set_movie_cover(
-            &conn,
-            second_id,
-            CoverKind::Portrait,
-            Some("covers/def-456_portrait.jpg"),
-        )
-        .unwrap();
-        insert_file(
-            &conn,
-            library_id,
-            first_id,
-            &ScannedFile {
-                path: r"E:\Movies\ABC-123.mp4".to_string(),
-                file_name: "ABC-123.mp4".to_string(),
-                size: 1,
-                modified: None,
-                code: Some(VideoCode {
-                    code: "ABC-123".to_string(),
-                    confidence: 0.85,
-                    part: None,
-                }),
-            },
-            None,
-        )
-        .unwrap();
-
-        let stats = library_stats(&conn, None).unwrap();
-        assert_eq!(stats.total_movies, 2);
-        assert_eq!(stats.with_cover, 1);
-        assert_eq!(stats.without_cover, 1);
-        assert_eq!(stats.total_files, 1);
-        assert_eq!(stats.total_duration, 0);
-
-        // Library scoping only counts movies that own a file in that folder.
-        let scoped = library_stats(&conn, Some(library_id)).unwrap();
-        assert_eq!(scoped.total_movies, 1);
-        assert_eq!(scoped.total_files, 1);
-
-        let scoped_movies = list_movies(&conn, Some(library_id), None).unwrap();
-        assert_eq!(scoped_movies.len(), 1);
-        assert_eq!(scoped_movies[0].code, "ABC-123");
     }
 
     fn v1_database() -> Connection {
@@ -2517,6 +2426,74 @@ mod tests {
         assert_eq!(cast, 0, "cast rows of the deleted movie are gone");
         // Deleting an unknown movie reports nothing instead of failing.
         assert!(delete_movie(&conn, movie_id).unwrap().is_none());
+    }
+
+    #[test]
+    fn keeps_one_primary_file_per_movie() {
+        use crate::scanner::VideoCode;
+
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        let library_id = add_library(&conn, "Main", r"E:\Movies").unwrap();
+        let (movie_id, _) = ensure_movie(&conn, "ABC-123").unwrap();
+
+        let scanned = |name: &str, part: Option<u8>| ScannedFile {
+            path: format!(r"E:\Movies\{name}"),
+            file_name: name.to_string(),
+            size: 1,
+            modified: None,
+            code: Some(VideoCode {
+                code: "ABC-123".to_string(),
+                confidence: 1.0,
+                part,
+            }),
+        };
+
+        // The second part is imported first and must not become the primary
+        // file once the first part shows up.
+        insert_file(
+            &conn,
+            library_id,
+            movie_id,
+            &scanned("ABC-123-CD2.mp4", Some(2)),
+            None,
+        )
+        .unwrap();
+        insert_file(
+            &conn,
+            library_id,
+            movie_id,
+            &scanned("ABC-123-CD1.mp4", Some(1)),
+            None,
+        )
+        .unwrap();
+
+        let primaries: Vec<String> = conn
+            .prepare("SELECT path FROM files WHERE is_primary = 1 ORDER BY path")
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .collect::<Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(primaries, vec![r"E:\Movies\ABC-123-CD1.mp4".to_string()]);
+
+        // Re-importing the same rows keeps the answer stable.
+        insert_file(
+            &conn,
+            library_id,
+            movie_id,
+            &scanned("ABC-123-CD2.mp4", Some(2)),
+            None,
+        )
+        .unwrap();
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM files WHERE is_primary = 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 1);
     }
 
     #[test]

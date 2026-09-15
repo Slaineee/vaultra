@@ -6,7 +6,6 @@
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",
-    "dialog:allow-open",
-    "opener:default"
+    "dialog:allow-open"
   ]
 }

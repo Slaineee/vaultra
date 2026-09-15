@@ -141,7 +141,7 @@ mod tests {
         info("test line");
         let contents = fs::read_to_string(&path).unwrap();
         assert!(contents.contains("[INFO] test line"));
-        assert!(contents.contains("1970") == false);
+        assert!(!contents.contains("1970"));
         assert!(path.to_string_lossy().ends_with("logs\\vaultra.log"));
         fs::remove_dir_all(&dir).ok();
     }

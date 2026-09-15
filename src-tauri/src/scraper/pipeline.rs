@@ -2,7 +2,6 @@
 
 use std::fs;
 use std::path::Path;
-use std::time::Duration;
 
 use reqwest::Client;
 
@@ -76,12 +75,6 @@ impl ScrapeSettings {
             proxy: self.proxy.clone(),
             timeout_secs: self.timeout_secs,
         })
-    }
-
-    pub async fn pause(&self) {
-        if self.delay_ms > 0 {
-            tokio::time::sleep(Duration::from_millis(self.delay_ms)).await;
-        }
     }
 }
 
@@ -189,6 +182,14 @@ pub async fn download_cover(
 ) -> std::result::Result<String, String> {
     let referer = Some(movie.source_url.as_str()).filter(|value| !value.is_empty());
     let bytes = http::fetch_bytes(client, url, 12 * 1024 * 1024, referer).await?;
+
+    // A source that answers with an HTML error page, or with anything else that
+    // is not an image, must not end up on disk as a cover: the bytes are
+    // validated before anything is written.
+    if image::guess_format(&bytes).is_err() {
+        return Err("下载的内容不是图片".to_string());
+    }
+
     let covers_dir = store::app_data_dir()?.join("covers");
     fs::create_dir_all(&covers_dir).map_err(|error| error.to_string())?;
 
@@ -237,7 +238,6 @@ pub fn persist(
 ) -> std::result::Result<store::ApplySummary, String> {
     let meta = store::ScrapedMeta {
         source: &movie.source,
-        code: &movie.code,
         title: movie.title.as_deref(),
         release_date: movie.release_date.as_deref(),
         duration_secs: movie.duration_secs,
@@ -256,6 +256,21 @@ pub fn persist(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refuses_bytes_that_are_not_an_image() {
+        // The check that guards `download_cover`: a text payload (an HTML error
+        // page, a login page) is rejected before it can be stored.
+        assert!(image::guess_format(b"<!doctype html><html>nope</html>").is_err());
+        assert!(image::guess_format(b"").is_err());
+        // A 1x1 PNG is accepted.
+        let png: &[u8] = &[
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x1F, 0x15, 0xC4, 0x89,
+        ];
+        assert!(image::guess_format(png).is_ok());
+    }
 
     #[test]
     fn settings_default_to_javbus() {

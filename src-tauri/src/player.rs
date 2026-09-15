@@ -19,8 +19,19 @@ pub fn open_movie(app: &tauri::AppHandle, movie_id: i64) -> Result<String, Strin
     let mut failed = Vec::new();
 
     for file in &files {
-        if !Path::new(&file.path).exists() {
+        let path = Path::new(&file.path);
+        if !path.exists() {
             missing.push(file.path.clone());
+            continue;
+        }
+        // The row comes from the database, so it is not trusted to be a video:
+        // handing an arbitrary path to the shell would launch it as a program.
+        if !crate::scanner::is_video_path(path) {
+            crate::logger::warn(&format!(
+                "refusing to open a path that is not a video: {}",
+                file.path
+            ));
+            failed.push(file.path.clone());
             continue;
         }
         match app.opener().open_path(file.path.clone(), None::<&str>) {

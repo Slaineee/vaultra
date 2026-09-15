@@ -418,6 +418,8 @@ export async function invokeMock<T>(command: string, args: MockArgs): Promise<T>
           needs_verification: false,
         } satisfies ScrapeBatchStats;
       }
+      case "cancel_scrape_batch":
+        return null;
       case "log_frontend":
         return null;
       case "read_cover_data_url":

@@ -35,14 +35,6 @@ impl Source {
         }
     }
 
-    pub fn parse(value: &str) -> std::result::Result<Self, String> {
-        match value {
-            "javbus" => Ok(Self::Javbus),
-            "javlibrary" => Ok(Self::Javlibrary),
-            other => Err(format!("未知刮削来源：{other}")),
-        }
-    }
-
     pub fn default_base(&self) -> &'static str {
         match self {
             Self::Javbus => "https://www.javbus.com",

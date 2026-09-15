@@ -1,4 +1,12 @@
-import { FolderSearch, HardDrive, Link2, MousePointerClick, Plus } from "lucide-react";
+import {
+  FolderSearch,
+  HardDrive,
+  Link2,
+  MousePointerClick,
+  Plus,
+  RefreshCw,
+  TriangleAlert,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 export function NoLibraryState({ onCreate }: { onCreate: () => void }) {
@@ -18,6 +26,41 @@ export function NoLibraryState({ onCreate }: { onCreate: () => void }) {
         <Button className="mt-5" onClick={onCreate}>
           <Plus className="size-4" aria-hidden />
           新建影片库
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Shown when the library could not be read at all.
+ *
+ * It has to be distinguishable from "this library has no movies": the empty
+ * state invites the user to scan the folder, which would be pointless (and
+ * confusing) when the real problem is that the list never arrived.
+ */
+export function LibraryErrorState({
+  message,
+  onRetry,
+}: {
+  message: string;
+  onRetry: () => void;
+}) {
+  return (
+    <div className="flex justify-center px-6 py-10">
+      <div className="surface-content flex w-full max-w-xl flex-col items-start gap-3 rounded-xl p-6">
+        <span className="inline-flex size-9 items-center justify-center rounded-lg bg-destructive/15 text-destructive">
+          <TriangleAlert className="size-4" strokeWidth={1.5} aria-hidden />
+        </span>
+        <div className="min-w-0">
+          <h2 className="text-sm font-medium">读取影片库失败</h2>
+          <p className="mt-1 text-xs leading-relaxed break-words text-muted-foreground">
+            {message}
+          </p>
+        </div>
+        <Button size="sm" variant="secondary" onClick={onRetry}>
+          <RefreshCw className="size-4" strokeWidth={1.5} aria-hidden />
+          重新读取
         </Button>
       </div>
     </div>

@@ -2,6 +2,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import type { MovieSummary } from "@/lib/types";
 
+/** The IPC layer rejects with a plain string; make it one readable sentence. */
+function describeListFailure(cause: unknown): string {
+  const detail = cause instanceof Error ? cause.message : String(cause ?? "").trim();
+  return detail
+    ? `无法读取影片库列表：${detail}`
+    : "无法读取影片库列表，请查看日志。";
+}
+
 /**
  * Movie list for one library.
  *
@@ -18,6 +26,14 @@ export function useMovies(libraryId: number | null, search: string) {
     movies: MovieSummary[];
   } | null>(null);
   const [loading, setLoading] = useState(false);
+  /**
+   * Message of the last failed library load.
+   *
+   * A failed read used to fall through to an empty list, so the wall said "this
+   * library has no movies" and offered a rescan even though the real problem was
+   * that the list never arrived.
+   */
+  const [error, setError] = useState<string | null>(null);
   const [refreshToken, setRefreshToken] = useState(0);
   const libraryRequest = useRef(0);
   const searchRequest = useRef(0);
@@ -30,6 +46,7 @@ export function useMovies(libraryId: number | null, search: string) {
       searchRequest.current += 1;
       setLibraryMovies([]);
       setSearchMovies(null);
+      setError(null);
       setLoading(false);
       return;
     }
@@ -41,10 +58,12 @@ export function useMovies(libraryId: number | null, search: string) {
       // older answer in flight and it must not overwrite the new list.
       if (libraryRequest.current === request) {
         setLibraryMovies(next);
+        setError(null);
       }
-    } catch {
+    } catch (cause) {
       if (libraryRequest.current === request) {
         setLibraryMovies([]);
+        setError(describeListFailure(cause));
       }
     } finally {
       if (libraryRequest.current === request) {
@@ -89,6 +108,7 @@ export function useMovies(libraryId: number | null, search: string) {
     movies: hits ?? libraryMovies,
     libraryMovies,
     loading,
+    error,
     refresh,
   };
 }
