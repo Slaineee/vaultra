@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { FileText, Save } from "lucide-react";
+import { FileText, Save, ShieldCheck } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -23,9 +24,7 @@ type SettingsDialogProps = {
   logPath: string | null;
   onOpenChange: (open: boolean) => void;
   onSave: (values: Partial<UiSettings>) => void;
-  /** Opens the browser-check window for the source that needs it. */
   onVerify: () => void;
-  /** Opens the confirmation for clearing credential, cache and webview data. */
   onRequestReset: () => void;
   onOpenLogFolder: () => void;
 };
@@ -56,23 +55,21 @@ const SOURCES: Array<{ value: ScrapeSource; label: string; hint: string }> = [
   {
     value: "javbus",
     label: "JavBus",
-    hint: "有磁链与无磁链的作品都会搜索，同番号多作品时可选择",
+    hint: "搜索全部磁链状态的作品，同番号多作品时由你选择。",
   },
   {
     value: "javlibrary",
     label: "JavLibrary",
-    hint: "需要浏览器人机验证；未验证时批量刮削会在请求前停止",
+    hint: "需要先通过 Cloudflare 人机验证，未验证时不会批量空跑。",
   },
 ];
 
-/** `MM-DD HH:mm` in local time, used for the stored-cookie stamp. */
 function formatStamp(seconds: number): string {
   const date = new Date(seconds * 1000);
   const pad = (value: number) => String(value).padStart(2, "0");
   return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-/** Global settings: scrape source, network route and log location. */
 export function SettingsDialog({
   open,
   busy,
@@ -104,280 +101,295 @@ export function SettingsDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[calc(100dvh-2.5rem)] overflow-y-auto sm:max-w-[960px]">
-        <DialogHeader>
-          <DialogTitle>设置</DialogTitle>
-          <DialogDescription>
-            抓取与网络选项只影响 Vaultra 自己，不会改动影片文件。
-          </DialogDescription>
-        </DialogHeader>
+      <DialogContent className="overflow-hidden p-0 sm:max-w-[980px]">
+        <div className="flex max-h-[calc(100dvh-2.5rem)] min-h-0 flex-col">
+          <DialogHeader className="border-b border-border/60 px-6 pt-5 pb-4">
+            <DialogTitle className="font-display text-xl tracking-[-0.015em]">设置</DialogTitle>
+            <DialogDescription>
+              抓取和网络配置只影响 Vaultra，不会改动影片文件。
+            </DialogDescription>
+          </DialogHeader>
 
-        <div className="grid gap-6 md:grid-cols-[minmax(0,1.35fr)_minmax(280px,0.85fr)]">
-          <section className="min-w-0 space-y-3">
-            <div className="space-y-1">
-              <h3 className="text-[13px] font-medium">刮削来源</h3>
-              <p className="text-[11px] text-muted-foreground">
-                两个站点各自独立设置，刮削只使用选中的那一个，失败时直接报错，不会自动切换。
-              </p>
-            </div>
+          <div className="min-h-0 overflow-y-auto px-6 py-5">
+            <div className="grid gap-6 md:grid-cols-[minmax(0,1.45fr)_minmax(270px,0.8fr)]">
+              <section className="flex min-w-0 flex-col gap-3">
+                <div className="flex flex-col gap-1">
+                  <h3 className="text-sm font-semibold">刮削来源</h3>
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    两个站点彼此独立。刮削只使用当前选中的来源，失败不会自动切换。
+                  </p>
+                </div>
 
-            <RadioGroup
-              className="grid items-stretch gap-3 md:grid-cols-2"
-              value={draft.source}
-              onValueChange={(value) => {
-                if (value) {
-                  selectSource(value as ScrapeSource);
-                }
-              }}
-            >
-              {SOURCES.map((source) => {
-                const selected = draft.source === source.value;
-                return (
-                  <div
-                    className={cn(
-                      "flex min-h-[246px] cursor-pointer flex-col rounded-lg border px-3 py-3 transition-[background-color,border-color,box-shadow] duration-150",
-                      selected
-                        ? "border-primary/45 bg-brand-soft shadow-[inset_0_0_0_1px_rgb(95_192_221_/_10%)]"
-                        : "border-border hover:border-border/90 hover:bg-accent/35",
-                    )}
-                    key={source.value}
-                    onClick={() => selectSource(source.value)}
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <RadioGroupItem
-                        id={`scrape-source-${source.value}`}
-                        value={source.value}
-                      />
-                      <Label
-                        className="cursor-pointer text-[13px] font-medium"
-                        htmlFor={`scrape-source-${source.value}`}
-                        onClick={(event) => event.stopPropagation()}
+                <RadioGroup
+                  className="grid items-start gap-3 sm:grid-cols-2"
+                  value={draft.source}
+                  onValueChange={(value) => {
+                    if (value) {
+                      selectSource(value as ScrapeSource);
+                    }
+                  }}
+                >
+                  {SOURCES.map((source) => {
+                    const selected = draft.source === source.value;
+                    return (
+                      <div
+                        className={cn(
+                          "interactive-lift flex cursor-pointer flex-col rounded-xl border p-3.5",
+                          "surface-panel",
+                          selected
+                            ? "border-primary/55 shadow-[inset_0_1px_0_rgb(255_255_255_/_5%),0_14px_36px_rgb(0_0_0_/_24%),0_0_0_1px_rgb(95_192_221_/_12%)]"
+                            : "hover:border-primary/25",
+                        )}
+                        data-state={selected ? "selected" : "idle"}
+                        key={source.value}
+                        onClick={() => selectSource(source.value)}
                       >
-                        {source.label}
-                      </Label>
-                      {selected ? (
-                        <span className="ml-auto rounded-full bg-primary/15 px-2 py-0.5 text-[10px] leading-none text-primary">
-                          当前使用
-                        </span>
-                      ) : null}
-                    </div>
+                        <div className="flex items-center gap-2.5">
+                          <RadioGroupItem
+                            id={`scrape-source-${source.value}`}
+                            value={source.value}
+                          />
+                          <Label
+                            className="cursor-pointer text-sm font-semibold"
+                            htmlFor={`scrape-source-${source.value}`}
+                            onClick={(event) => event.stopPropagation()}
+                          >
+                            {source.label}
+                          </Label>
+                          {selected ? (
+                            <Badge className="ml-auto" variant="secondary">
+                              当前使用
+                            </Badge>
+                          ) : null}
+                        </div>
 
-                    <div
-                      className="mt-3 grid gap-1.5 pl-6"
-                      data-source-field
-                      onClick={(event) => event.stopPropagation()}
-                      onPointerDown={(event) => event.stopPropagation()}
-                    >
-                      <Label
-                        className="text-[11px] text-muted-foreground"
-                        htmlFor={`scrape-base-${source.value}`}
-                      >
-                        域名
+                        <div
+                          className="mt-3 flex flex-col gap-1.5 pl-6"
+                          data-source-field
+                          onClick={(event) => event.stopPropagation()}
+                          onPointerDown={(event) => event.stopPropagation()}
+                        >
+                          <Label
+                            className="text-[11px] text-muted-foreground"
+                            htmlFor={`scrape-base-${source.value}`}
+                          >
+                            域名
+                          </Label>
+                          <Input
+                            id={`scrape-base-${source.value}`}
+                            placeholder={`https://www.${source.value}.com`}
+                            value={
+                              source.value === "javbus"
+                                ? draft.baseJavbus
+                                : draft.baseJavlibrary
+                            }
+                            onChange={(event) =>
+                              setDraft((current) => ({
+                                ...current,
+                                [source.value === "javbus"
+                                  ? "baseJavbus"
+                                  : "baseJavlibrary"]: event.currentTarget.value,
+                              }))
+                            }
+                          />
+                        </div>
+
+                        <p className="mt-3 pl-6 text-xs leading-relaxed text-muted-foreground">
+                          {source.hint}
+                        </p>
+
+                        {source.value === "javlibrary" ? (
+                          <div className="mt-4 border-t border-border/60 pt-3">
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2">
+                                  <ShieldCheck
+                                    className={cn(
+                                      "size-3.5",
+                                      verified ? "text-primary" : "text-muted-foreground",
+                                    )}
+                                    aria-hidden
+                                  />
+                                  <span className="text-xs font-medium">
+                                    Cloudflare 验证
+                                  </span>
+                                </div>
+                                <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
+                                  {verified
+                                    ? `已验证 · ${formatStamp(settings.scrape_cookie_javlibrary_at)}`
+                                    : "尚未完成。未验证时批量刮削会在请求前停止。"}
+                                </p>
+                              </div>
+                              <Button
+                                disabled={busy}
+                                size="xs"
+                                type="button"
+                                variant={verified ? "outline" : "default"}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  selectSource("javlibrary");
+                                  onVerify();
+                                }}
+                              >
+                                验证
+                              </Button>
+                            </div>
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </RadioGroup>
+              </section>
+
+              <div className="flex min-w-0 flex-col gap-4">
+                <section className="surface-control flex flex-col gap-3 rounded-xl p-3.5">
+                  <div className="flex flex-col gap-1">
+                    <h3 className="text-sm font-semibold">网络</h3>
+                    <p className="text-xs leading-relaxed text-muted-foreground">
+                      留空时跟随 Windows 系统代理。
+                    </p>
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <Label className="text-[11px]" htmlFor="scrape-proxy">
+                      代理服务器
+                    </Label>
+                    <Input
+                      id="scrape-proxy"
+                      placeholder="http://127.0.0.1:10878 或 socks5://127.0.0.1:1080"
+                      value={draft.proxy}
+                      onChange={(event) =>
+                        setDraft((current) => ({
+                          ...current,
+                          proxy: event.currentTarget.value,
+                        }))
+                      }
+                    />
+                  </div>
+                </section>
+
+                <section className="surface-control flex flex-col gap-3 rounded-xl p-3.5">
+                  <h3 className="text-sm font-semibold">抓取节奏</h3>
+                  <div className="grid gap-3">
+                    <div className="flex flex-col gap-1.5">
+                      <Label className="text-[11px]" htmlFor="scrape-cache">
+                        缓存天数
                       </Label>
                       <Input
-                        id={`scrape-base-${source.value}`}
-                        placeholder={`https://www.${source.value}.com`}
-                        value={
-                          source.value === "javbus"
-                            ? draft.baseJavbus
-                            : draft.baseJavlibrary
-                        }
+                        id="scrape-cache"
+                        inputMode="numeric"
+                        value={draft.cacheDays}
                         onChange={(event) =>
                           setDraft((current) => ({
                             ...current,
-                            [source.value === "javbus"
-                              ? "baseJavbus"
-                              : "baseJavlibrary"]: event.currentTarget.value,
+                            cacheDays: event.currentTarget.value,
                           }))
                         }
                       />
                     </div>
-
-                    <p className="mt-3 pl-6 text-[11px] leading-relaxed text-muted-foreground">
-                      {source.hint}
-                    </p>
-
-                    {source.value === "javlibrary" ? (
-                      <div className="mt-auto flex items-center gap-2 pt-3 pl-6">
-                        <span
-                          aria-hidden
-                          className={cn(
-                            "size-1.5 shrink-0 rounded-full",
-                            verified ? "bg-primary" : "bg-muted-foreground/40",
-                          )}
-                        />
-                        <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">
-                          {verified
-                            ? `已验证 · ${formatStamp(settings.scrape_cookie_javlibrary_at)}`
-                            : "未验证，刮削会被 Cloudflare 拦截"}
-                        </span>
-                        <Button
-                          disabled={busy}
-                          size="xs"
-                          type="button"
-                          variant="outline"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            selectSource("javlibrary");
-                            onVerify();
-                          }}
-                        >
-                          验证
-                        </Button>
-                      </div>
-                    ) : null}
+                    <div className="flex flex-col gap-1.5">
+                      <Label className="text-[11px]" htmlFor="scrape-delay">
+                        请求间隔（毫秒）
+                      </Label>
+                      <Input
+                        id="scrape-delay"
+                        inputMode="numeric"
+                        value={draft.delayMs}
+                        onChange={(event) =>
+                          setDraft((current) => ({
+                            ...current,
+                            delayMs: event.currentTarget.value,
+                          }))
+                        }
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <Label className="text-[11px]" htmlFor="scrape-timeout">
+                        超时（秒）
+                      </Label>
+                      <Input
+                        id="scrape-timeout"
+                        inputMode="numeric"
+                        value={draft.timeoutSecs}
+                        onChange={(event) =>
+                          setDraft((current) => ({
+                            ...current,
+                            timeoutSecs: event.currentTarget.value,
+                          }))
+                        }
+                      />
+                    </div>
                   </div>
-                );
-              })}
-            </RadioGroup>
-          </section>
+                </section>
 
-          <div className="min-w-0 space-y-4">
-            <section className="space-y-3">
-              <div className="space-y-1">
-                <h3 className="text-[13px] font-medium">网络</h3>
-                <p className="text-[11px] text-muted-foreground">
-                  留空则跟随 Windows 系统代理设置。
-                </p>
+                <section className="surface-control flex flex-col gap-3 rounded-xl p-3.5">
+                  <div className="flex flex-col gap-1">
+                    <h3 className="text-sm font-semibold">重置刮削状态</h3>
+                    <p className="text-xs leading-relaxed text-muted-foreground">
+                      清除验证凭证、缓存和浏览器数据。影片记录、封面与视频文件不受影响。
+                    </p>
+                  </div>
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-[11px] text-muted-foreground">
+                      {verified ? "当前已保存验证凭证" : "当前没有保存的验证凭证"}
+                    </span>
+                    <Button
+                      size="xs"
+                      type="button"
+                      variant="outline"
+                      onClick={onRequestReset}
+                    >
+                      重置
+                    </Button>
+                  </div>
+                </section>
+
+                <Separator />
+
+                <section className="flex flex-col gap-2">
+                  <h3 className="text-sm font-semibold">日志</h3>
+                  <div className="surface-control flex items-center gap-2 rounded-xl px-3 py-2.5">
+                    <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                    <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">
+                      {logPath ?? "日志未启用"}
+                    </span>
+                    <Button size="xs" variant="ghost" onClick={onOpenLogFolder}>
+                      打开
+                    </Button>
+                  </div>
+                </section>
               </div>
-              <div className="grid gap-1.5">
-                <Label className="text-[11px]" htmlFor="scrape-proxy">
-                  代理服务器
-                </Label>
-                <Input
-                  id="scrape-proxy"
-                  placeholder="http://127.0.0.1:10878 或 socks5://127.0.0.1:1080"
-                  value={draft.proxy}
-                  onChange={(event) =>
-                    setDraft((current) => ({
-                      ...current,
-                      proxy: event.currentTarget.value,
-                    }))
-                  }
-                />
-              </div>
-            </section>
-
-            <Separator />
-
-            <section className="space-y-3">
-              <h3 className="text-[13px] font-medium">抓取节奏</h3>
-              <div className="grid gap-3">
-                <div className="grid gap-1.5">
-                  <Label className="text-[11px]" htmlFor="scrape-cache">
-                    缓存天数
-                  </Label>
-                  <Input
-                    id="scrape-cache"
-                    inputMode="numeric"
-                    value={draft.cacheDays}
-                    onChange={(event) =>
-                      setDraft((current) => ({
-                        ...current,
-                        cacheDays: event.currentTarget.value,
-                      }))
-                    }
-                  />
-                </div>
-                <div className="grid gap-1.5">
-                  <Label className="text-[11px]" htmlFor="scrape-delay">
-                    请求间隔（毫秒）
-                  </Label>
-                  <Input
-                    id="scrape-delay"
-                    inputMode="numeric"
-                    value={draft.delayMs}
-                    onChange={(event) =>
-                      setDraft((current) => ({
-                        ...current,
-                        delayMs: event.currentTarget.value,
-                      }))
-                    }
-                  />
-                </div>
-                <div className="grid gap-1.5">
-                  <Label className="text-[11px]" htmlFor="scrape-timeout">
-                    超时（秒）
-                  </Label>
-                  <Input
-                    id="scrape-timeout"
-                    inputMode="numeric"
-                    value={draft.timeoutSecs}
-                    onChange={(event) =>
-                      setDraft((current) => ({
-                        ...current,
-                        timeoutSecs: event.currentTarget.value,
-                      }))
-                    }
-                  />
-                </div>
-              </div>
-            </section>
-
-            <Separator />
-
-            <section className="space-y-2">
-              <div className="space-y-1">
-                <h3 className="text-[13px] font-medium">重置刮削状态</h3>
-                <p className="text-[11px] text-muted-foreground">
-                  清除验证凭证、全部来源的元数据缓存，以及应用内浏览器的 cookie
-                  与网页缓存。影片记录、封面与视频文件不受影响。
-                </p>
-              </div>
-              <div className="flex items-center gap-2 rounded-lg border border-border bg-card/50 px-3 py-2">
-                <span className="min-w-0 flex-1 text-[11px] text-muted-foreground">
-                  {verified ? "当前已保存验证凭证" : "当前没有保存的验证凭证"}
-                </span>
-                <Button size="xs" type="button" variant="outline" onClick={onRequestReset}>
-                  重置
-                </Button>
-              </div>
-            </section>
-
-            <Separator />
-
-            <section className="space-y-2">
-              <h3 className="text-[13px] font-medium">日志</h3>
-              <div className="flex items-center gap-2 rounded-lg border border-border bg-card/50 px-3 py-2">
-                <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">
-                  {logPath ?? "日志未启用"}
-                </span>
-                <Button size="xs" variant="ghost" onClick={onOpenLogFolder}>
-                  打开日志文件夹
-                </Button>
-              </div>
-            </section>
+            </div>
           </div>
-        </div>
 
-        <DialogFooter>
-          <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
-            取消
-          </Button>
-          <Button
-            disabled={busy}
-            type="button"
-            onClick={() => {
-              onSave({
-                scrape_source: draft.source,
-                scrape_base_javbus: draft.baseJavbus.trim(),
-                scrape_base_javlibrary: draft.baseJavlibrary.trim(),
-                scrape_proxy: draft.proxy.trim(),
-                scrape_cache_days: number(draft.cacheDays, settings.scrape_cache_days),
-                scrape_delay_ms: number(draft.delayMs, settings.scrape_delay_ms),
-                scrape_timeout_secs: number(
-                  draft.timeoutSecs,
-                  settings.scrape_timeout_secs,
-                ),
-              });
-              onOpenChange(false);
-            }}
-          >
-            <Save className="size-4" aria-hidden />
-            保存设置
-          </Button>
-        </DialogFooter>
+          <DialogFooter className="border-t border-border/60 bg-popover/92 px-6 py-4">
+            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+              取消
+            </Button>
+            <Button
+              disabled={busy}
+              type="button"
+              onClick={() => {
+                onSave({
+                  scrape_source: draft.source,
+                  scrape_base_javbus: draft.baseJavbus.trim(),
+                  scrape_base_javlibrary: draft.baseJavlibrary.trim(),
+                  scrape_proxy: draft.proxy.trim(),
+                  scrape_cache_days: number(draft.cacheDays, settings.scrape_cache_days),
+                  scrape_delay_ms: number(draft.delayMs, settings.scrape_delay_ms),
+                  scrape_timeout_secs: number(
+                    draft.timeoutSecs,
+                    settings.scrape_timeout_secs,
+                  ),
+                });
+                onOpenChange(false);
+              }}
+            >
+              <Save className="size-4" aria-hidden />
+              保存设置
+            </Button>
+          </DialogFooter>
+        </div>
       </DialogContent>
     </Dialog>
   );

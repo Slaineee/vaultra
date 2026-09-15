@@ -4,19 +4,20 @@ import { cn } from "cn"
 import { Slot } from "radix-ui"
 
 const buttonVariants = cva(
-  "inline-flex shrink-0 items-center justify-center gap-2 rounded-md text-sm font-medium whitespace-nowrap transition-all outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+  "inline-flex shrink-0 items-center justify-center gap-2 rounded-md text-sm font-medium whitespace-nowrap transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-200 ease-out outline-none active:translate-y-px active:scale-[0.985] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:translate-y-0 disabled:scale-100 disabled:opacity-45 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground hover:bg-primary/90",
+        default:
+          "bg-primary text-primary-foreground shadow-[0_1px_0_rgb(255_255_255_/_18%)_inset,0_8px_22px_rgb(95_192_221_/_14%)] hover:bg-brand-strong hover:shadow-[0_1px_0_rgb(255_255_255_/_22%)_inset,0_12px_30px_rgb(95_192_221_/_22%)]",
         destructive:
-          "bg-destructive text-white hover:bg-destructive/90 focus-visible:ring-destructive/20 dark:bg-destructive/60 dark:focus-visible:ring-destructive/40",
+          "bg-destructive text-destructive-foreground shadow-[0_8px_22px_rgb(239_125_144_/_14%)] hover:bg-destructive/90 hover:shadow-[0_10px_28px_rgb(239_125_144_/_20%)] focus-visible:ring-destructive/20 dark:bg-destructive/75 dark:focus-visible:ring-destructive/40",
         outline:
-          "border bg-background shadow-xs hover:bg-accent hover:text-accent-foreground dark:border-input dark:bg-input/30 dark:hover:bg-input/50",
+          "border border-border bg-background/55 shadow-[0_1px_0_rgb(255_255_255_/_3%)_inset] hover:border-primary/35 hover:bg-accent/75 hover:text-accent-foreground hover:shadow-[0_8px_24px_rgb(0_0_0_/_18%)]",
         secondary:
-          "bg-secondary text-secondary-foreground hover:bg-secondary/80",
+          "border border-border/60 bg-secondary text-secondary-foreground shadow-[0_1px_0_rgb(255_255_255_/_3%)_inset] hover:border-primary/25 hover:bg-secondary/90 hover:shadow-[0_8px_24px_rgb(0_0_0_/_16%)]",
         ghost:
-          "hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50",
+          "hover:bg-accent/80 hover:text-accent-foreground",
         link: "text-primary underline-offset-4 hover:underline",
       },
       size: {

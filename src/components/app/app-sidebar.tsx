@@ -7,6 +7,7 @@ import {
   Settings2,
   Trash2,
 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   ContextMenu,
@@ -66,12 +67,12 @@ export function AppSidebar({
   };
 
   return (
-    <aside className="glass-navigation flex h-full w-[268px] shrink-0 flex-col border-y-0 border-l-0 border-r">
+    <aside className="glass-navigation flex h-full w-[264px] shrink-0 flex-col border-y-0 border-l-0 border-r">
       <div className="px-3 pt-3">
         <Button
-          className="w-full justify-start gap-2"
+          className="w-full justify-start gap-2 border-primary/20 bg-primary/12 text-foreground hover:bg-primary/18"
           size="sm"
-          variant="secondary"
+          variant="outline"
           onClick={onCreate}
         >
           <FolderPlus className="size-4" aria-hidden />
@@ -92,7 +93,7 @@ export function AppSidebar({
             还没有影片库。指定一个本地文件夹即可开始，Vaultra 不会修改其中的文件。
           </p>
         ) : (
-          <ul className="space-y-1 pb-3">
+          <ul className="flex flex-col gap-1 pb-3">
             {libraries.map((library) => {
               const active = library.id === selectedId;
               const dropTarget =
@@ -133,47 +134,55 @@ export function AppSidebar({
                     dropLibrary(library.id);
                   }}
                   className={cn(
-                    "group/library w-full rounded-lg px-3 py-2 text-left transition-[background-color,border-color,box-shadow] duration-150 focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:outline-none",
+                    "group/library interactive-lift w-full rounded-lg px-2.5 py-2.5 text-left focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:outline-none",
                     active
-                      ? "bg-brand-soft ring-1 ring-primary/35"
-                      : "hover:bg-accent/60",
+                      ? "bg-brand-soft ring-1 ring-primary/35 shadow-[inset_0_1px_0_rgb(255_255_255_/_4%),0_10px_28px_rgb(0_0_0_/_18%)]"
+                      : "hover:bg-accent/65 hover:shadow-[0_8px_22px_rgb(0_0_0_/_14%)]",
                     draggedId === library.id && "opacity-55",
                     dropTarget && "bg-primary/10 ring-1 ring-primary/45",
                   )}
                 >
-                  <span className="flex items-center gap-2">
-                    <GripVertical
-                      className="size-3.5 shrink-0 cursor-grab text-muted-foreground/45 opacity-0 transition-opacity duration-150 group-hover/library:opacity-100 group-focus-visible/library:opacity-100 active:cursor-grabbing"
-                      aria-hidden
-                    />
-                    <LibraryIcon
-                      className={cn(
-                        "size-4 shrink-0",
-                        active ? "text-primary" : "text-muted-foreground",
-                      )}
-                      aria-hidden
-                    />
+                  <span className="flex items-start gap-2.5">
                     <span
                       className={cn(
-                        "min-w-0 flex-1 truncate text-[13px]",
-                        active ? "font-semibold text-foreground" : "font-medium",
-                      )}
-                    >
-                      {library.name}
-                    </span>
-                    <span
-                      className={cn(
-                        "shrink-0 rounded-full px-1.5 py-0.5 text-[10px] leading-none tabular-nums",
+                        "grid size-8 shrink-0 place-items-center rounded-md border transition-colors duration-200",
                         active
-                          ? "bg-primary/20 text-primary"
-                          : "bg-muted text-muted-foreground",
+                          ? "border-primary/35 bg-primary/14 text-primary"
+                          : "border-border/70 bg-background/35 text-muted-foreground group-hover/library:text-foreground",
                       )}
                     >
-                      {library.movie_count}
+                      <LibraryIcon className="size-4" aria-hidden />
                     </span>
-                  </span>
-                  <span className="mt-1 block truncate pl-[26px] text-[11px] text-muted-foreground">
-                    {library.path}
+                    <span className="min-w-0 flex-1">
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span
+                          className={cn(
+                            "min-w-0 flex-1 truncate text-[13px]",
+                            active ? "font-semibold text-foreground" : "font-medium",
+                          )}
+                        >
+                          {library.name}
+                        </span>
+                        <Badge
+                          className="h-5 min-w-6 justify-center border-border/70 bg-background/35 px-1.5 text-[10px] tabular-nums"
+                          variant="outline"
+                        >
+                          {library.movie_count}
+                        </Badge>
+                      </span>
+                      <span className="mt-1 block truncate text-[11px] text-muted-foreground/90">
+                        {library.path}
+                      </span>
+                    </span>
+                    <span
+                      className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground/35 transition-[color,background-color,opacity,transform] duration-200 group-hover/library:bg-background/45 group-hover/library:text-muted-foreground group-hover/library:opacity-100"
+                      title="拖拽排序"
+                    >
+                      <GripVertical
+                        className="size-4 cursor-grab active:cursor-grabbing"
+                        aria-hidden
+                      />
+                    </span>
                   </span>
                 </button>
               );

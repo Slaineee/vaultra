@@ -920,7 +920,7 @@ function App() {
 
           <main className="relative flex min-w-0 flex-1 flex-col">
           {selected ? (
-            <div className="relative min-h-0 flex-1">
+            <div className="relative min-h-0 flex-1 animate-in fade-in-0 duration-200">
               <LibraryHeader
                 ref={headerRef}
                 actorOptions={actorOptions}
@@ -962,7 +962,7 @@ function App() {
               />
 
               <div className="h-full overflow-y-auto" ref={scrollRef}>
-                <div style={{ paddingTop: headerHeight }}>
+                <div style={{ paddingTop: headerHeight + 12 }}>
                   {moviesError ? (
                     <LibraryErrorState
                       message={moviesError}

@@ -66,7 +66,7 @@ export function AppTitleBar() {
 
   return (
     <header
-      className="glass-toolbar relative flex h-9 shrink-0 items-stretch overflow-hidden border-x-0 border-t-0"
+      className="app-titlebar relative flex h-10 shrink-0 items-stretch overflow-hidden border-x-0 border-t-0"
       data-tauri-drag-region
       onDoubleClick={(event) => {
         if (event.target instanceof Element && event.target.closest("button")) {
@@ -80,13 +80,13 @@ export function AppTitleBar() {
         data-tauri-drag-region
       >
         <span
-          className="font-display text-[14px] leading-none font-semibold tracking-tight"
+          className="font-display text-[14px] leading-none font-semibold tracking-[-0.01em]"
           data-tauri-drag-region
         >
           Vaultra
         </span>
         <span
-          className="text-[10px] leading-none text-muted-foreground"
+          className="rounded-sm border border-border/60 bg-background/35 px-1.5 py-0.5 text-[9px] leading-none tabular-nums text-muted-foreground"
           data-tauri-drag-region
         >
           v{__APP_VERSION__}
@@ -96,7 +96,7 @@ export function AppTitleBar() {
       <div className="flex shrink-0 items-stretch">
         <button
           type="button"
-          className="grid w-11 place-items-center text-muted-foreground transition-colors duration-150 hover:bg-white/8 hover:text-foreground focus-visible:bg-white/8 focus-visible:outline-none"
+          className="grid w-11 place-items-center text-muted-foreground transition-[color,background-color,transform] duration-200 ease-out hover:bg-accent/70 hover:text-foreground active:scale-95 focus-visible:bg-accent/70 focus-visible:outline-none"
           aria-label="最小化"
           title="最小化"
           onClick={() => runWindowAction("minimize")}
@@ -105,7 +105,7 @@ export function AppTitleBar() {
         </button>
         <button
           type="button"
-          className="grid w-11 place-items-center text-muted-foreground transition-colors duration-150 hover:bg-white/8 hover:text-foreground focus-visible:bg-white/8 focus-visible:outline-none"
+          className="grid w-11 place-items-center text-muted-foreground transition-[color,background-color,transform] duration-200 ease-out hover:bg-accent/70 hover:text-foreground active:scale-95 focus-visible:bg-accent/70 focus-visible:outline-none"
           aria-label={maximized ? "还原" : "最大化"}
           title={maximized ? "还原" : "最大化"}
           onClick={() => runWindowAction("maximize")}
@@ -119,8 +119,8 @@ export function AppTitleBar() {
         <button
           type="button"
           className={cn(
-            "grid w-11 place-items-center text-muted-foreground transition-colors duration-150",
-            "hover:bg-[#c42b1c] hover:text-white focus-visible:bg-[#c42b1c] focus-visible:text-white focus-visible:outline-none",
+            "grid w-11 place-items-center text-muted-foreground transition-[color,background-color,transform] duration-200 ease-out",
+            "hover:bg-destructive hover:text-destructive-foreground focus-visible:bg-destructive focus-visible:text-destructive-foreground focus-visible:outline-none active:scale-95",
           )}
           aria-label="关闭"
           title="关闭"

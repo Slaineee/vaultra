@@ -42,6 +42,22 @@
 - **便携版（免安装）**：`npm run tauri build -- --no-bundle` 产出 `src-tauri/target/release/vaultra.exe`，连同 `使用说明.txt` 打包为 `dist-portable/Vaultra-0.4.0-portable.zip`（`dist-portable/` 已加入 .gitignore）。数据默认落在 exe 同级 `data\`，整包可拷贝/U 盘运行。当前版本号 0.4.0（package.json / Cargo.toml / tauri.conf.json 三处保持一致）。
 - 实机冒烟结果（release 便携版）：启动日志写入正常、`mica backdrop requested ok=true`（本机 Win11 生效）、`db self test: sqlite ok, schema_version=3`。
 
+### 第十一轮：UI/UX 视觉重构（2026-09-16，v0.6.6）
+
+用户基于 `1440x900` 实机截图指出：新建影片库弹窗向下错位、背景被过度影响；设置里的 JavLibrary 未验证状态被截断；侧栏拖拽手柄尺寸和位置失衡；标题栏与主体背景割裂；大量组件缺少 hover/press/focus 反馈，可读性和动效不足。
+
+本轮按 `design-taste-frontend`、`impeccable`、`redesign-existing-projects` 与 `shadcn` 技能做保留信息架构的整体视觉重构：
+
+1. **Dialog 稳定居中**：不再依赖 `top-50%/translate-y--50%`，改为独立 fixed positioner + grid 居中；弹窗在 1440x900 下稳定居中，浮层只承担焦点隔离，不再因为定位 transform 把内容推到窗口下半部。
+2. **设置重排**：保留横向双栏，来源卡改为紧凑响应式卡片；JavLibrary 状态独立成完整状态区，展示“Cloudflare 验证 / 验证说明 / 验证按钮”，不再使用会截断的 `truncate`。
+3. **标题栏融合**：自定义标题栏改为透明承接 `.app-foundation`，只保留极细分隔线，移除独立 glass-toolbar 色块；窗口按钮补齐 hover/press/focus。
+4. **侧栏行重做**：库图标进入 32px 方形容器，影片数使用 Badge，拖拽手柄移到右侧独立 28px 命中区并始终可见，选中态使用冰蓝柔和底和细微阴影。
+5. **动效与状态统一**：Button / Input / Textarea / Toggle / Radio / Select / Menu item 增加 150-220ms hover、press、focus、disabled 状态；封面卡 hover 上浮、封面轻微放大、边框和阴影出现；列表行增加悬浮层级；弹窗、Sheet、库标题与批量选择条使用进入/退出动效。
+6. **对比度和层级**：提高正文与次要文字对比度，统一冷色表面 token、阴影、圆角和玻璃层级；内容面仍保持近实心，不牺牲可读性。
+7. **工具栏 1440x900 适配**：首行操作组改为可收缩、可换行布局，解决搜索、扫描、添加视频、刮削在 1440px 宽度下被右侧裁切；封面墙与工具栏要求的最少 12px 间距显式补齐。
+
+验证：`npm run build` 通过；浏览器 demo 在 1440x900 视口检查主页、设置、新建影片库、侧栏与工具栏。未新增业务依赖。
+
 ### 第十轮：标题栏、库管理与刮削失败策略（2026-09-16，v0.6.6）
 
 本轮按用户实机反馈集中处理六组问题：

@@ -66,7 +66,7 @@ export function CoverCard({
 
   const card = (
     <div
-      className="relative"
+      className="group/card relative animate-in fade-in-0 duration-300 transition-transform ease-out hover:-translate-y-1"
       onPointerEnter={() => setOverlayVisible(true)}
       onPointerLeave={() => setOverlayVisible(false)}
       onFocusCapture={() => setOverlayVisible(true)}
@@ -74,16 +74,20 @@ export function CoverCard({
     >
       <div
         className={cn(
-          "relative w-full overflow-hidden rounded-lg border bg-muted/50",
+          "relative w-full overflow-hidden rounded-lg border bg-muted/50 transition-[border-color,box-shadow] duration-200 ease-out",
           spec.aspectClass,
           checked
-            ? "border-primary ring-2 ring-primary/60"
+            ? "border-primary ring-2 ring-primary/60 shadow-[0_16px_38px_rgb(0_0_0_/_32%),0_0_0_1px_rgb(95_192_221_/_18%)]"
             : selected
-              ? "border-primary/70 ring-1 ring-primary/50"
-              : "border-border",
+              ? "border-primary/70 ring-1 ring-primary/50 shadow-[0_16px_38px_rgb(0_0_0_/_32%)]"
+              : "border-border group-hover/card:border-primary/40 group-hover/card:shadow-[0_18px_44px_rgb(0_0_0_/_38%),0_0_0_1px_rgb(95_192_221_/_10%)]",
         )}
       >
-        <CoverImage path={cover} code={movie.code} />
+        <CoverImage
+          className="transition-transform duration-300 ease-out group-hover/card:scale-[1.025]"
+          path={cover}
+          code={movie.code}
+        />
 
         <button
           type="button"
@@ -113,8 +117,10 @@ export function CoverCard({
         {!selectionMode ? (
           <div
             className={cn(
-              "pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between gap-2 bg-gradient-to-t from-black/85 via-black/35 to-transparent p-2 transition-opacity duration-150",
-              overlayVisible ? "opacity-100" : "opacity-0",
+              "pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between gap-2 bg-gradient-to-t from-black/90 via-black/38 to-transparent p-2 transition-[opacity,transform] duration-200 ease-out",
+              overlayVisible
+                ? "translate-y-0 opacity-100"
+                : "translate-y-1 opacity-0",
             )}
           >
             <span className="truncate text-[11px] text-white/85">
@@ -138,10 +144,16 @@ export function CoverCard({
       </div>
 
       <div className="mt-2 flex h-[34px] flex-col gap-0.5">
-        <p className="truncate text-[13px] leading-[18px] font-medium" title={title}>
+        <p
+          className="truncate text-[13px] leading-[18px] font-semibold text-foreground/95"
+          title={title}
+        >
           {title}
         </p>
-        <p className="truncate text-[11px] leading-[16px] text-muted-foreground" title={meta}>
+        <p
+          className="truncate text-[11px] leading-[16px] text-muted-foreground/90"
+          title={meta}
+        >
           {meta}
         </p>
       </div>

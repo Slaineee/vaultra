@@ -138,12 +138,12 @@ export function MovieList({
           const row = (
             <div
               className={cn(
-                "flex items-center gap-3 rounded-lg border bg-card py-2 pr-2 pl-3 transition-colors duration-150",
+                "group/row flex animate-in items-center gap-3 rounded-lg border bg-card/92 py-2 pr-2 pl-3 shadow-[inset_0_1px_0_rgb(255_255_255_/_2%)] transition-[background-color,border-color,box-shadow] duration-200 ease-out fade-in-0",
                 checked
-                  ? "border-primary ring-1 ring-primary/50"
+                  ? "border-primary ring-1 ring-primary/50 shadow-[0_12px_28px_rgb(0_0_0_/_24%)]"
                   : movie.id === selectedId
-                    ? "border-primary/60 ring-1 ring-primary/40"
-                    : "border-border hover:bg-accent/50",
+                    ? "border-primary/60 ring-1 ring-primary/40 shadow-[0_12px_28px_rgb(0_0_0_/_24%)]"
+                    : "border-border hover:border-primary/25 hover:bg-accent/50 hover:shadow-[0_10px_26px_rgb(0_0_0_/_20%)]",
               )}
             >
               {selectionMode ? (
@@ -174,7 +174,11 @@ export function MovieList({
                   className="relative shrink-0 overflow-hidden rounded-md border border-border bg-muted/50"
                   style={{ width: thumbWidth, height: thumbHeight }}
                 >
-                  <CoverImage path={coverPathFor(movie, mode)} code={movie.code} />
+                  <CoverImage
+                    className="transition-transform duration-300 ease-out group-hover/row:scale-[1.04]"
+                    path={coverPathFor(movie, mode)}
+                    code={movie.code}
+                  />
                 </span>
                 <span className="min-w-0">
                   <span className="truncate text-sm font-medium">
