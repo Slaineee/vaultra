@@ -308,6 +308,36 @@ PowerShell/.NET 自动使用系统代理，所以命令行能抓到 javbus，而
 
 修复：`src/lib/api.ts` 全部改为 camelCase 键（`libraryId`/`movieId`/`sourcePath`/`onlyMissing`/`releaseDate`/`myRating`），并在 `call()` 的 catch 里把 IPC 层失败写入 `log_frontend`，消除"命令没执行、日志空白"的盲区。教训：M1 的"已完成"此前只靠构建与单测，第一次真点界面才暴露。
 
+### 代码审查修复（2026-09-16，v0.6.5）
+
+本轮按 review-agent 的只读审查结论修掉了 P0/P1/P2，全部改动都有回归用例或编译验证：
+
+**P0 封面被误删（数据丢失）**：`scrape_one` 在"命中已有封面 → 不下载 → 旧封面文件被判为待替换"时调用
+`remove_cover_files`，把 `data/covers` 里的封面和缩略图删掉，而数据库仍指向它们。现在只有**真正产出了新文件**
+才删除旧文件（`replaced_cover_file`），并且"槽位需要下载"改成看**文件是否存在**而不是只看数据库列——封面文件被
+外部删掉后，下一次刮削会重新下载，不再永远显示占位图。回归用例：`keeps_an_existing_cover_when_the_scrape_produced_none`、
+`detects_empty_and_dead_cover_slots`。
+
+**P1 主线程被扫描/封面任务卡住**：`scan_library`、`add_video_files`、`set_movie_cover`、`delete_movies`、
+`read_cover_data_url`、`update_movie_meta` 全部改成 `async` 命令 + `tauri::async_runtime::spawn_blocking`，
+重活不再占用主线程；扫描时对**未改动的文件跳过 ffprobe**（用 size + mtime 判定）。
+
+**P1 SQLite 并发写**：`migrate` 里开启 WAL + `synchronous = NORMAL`，每次连接都设 `busy_timeout(5s)` 与
+`foreign_keys`；`open_app` 每个进程只跑一次 schema 迁移（之前每条命令都重跑一遍 DDL）。批量刮削与界面保存元数据
+同时写库时不再直接 `database is locked`。
+
+**P2 事务与一致性**：导入按文件一个事务（探测在事务外）、`update_movie_meta` 与 `apply_scraped_metadata` 整体
+一个事务；`delete_movies` 改成**先删数据库行、成功后再删封面文件**，任何一部失败会汇总报错而不是留下"行在、图没了"；
+`import_scan` 现在按路径复用已入库影片（改过番号再扫描不会产生没有文件的幽灵影片），并在整库扫描后清理
+`files` 中**磁盘上确实不存在**的行（扫描为空时不动，避免移动硬盘没挂载就清库）。
+
+**P2 其它**：`list_scrape_targets_by_ids` 改成分批 `IN (...)`（原来每部一次查询）；播放改用
+`tauri-plugin-opener` 的 `open_path`（原来 `cmd /C start` 会被文件名里的 `&` 打断，甚至拼出额外命令）；
+启动日志里的代理地址去掉凭据；搜索下推到 SQLite（`LIKE` + 转义通配符，前端 160ms 防抖），影片库全量列表只用于
+筛选下拉；前端补了"最新请求才准写状态"的守卫（切库/切详情不再显示上一次的数据）。
+
+仍未做：没有分页与 FTS5（10k 量级下 SQLite `LIKE` 足够快，先不动架构）；`image` 解码像素上限未改。
+
 ## 用户纠正
 
 - Debug 构建不是最终交付软件。最终交付应该是 release 构建和 NSIS 安装包。

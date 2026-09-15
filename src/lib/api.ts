@@ -62,8 +62,9 @@ export const api = {
   addLibrary: (name: string, path: string) =>
     call<number>("add_library", { name, path }),
 
-  listMovies: (libraryId: number | null) =>
-    call<MovieSummary[]>("list_movies", { libraryId }),
+  /** \`search\` filters in SQLite; null means "the whole library". */
+  listMovies: (libraryId: number | null, search?: string) =>
+    call<MovieSummary[]>("list_movies", { libraryId, search: search ?? null }),
   getMovie: (movieId: number) => call<MovieDetail>("get_movie", { movieId }),
   getMovieFiles: (movieId: number) =>
     call<MovieFile[]>("get_movie_files", { movieId }),

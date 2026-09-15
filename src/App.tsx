@@ -17,6 +17,7 @@ import { SettingsDialog } from "@/components/app/settings-dialog";
 import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { useDragDrop } from "@/hooks/use-drag-drop";
 import { useElementHeight } from "@/hooks/use-element-height";
 import { useLibraries } from "@/hooks/use-libraries";
@@ -107,7 +108,6 @@ function App() {
     refresh: refreshLibraries,
     create: createLibrary,
   } = useLibraries();
-  const { movies, loading: moviesLoading, refresh: refreshMovies } = useMovies(selectedId);
   const { settings, update: updateSetting, reload: reloadSettings } = useUiSettings();
   const { progress, setProgress, clear: clearProgress } = useScanProgress();
   const {
@@ -117,6 +117,17 @@ function App() {
 
   const [dbReady, setDbReady] = useState(false);
   const [query, setQuery] = useState("");
+
+  // The search box stays responsive while the query itself is debounced: the
+  // match runs in SQLite, and the untouched library list keeps feeding the
+  // filter dropdowns below.
+  const debouncedQuery = useDebouncedValue(query, 160);
+  const {
+    movies,
+    libraryMovies,
+    loading: moviesLoading,
+    refresh: refreshMovies,
+  } = useMovies(selectedId, debouncedQuery);
   const [group, setGroup] = useState<GroupFilter>({ kind: "all", value: null });
   const [selectedMovieId, setSelectedMovieId] = useState<number | null>(null);
   const [detail, setDetail] = useState<MovieDetail | null>(null);
@@ -178,44 +189,42 @@ function App() {
       if (previous.size === 0) {
         return previous;
       }
-      const alive = new Set(movies.map((movie) => movie.id));
+      const alive = new Set(libraryMovies.map((movie) => movie.id));
       const next = new Set([...previous].filter((id) => alive.has(id)));
       return next.size === previous.size ? previous : next;
     });
-  }, [movies]);
+  }, [libraryMovies]);
 
+  // Filter options come from the untouched library, not from the search hits.
   const seriesOptions = useMemo(
-    () => uniqueValues(movies.map((movie) => movie.series)),
-    [movies],
+    () => uniqueValues(libraryMovies.map((movie) => movie.series)),
+    [libraryMovies],
   );
   const studioOptions = useMemo(
-    () => uniqueValues(movies.map((movie) => movie.studio)),
-    [movies],
+    () => uniqueValues(libraryMovies.map((movie) => movie.studio)),
+    [libraryMovies],
   );
   const makerOptions = useMemo(
-    () => uniqueValues(movies.map((movie) => movie.maker)),
-    [movies],
+    () => uniqueValues(libraryMovies.map((movie) => movie.maker)),
+    [libraryMovies],
   );
   const actorOptions = useMemo(
     () =>
       uniqueValues(
-        movies.flatMap((movie) =>
+        libraryMovies.flatMap((movie) =>
           (movie.actors ?? "")
             .split(/[,，、]/)
             .map((name) => name.trim())
             .filter(Boolean),
         ),
       ),
-    [movies],
+    [libraryMovies],
   );
 
   const visibleMovies = useMemo(() => {
-    const needle = query.trim().toLowerCase();
+    // movies already carries the SQL search result; only the group filter and
+    // the sort are left for the webview.
     const filtered = movies.filter((movie) => {
-      const matchesQuery =
-        !needle ||
-        movie.code.toLowerCase().includes(needle) ||
-        (movie.title ?? "").toLowerCase().includes(needle);
       const matchesGroup = (() => {
         if (group.kind === "all") {
           return true;
@@ -234,7 +243,7 @@ function App() {
               : movie.studio;
         return field === group.value;
       })();
-      return matchesQuery && matchesGroup;
+      return matchesGroup;
     });
 
     const sorted = [...filtered];
@@ -254,23 +263,38 @@ function App() {
       sorted.sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? ""));
     }
     return sorted;
-  }, [movies, query, group, settings.sort_key]);
+  }, [movies, group, settings.sort_key]);
+
+  /** Bumped whenever an in-flight detail load has to be ignored. */
+  const detailRequestRef = useRef(0);
 
   const loadDetail = useCallback(async (movieId: number) => {
+    // Only the newest request may write state: opening movie B right after A
+    // used to let A's slower answer overwrite B and show the wrong movie.
+    const request = detailRequestRef.current + 1;
+    detailRequestRef.current = request;
     setDetailLoading(true);
     try {
       const [movie, movieFiles] = await Promise.all([
         api.getMovie(movieId),
         api.getMovieFiles(movieId),
       ]);
+      if (detailRequestRef.current !== request) {
+        return;
+      }
       setDetail(movie);
       setFiles(movieFiles);
     } catch (error) {
+      if (detailRequestRef.current !== request) {
+        return;
+      }
       toast.error(`读取影片详情失败：${error}`);
       setDetail(null);
       setFiles([]);
     } finally {
-      setDetailLoading(false);
+      if (detailRequestRef.current === request) {
+        setDetailLoading(false);
+      }
     }
   }, []);
 
@@ -465,7 +489,7 @@ function App() {
 
   const pendingScrapeCount = useMemo(
     () =>
-      movies.filter(
+      libraryMovies.filter(
         (movie) =>
           !movie.scraped_at ||
           Boolean(movie.scrape_error) ||
@@ -473,7 +497,7 @@ function App() {
           !movie.cover_portrait ||
           !movie.cover_landscape,
       ).length,
-    [movies],
+    [libraryMovies],
   );
 
   /** Open the browser-check window for a source that sits behind Cloudflare. */
@@ -718,17 +742,20 @@ function App() {
     try {
       const deleted = await api.deleteMovies([...removedIds]);
       if (selectedMovieId !== null && removedIds.has(selectedMovieId)) {
+        // Drop a detail answer that is still in flight for the deleted movie.
+        detailRequestRef.current += 1;
         setSelectedMovieId(null);
         setDetail(null);
         setFiles([]);
       }
       setSelectedIds((previous) => new Set([...previous].filter((id) => !removedIds.has(id))));
-      setDeleteTargets(null);
       toast.success(`已删除 ${deleted} 部影片；视频文件未改动`);
-      await Promise.all([refreshMovies(), refreshLibraries()]);
     } catch (error) {
       toast.error(`删除失败：${error}`);
     } finally {
+      // A partial delete has to show up in the wall and the counts as well.
+      setDeleteTargets(null);
+      await Promise.all([refreshMovies(), refreshLibraries()]);
       setBusyAction(null);
     }
   }, [deleteTargets, refreshLibraries, refreshMovies, selectedMovieId]);
@@ -818,13 +845,13 @@ function App() {
                 seriesOptions={seriesOptions}
                 settings={settings}
                 studioOptions={studioOptions}
-                totalCount={movies.length}
+                totalCount={libraryMovies.length}
               />
 
               <div className="h-full overflow-y-auto" ref={scrollRef}>
                 <div style={{ paddingTop: headerHeight }}>
                   {visibleMovies.length === 0 && !moviesLoading ? (
-                    movies.length === 0 ? (
+                    libraryMovies.length === 0 ? (
                       <EmptyLibraryState
                         libraryName={selected.name}
                         onManualPath={() => setManualDialogOpen(true)}

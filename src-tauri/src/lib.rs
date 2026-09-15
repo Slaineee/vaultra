@@ -86,6 +86,68 @@ fn remove_cover_files(cover_path: &str) -> usize {
     removed
 }
 
+/// Stored cover path, or None when the slot is empty.
+fn stored_cover_path(value: &Option<String>) -> Option<String> {
+    value
+        .as_deref()
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .map(str::to_string)
+}
+
+/// True when the slot points at a file that is not on disk any more.
+fn dead_cover_path(value: &Option<String>) -> bool {
+    match stored_cover_path(value) {
+        Some(path) => !Path::new(&path).exists(),
+        None => false,
+    }
+}
+
+/// A slot needs a download when it is empty or its file disappeared.
+fn cover_slot_needs_download(value: &Option<String>) -> bool {
+    match stored_cover_path(value) {
+        Some(path) => !Path::new(&path).exists(),
+        None => true,
+    }
+}
+
+/// The previous cover file a successful scrape has to delete.
+///
+/// Only a slot that produced a *different* file may lose its old one: a scrape
+/// that found the cover already filled, or that failed to download a
+/// replacement, must never delete the file the database still points at.
+fn replaced_cover_file<'a>(
+    previous: Option<&'a str>,
+    produced: Option<&'a str>,
+) -> Option<&'a str> {
+    match (previous, produced) {
+        (Some(previous), Some(produced)) if previous != produced => Some(previous),
+        _ => None,
+    }
+}
+
+/// Proxy setting for the startup log, without the credentials it may carry.
+fn masked_proxy(proxy: &str) -> String {
+    let trimmed = proxy.trim();
+    if trimmed.is_empty() {
+        return "system".to_string();
+    }
+    let Some((scheme, rest)) = trimmed.split_once("://") else {
+        return trimmed.to_string();
+    };
+    match rest.rsplit_once('@') {
+        Some((credentials, host)) => {
+            let user = credentials.split(':').next().unwrap_or_default();
+            if user.is_empty() {
+                format!("{scheme}://***@{host}")
+            } else {
+                format!("{scheme}://{user}:***@{host}")
+            }
+        }
+        None => trimmed.to_string(),
+    }
+}
+
 /// Minimal base64 encoder: the inline cover fallback needs one data URL and
 /// the crate graph stays free of an extra dependency for sixteen lines.
 fn base64_encode(bytes: &[u8]) -> String {
@@ -242,8 +304,24 @@ fn list_libraries() -> Result<Vec<store::Library>, String> {
     store::list_libraries(&conn)
 }
 
+/// Scanning walks the folder tree, spawns ffprobe for changed files and writes
+/// to SQLite, so it runs on the blocking pool: as a synchronous command it would
+/// freeze the window for the whole walk.
 #[tauri::command]
-fn scan_library(app: tauri::AppHandle, library_id: i64) -> Result<store::ImportStats, String> {
+async fn scan_library(
+    app: tauri::AppHandle,
+    library_id: i64,
+) -> Result<store::ImportStats, String> {
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || scan_library_blocking(&handle, library_id))
+        .await
+        .map_err(|error| format!("扫描任务异常结束：{error}"))?
+}
+
+fn scan_library_blocking(
+    app: &tauri::AppHandle,
+    library_id: i64,
+) -> Result<store::ImportStats, String> {
     let conn = store::open_app()?;
     let library = store::get_library(&conn, library_id)?;
     logger::info(&format!(
@@ -260,6 +338,8 @@ fn scan_library(app: tauri::AppHandle, library_id: i64) -> Result<store::ImportS
     );
     let files = scanner::scan_directory(&library.path)?;
     let total = files.len();
+    let seen: std::collections::HashSet<String> =
+        files.iter().map(|file| file.path.clone()).collect();
     let _ = app.emit(
         "scan-progress",
         ScanProgress {
@@ -279,6 +359,20 @@ fn scan_library(app: tauri::AppHandle, library_id: i64) -> Result<store::ImportS
                 },
             );
         })?;
+
+    // A full walk is the one place that knows which paths disappeared;
+    // prune_missing_files only drops rows whose file is really gone and does
+    // nothing at all when the walk found no files (unmounted drive).
+    match store::prune_missing_files(&conn, library_id, &seen) {
+        Ok(0) => {}
+        Ok(removed) => logger::info(&format!(
+            "scan pruned missing files library={library_id} removed={removed}"
+        )),
+        Err(error) => logger::warn(&format!(
+            "scan could not prune missing files library={library_id}: {error}"
+        )),
+    }
+
     let _ = app.emit(
         "scan-progress",
         ScanProgress {
@@ -295,7 +389,19 @@ fn scan_library(app: tauri::AppHandle, library_id: i64) -> Result<store::ImportS
 }
 
 #[tauri::command]
-fn add_video_files(library_id: i64, paths: Vec<String>) -> Result<store::ImportStats, String> {
+async fn add_video_files(
+    library_id: i64,
+    paths: Vec<String>,
+) -> Result<store::ImportStats, String> {
+    tauri::async_runtime::spawn_blocking(move || add_video_files_blocking(library_id, &paths))
+        .await
+        .map_err(|error| format!("添加视频任务异常结束：{error}"))?
+}
+
+fn add_video_files_blocking(
+    library_id: i64,
+    paths: &[String],
+) -> Result<store::ImportStats, String> {
     let conn = store::open_app()?;
     logger::info(&format!(
         "add_video_files library={library_id} count={} first={:?}",
@@ -315,9 +421,12 @@ fn add_video_files(library_id: i64, paths: Vec<String>) -> Result<store::ImportS
 }
 
 #[tauri::command]
-fn list_movies(library_id: Option<i64>) -> Result<Vec<store::MovieSummary>, String> {
+fn list_movies(
+    library_id: Option<i64>,
+    search: Option<String>,
+) -> Result<Vec<store::MovieSummary>, String> {
     let conn = store::open_app()?;
-    store::list_movies(&conn, library_id)
+    store::list_movies(&conn, library_id, search.as_deref())
 }
 
 #[tauri::command]
@@ -339,8 +448,8 @@ fn get_movie(movie_id: i64) -> Result<store::MovieDetail, String> {
 }
 
 #[tauri::command]
-fn open_movie(movie_id: i64) -> Result<String, String> {
-    player::open_movie(movie_id)
+fn open_movie(app: tauri::AppHandle, movie_id: i64) -> Result<String, String> {
+    player::open_movie(&app, movie_id)
 }
 
 /// Reveal the movie's primary file in the system file browser.
@@ -399,38 +508,76 @@ fn open_cover_file(app: tauri::AppHandle, movie_id: i64, kind: String) -> Result
 /// Remove movies from the library: database rows, scraped metadata and the
 /// cover images in `data/covers`. Video files are never touched.
 #[tauri::command]
-fn delete_movies(movie_ids: Vec<i64>) -> Result<usize, String> {
+async fn delete_movies(movie_ids: Vec<i64>) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || delete_movies_blocking(&movie_ids))
+        .await
+        .map_err(|error| format!("删除影片任务异常结束：{error}"))?
+}
+
+fn delete_movies_blocking(movie_ids: &[i64]) -> Result<usize, String> {
     let conn = store::open_app()?;
     let mut deleted = 0usize;
+    let mut failures: Vec<String> = Vec::new();
 
     for movie_id in movie_ids {
-        let Ok(movie) = store::get_movie(&conn, movie_id) else {
+        let Ok(movie) = store::get_movie(&conn, *movie_id) else {
             continue;
         };
-        let mut covers_removed = 0usize;
-        for cover in [
-            movie.cover_portrait.as_deref(),
-            movie.cover_landscape.as_deref(),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            covers_removed += remove_cover_files(cover);
-        }
 
-        if let Some(code) = store::delete_movie(&conn, movie_id)? {
-            logger::info(&format!(
-                "movie deleted id={movie_id} code={code} covers_removed={covers_removed}"
-            ));
-            deleted += 1;
+        // The row goes first and the cover files only after it is gone: an error
+        // while deleting can therefore never leave a live movie pointing at
+        // images that were already removed from the disk.
+        match store::delete_movie(&conn, *movie_id) {
+            Ok(Some(code)) => {
+                let mut covers_removed = 0usize;
+                for cover in [
+                    movie.cover_portrait.as_deref(),
+                    movie.cover_landscape.as_deref(),
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    covers_removed += remove_cover_files(cover);
+                }
+                logger::info(&format!(
+                    "movie deleted id={movie_id} code={code} covers_removed={covers_removed}"
+                ));
+                deleted += 1;
+            }
+            Ok(None) => {}
+            Err(error) => {
+                logger::error(&format!("movie delete failed id={movie_id}: {error}"));
+                failures.push(format!("{movie_id}: {error}"));
+            }
         }
     }
 
+    if !failures.is_empty() {
+        return Err(format!(
+            "已删除 {deleted} 部，{} 部未删除：{}",
+            failures.len(),
+            failures.join("；")
+        ));
+    }
     Ok(deleted)
 }
 
 #[tauri::command]
-fn set_movie_cover(
+async fn set_movie_cover(
+    movie_id: i64,
+    kind: String,
+    source_path: Option<String>,
+) -> Result<Option<String>, String> {
+    // Copying the file and rebuilding the wall thumbnail decodes a full image,
+    // so this belongs on the blocking pool rather than the main thread.
+    tauri::async_runtime::spawn_blocking(move || {
+        set_movie_cover_blocking(movie_id, kind, source_path)
+    })
+    .await
+    .map_err(|error| format!("封面写入任务异常结束：{error}"))?
+}
+
+fn set_movie_cover_blocking(
     movie_id: i64,
     kind: String,
     source_path: Option<String>,
@@ -468,6 +615,9 @@ fn set_movie_cover(
         .map(|value| value.to_ascii_lowercase())
         .filter(|value| matches!(value.as_str(), "jpg" | "jpeg" | "png" | "webp" | "bmp"))
         .ok_or_else(|| "封面只支持 jpg / jpeg / png / webp / bmp 图片".to_string())?;
+    // The wall would have to decode this file, so refuse an oversized upload
+    // before it is copied into the library.
+    media::check_cover_size(source)?;
 
     let covers_dir = store::app_data_dir()?.join("covers");
     std::fs::create_dir_all(&covers_dir).map_err(|error| error.to_string())?;
@@ -515,7 +665,13 @@ fn set_movie_cover(
 /// The path is validated against `data/covers`, so it can never be used to
 /// read arbitrary files.
 #[tauri::command]
-fn read_cover_data_url(app: tauri::AppHandle, path: String) -> Result<String, String> {
+async fn read_cover_data_url(app: tauri::AppHandle, path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || read_cover_data_url_blocking(&app, path))
+        .await
+        .map_err(|error| format!("读取封面任务异常结束：{error}"))?
+}
+
+fn read_cover_data_url_blocking(app: &tauri::AppHandle, path: String) -> Result<String, String> {
     let covers_dir = store::app_data_dir()?.join("covers");
     let covers_root = fs::canonicalize(&covers_dir).map_err(|error| error.to_string())?;
     let resolved = fs::canonicalize(&path).map_err(|error| format!("找不到封面文件：{error}"))?;
@@ -538,7 +694,42 @@ fn read_cover_data_url(app: tauri::AppHandle, path: String) -> Result<String, St
 }
 
 #[tauri::command]
-fn update_movie_meta(
+async fn update_movie_meta(
+    movie_id: i64,
+    title: Option<String>,
+    code: Option<String>,
+    description: Option<String>,
+    category: Option<String>,
+    series: Option<String>,
+    studio: Option<String>,
+    release_date: Option<String>,
+    duration: Option<i64>,
+    director: Option<String>,
+    maker: Option<String>,
+    actors: Option<String>,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        update_movie_meta_blocking(
+            movie_id,
+            title,
+            code,
+            description,
+            category,
+            series,
+            studio,
+            release_date,
+            duration,
+            director,
+            maker,
+            actors,
+        )
+    })
+    .await
+    .map_err(|error| format!("保存影片信息任务异常结束：{error}"))?
+}
+
+#[allow(clippy::too_many_arguments)]
+fn update_movie_meta_blocking(
     movie_id: i64,
     title: Option<String>,
     code: Option<String>,
@@ -722,13 +913,27 @@ async fn scrape_one(
     let (previous, missing) = {
         let conn = store::open_app().map_err(ScrapeFailure::plain)?;
         let movie = store::get_movie(&conn, movie_id)?;
-        let blank =
-            |value: &Option<String>| value.as_deref().map(str::trim).unwrap_or("").is_empty();
+
+        // A path whose file disappeared is cleared first: the storage policy
+        // below only fills empty slots, so a dead pointer would otherwise block
+        // the replacement that is about to be downloaded.
+        for (kind, value) in [
+            (store::CoverKind::Landscape, &movie.cover_landscape),
+            (store::CoverKind::Portrait, &movie.cover_portrait),
+        ] {
+            if dead_cover_path(value) {
+                store::set_movie_cover(&conn, movie_id, kind, None)?;
+            }
+        }
+
         (
-            (movie.cover_landscape.clone(), movie.cover_portrait.clone()),
             (
-                blank(&movie.cover_landscape) || force,
-                blank(&movie.cover_portrait) || force,
+                stored_cover_path(&movie.cover_landscape),
+                stored_cover_path(&movie.cover_portrait),
+            ),
+            (
+                cover_slot_needs_download(&movie.cover_landscape) || force,
+                cover_slot_needs_download(&movie.cover_portrait) || force,
             ),
         )
     };
@@ -781,15 +986,15 @@ async fn scrape_one(
             portrait.as_deref(),
             force,
         )?;
-        // Replacing a cover must not leave the previous file behind.
+        // Replacing a cover must not leave the previous file behind - but a
+        // scrape that produced no new file (the slot was already filled, or the
+        // download failed) has to keep what is on disk.
         for (old, new) in [
             (previous.0.as_deref(), landscape.as_deref()),
             (previous.1.as_deref(), portrait.as_deref()),
         ] {
-            if let Some(old_path) = old {
-                if new != Some(old_path) {
-                    remove_cover_files(old_path);
-                }
+            if let Some(old_path) = replaced_cover_file(old, new) {
+                remove_cover_files(old_path);
             }
         }
         logger::info(&format!(
@@ -1366,11 +1571,7 @@ pub fn run() {
                                     settings.scrape_source,
                                     settings.scrape_base_javbus,
                                     settings.scrape_base_javlibrary,
-                                    if settings.scrape_proxy.trim().is_empty() {
-                                        "system".to_string()
-                                    } else {
-                                        settings.scrape_proxy.clone()
-                                    },
+                                    masked_proxy(&settings.scrape_proxy),
                                     settings.scrape_cache_days,
                                     settings.scrape_delay_ms,
                                     settings.scrape_timeout_secs
@@ -1544,6 +1745,78 @@ mod tests {
         assert_eq!(
             verification_url("https://www.javlibrary.com/", 1789305000),
             "https://www.javlibrary.com/cn/?vaultra_verify=1789305000"
+        );
+    }
+
+    #[test]
+    fn keeps_an_existing_cover_when_the_scrape_produced_none() {
+        // Regression: a non-force scrape of a movie that already had covers ran
+        // the replacement cleanup with "no new file" and deleted the images the
+        // database still pointed at.
+        assert_eq!(
+            replaced_cover_file(Some(r"F:\data\covers\a_landscape.jpg"), None),
+            None
+        );
+        assert_eq!(
+            replaced_cover_file(None, Some(r"F:\data\covers\a_landscape.jpg")),
+            None
+        );
+        assert_eq!(
+            replaced_cover_file(
+                Some(r"F:\data\covers\a_landscape.jpg"),
+                Some(r"F:\data\covers\a_landscape.jpg")
+            ),
+            None
+        );
+        assert_eq!(
+            replaced_cover_file(
+                Some(r"F:\data\covers\a_landscape.jpg"),
+                Some(r"F:\data\covers\a_landscape.png")
+            ),
+            Some(r"F:\data\covers\a_landscape.jpg")
+        );
+    }
+
+    #[test]
+    fn detects_empty_and_dead_cover_slots() {
+        let empty = None;
+        assert!(!dead_cover_path(&empty));
+        assert!(cover_slot_needs_download(&empty));
+
+        let blank = Some("   ".to_string());
+        assert!(!dead_cover_path(&blank));
+        assert!(cover_slot_needs_download(&blank));
+
+        let missing = Some(r"F:\definitely\missing\cover.jpg".to_string());
+        assert!(dead_cover_path(&missing));
+        assert!(cover_slot_needs_download(&missing));
+
+        let dir = std::env::temp_dir().join(format!("vaultra-cover-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("cover.jpg");
+        std::fs::write(&file, b"image").unwrap();
+        let present = Some(file.to_string_lossy().to_string());
+        assert!(!dead_cover_path(&present));
+        assert!(!cover_slot_needs_download(&present));
+        assert_eq!(stored_cover_path(&present), present);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn masks_proxy_credentials_for_the_log() {
+        assert_eq!(masked_proxy(""), "system");
+        assert_eq!(masked_proxy("   "), "system");
+        assert_eq!(
+            masked_proxy("  http://user:secret@127.0.0.1:8080  "),
+            "http://user:***@127.0.0.1:8080"
+        );
+        assert_eq!(
+            masked_proxy("http://127.0.0.1:8080"),
+            "http://127.0.0.1:8080"
+        );
+        assert_eq!(
+            masked_proxy("socks5://user:secret@127.0.0.1:1080"),
+            "socks5://user:***@127.0.0.1:1080"
         );
     }
 }

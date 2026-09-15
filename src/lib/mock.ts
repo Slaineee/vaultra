@@ -225,8 +225,21 @@ export async function invokeMock<T>(command: string, args: MockArgs): Promise<T>
         }));
       case "add_library":
         return 1;
-      case "list_movies":
-        return scopedMovies(args?.libraryId as number | null);
+      case "list_movies": {
+        const scoped = scopedMovies(args?.libraryId as number | null);
+        const search = String(args?.search ?? "")
+          .trim()
+          .toLowerCase();
+        if (!search) {
+          return scoped;
+        }
+        // Mirrors the backend filter: code or title, case-insensitive.
+        return scoped.filter(
+          (movie) =>
+            movie.code.toLowerCase().includes(search) ||
+            (movie.title ?? "").toLowerCase().includes(search),
+        );
+      }
       case "get_movie": {
         const movie = movies.find((entry) => entry.id === args?.movieId);
         if (!movie) {

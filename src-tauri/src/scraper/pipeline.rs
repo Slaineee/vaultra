@@ -206,6 +206,13 @@ pub async fn download_cover(
     let path = covers_dir.join(format!("{stem}.{extension}"));
     fs::write(&path, &bytes).map_err(|error| format!("写入封面失败：{error}"))?;
 
+    // A source that answers with an absurd image must not end up in the
+    // library: the thumbnail is best effort, this check is not.
+    if let Err(error) = media::check_cover_size(&path) {
+        let _ = fs::remove_file(&path);
+        return Err(error);
+    }
+
     let path_text = path
         .to_str()
         .ok_or_else(|| "封面路径不是有效文本".to_string())?

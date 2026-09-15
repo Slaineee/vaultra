@@ -1,7 +1,10 @@
-use rusqlite::{params, Connection, OptionalExtension, Result};
+use rusqlite::{params, params_from_iter, Connection, OptionalExtension, Result};
 use serde::Serialize;
+use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::Duration;
 
 use crate::media;
 use crate::scanner::ScannedFile;
@@ -152,8 +155,42 @@ CREATE INDEX IF NOT EXISTS idx_unmatched_files_library_id ON unmatched_files(lib
 
 const SCHEMA_VERSION: i64 = 5;
 
-pub fn migrate(conn: &Connection) -> Result<()> {
+/// SQLite caps how many variables a single statement may carry; the selection
+/// query batches well below that limit.
+const SQL_PARAMETER_CHUNK: usize = 400;
+
+/// Pragmas that are scoped to one connection and therefore have to be applied
+/// again on every open: "foreign_keys" resets per connection, and the busy
+/// timeout is what turns a second writer into a short wait instead of an
+/// immediate "database is locked".
+fn configure_connection(conn: &Connection) -> Result<()> {
+    conn.busy_timeout(Duration::from_secs(5))?;
     conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+    Ok(())
+}
+
+/// Bring one database up to SCHEMA_VERSION.
+///
+/// WAL matters here because several commands can write at the same time (a
+/// batch scrape runs on the async runtime while the UI saves metadata): with the
+/// default rollback journal a writer blocks readers, and a second writer fails
+/// outright. The journal mode lives in the database file, so this is a one-time
+/// switch and a no-op afterwards.
+pub fn migrate(conn: &Connection) -> Result<()> {
+    configure_connection(conn)?;
+    match conn.query_row("PRAGMA journal_mode = WAL", [], |row| {
+        row.get::<_, String>(0)
+    }) {
+        Ok(mode) if mode.eq_ignore_ascii_case("wal") => {
+            conn.execute_batch("PRAGMA synchronous = NORMAL;")?;
+        }
+        // In-memory databases keep their own journal mode.
+        Ok(mode) if mode.eq_ignore_ascii_case("memory") => {}
+        Ok(mode) => crate::logger::warn(&format!(
+            "sqlite journal mode is {mode}, not wal; concurrent writes may fail"
+        )),
+        Err(error) => crate::logger::warn(&format!("enabling sqlite wal failed: {error}")),
+    }
     let previous: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     conn.execute_batch(SCHEMA)?;
     if previous < 2 {
@@ -449,11 +486,30 @@ pub fn database_path() -> std::result::Result<PathBuf, String> {
     Ok(app_data_dir()?.join("vaultra.db"))
 }
 
+/// Data directory whose schema was already migrated by this process.
+///
+/// Every command opens its own connection, and re-running the schema batch plus
+/// the WAL switch for each of them is pure overhead once the first call
+/// succeeded.
+static MIGRATED_DATA_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+
 pub fn open_app() -> std::result::Result<Connection, String> {
     let data_dir = app_data_dir()?;
     fs::create_dir_all(&data_dir).map_err(|error| error.to_string())?;
     let conn = Connection::open(database_path()?).map_err(|error| error.to_string())?;
-    migrate(&conn).map_err(|error| error.to_string())?;
+
+    let migrated = MIGRATED_DATA_DIR
+        .lock()
+        .map(|guard| guard.as_deref() == Some(data_dir.as_path()))
+        .unwrap_or(false);
+    if migrated {
+        configure_connection(&conn).map_err(|error| error.to_string())?;
+    } else {
+        migrate(&conn).map_err(|error| error.to_string())?;
+        if let Ok(mut guard) = MIGRATED_DATA_DIR.lock() {
+            *guard = Some(data_dir);
+        }
+    }
     Ok(conn)
 }
 
@@ -546,26 +602,56 @@ where
     };
 
     for (index, file) in files.iter().enumerate() {
+        // A path that is already indexed keeps the movie it belongs to: an
+        // edited code (or a parser change) must not create a second, file-less
+        // movie while the existing one silently keeps the file.
+        let existing = existing_file(conn, &file.path)?;
+
         if let Some(code) = file.code.as_ref() {
             stats.matched += 1;
-            let (movie_id, created) = ensure_movie(conn, &code.code)?;
+            let (movie_id, created) = match existing.as_ref() {
+                Some(found) => (found.movie_id, false),
+                None => ensure_movie(conn, &code.code)?,
+            };
             if created {
                 stats.movies_created += 1;
             }
 
-            let media_info = if probe_media {
+            // Probing spawns ffprobe, so it runs before the transaction and only
+            // for a file that actually changed; an unchanged file keeps the
+            // media info that is already stored.
+            let unchanged = existing
+                .as_ref()
+                .is_some_and(|found| found.is_unchanged(file));
+            let media_info = if probe_media && !unchanged {
                 media::probe_file(&file.path).ok()
             } else {
                 None
             };
 
-            let inserted = insert_file(conn, library_id, movie_id, file, media_info.as_ref())?;
+            // One transaction per file: the statements that belong together
+            // commit together, and an import no longer performs a separate
+            // fsync for each of them.
+            let tx = conn
+                .unchecked_transaction()
+                .map_err(|error| error.to_string())?;
+            let inserted = insert_file(&tx, library_id, movie_id, file, media_info.as_ref())?;
+            tx.commit().map_err(|error| error.to_string())?;
             if inserted {
                 stats.files_inserted += 1;
             }
         } else {
             stats.unmatched += 1;
-            insert_unmatched_file(conn, library_id, file)?;
+            let tx = conn
+                .unchecked_transaction()
+                .map_err(|error| error.to_string())?;
+            // The name no longer yields a code, so the row stops being a match.
+            if existing.is_some() {
+                tx.execute("DELETE FROM files WHERE path = ?1", [file.path.as_str()])
+                    .map_err(|error| error.to_string())?;
+            }
+            insert_unmatched_file(&tx, library_id, file)?;
+            tx.commit().map_err(|error| error.to_string())?;
         }
 
         on_progress(index + 1, files.len());
@@ -574,52 +660,148 @@ where
     Ok(stats)
 }
 
+/// The index row an already-imported path points at.
+struct IndexedFile {
+    movie_id: i64,
+    size: Option<i64>,
+    mtime: Option<String>,
+}
+
+impl IndexedFile {
+    /// Same size and timestamp: the file did not change, so probing it again
+    /// would spawn ffprobe for nothing.
+    fn is_unchanged(&self, file: &ScannedFile) -> bool {
+        self.size == Some(file.size as i64)
+            && self.mtime.as_deref() == file.modified.map(|value| value.to_string()).as_deref()
+    }
+}
+
+fn existing_file(
+    conn: &Connection,
+    path: &str,
+) -> std::result::Result<Option<IndexedFile>, String> {
+    conn.query_row(
+        "SELECT movie_id, size, mtime FROM files WHERE path = ?1",
+        [path],
+        |row| {
+            Ok(IndexedFile {
+                movie_id: row.get(0)?,
+                size: row.get(1)?,
+                mtime: row.get(2)?,
+            })
+        },
+    )
+    .optional()
+    .map_err(|error| error.to_string())
+}
+
+/// Drop index rows whose file is gone from the disk.
+///
+/// Only the scanned library is considered, and only paths that are actually
+/// missing: a file that was added by hand from outside the library folder still
+/// exists, so a later scan of that folder must not drop it. The caller skips
+/// this when the walk found nothing, which keeps an unplugged or unmounted
+/// drive from emptying the library.
+pub fn prune_missing_files(
+    conn: &Connection,
+    library_id: i64,
+    seen: &HashSet<String>,
+) -> std::result::Result<usize, String> {
+    if seen.is_empty() {
+        return Ok(0);
+    }
+    let paths = {
+        let mut statement = conn
+            .prepare("SELECT path FROM files WHERE library_id = ?1")
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map([library_id], |row| row.get::<_, String>(0))
+            .map_err(|error| error.to_string())?;
+        rows.collect::<Result<Vec<_>>>()
+            .map_err(|error| error.to_string())?
+    };
+
+    let gone: Vec<String> = paths
+        .into_iter()
+        .filter(|path| !seen.contains(path) && !Path::new(path).exists())
+        .collect();
+    if gone.is_empty() {
+        return Ok(0);
+    }
+
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|error| error.to_string())?;
+    let mut removed = 0usize;
+    for path in &gone {
+        removed += tx
+            .execute("DELETE FROM files WHERE path = ?1", [path.as_str()])
+            .map_err(|error| error.to_string())?;
+    }
+    tx.commit().map_err(|error| error.to_string())?;
+    Ok(removed)
+}
+
+/// Escape LIKE wildcards in user input so that searching for "50%" does not
+/// turn into "match everything".
+fn escape_like(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for character in value.chars() {
+        if matches!(character, '!' | '%' | '_') {
+            escaped.push('!');
+        }
+        escaped.push(character);
+    }
+    escaped
+}
+
 pub fn list_movies(
     conn: &Connection,
     library_id: Option<i64>,
+    search: Option<&str>,
 ) -> std::result::Result<Vec<MovieSummary>, String> {
-    query_movies(conn, library_id)
+    query_movies(conn, library_id, search)
 }
 
+/// Movie summaries for one library, optionally filtered by a code/title search.
+///
+/// The match runs in SQLite instead of the webview: the wall only receives the
+/// hits, and typing does not sort the whole library in JavaScript.
 fn query_movies(
     conn: &Connection,
     library_id: Option<i64>,
+    search: Option<&str>,
 ) -> std::result::Result<Vec<MovieSummary>, String> {
-    let mut conditions = Vec::new();
-    if library_id.is_some() {
-        conditions.push(
-            "EXISTS (SELECT 1 FROM files f2 WHERE f2.movie_id = m.id AND f2.library_id = ?1)",
-        );
-    }
-    let where_clause = if conditions.is_empty() {
-        String::new()
-    } else {
-        format!("WHERE {}", conditions.join(" AND "))
-    };
-    let sql = format!(
-        "SELECT m.id, m.code, m.title, m.duration,
-                m.cover_portrait, m.cover_landscape,
-                m.created_at, s.name, st.name, m.maker,
-                m.scraped_at, m.scrape_error, COUNT(f.id),
-                (SELECT GROUP_CONCAT(a.name, ', ')
-                   FROM movie_actors ma
-                   JOIN actors a ON a.id = ma.actor_id
-                  WHERE ma.movie_id = m.id)
-         FROM movies m
-         LEFT JOIN series s ON s.id = m.series_id
-         LEFT JOIN studios st ON st.id = m.studio_id
-         LEFT JOIN files f ON f.movie_id = m.id
-         {where_clause}
-         GROUP BY m.id
-         ORDER BY m.created_at DESC, m.id DESC"
-    );
-    let mut statement = conn.prepare(&sql).map_err(|error| error.to_string())?;
-    let rows = match library_id {
-        Some(id) => statement.query_map([id], map_movie_summary),
-        None => statement.query_map([], map_movie_summary),
-    }
-    .map_err(|error| error.to_string())?;
-    let movies = rows
+    let pattern = search
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|value| format!("%{}%", escape_like(value)));
+    let mut statement = conn
+        .prepare(
+            "SELECT m.id, m.code, m.title, m.duration,
+                    m.cover_portrait, m.cover_landscape,
+                    m.created_at, s.name, st.name, m.maker,
+                    m.scraped_at, m.scrape_error,
+                    (SELECT COUNT(*) FROM files f WHERE f.movie_id = m.id),
+                    (SELECT GROUP_CONCAT(a.name, ', ')
+                       FROM movie_actors ma
+                       JOIN actors a ON a.id = ma.actor_id
+                      WHERE ma.movie_id = m.id)
+             FROM movies m
+             LEFT JOIN series s ON s.id = m.series_id
+             LEFT JOIN studios st ON st.id = m.studio_id
+             WHERE (?1 IS NULL OR EXISTS (
+                        SELECT 1 FROM files scope
+                         WHERE scope.movie_id = m.id AND scope.library_id = ?1))
+               AND (?2 IS NULL
+                    OR m.code LIKE ?2 ESCAPE '!'
+                    OR IFNULL(m.title, '') LIKE ?2 ESCAPE '!')
+             ORDER BY m.created_at DESC, m.id DESC",
+        )
+        .map_err(|error| error.to_string())?;
+    let movies = statement
+        .query_map(params![library_id, pattern], map_movie_summary)
+        .map_err(|error| error.to_string())?
         .collect::<Result<Vec<_>>>()
         .map_err(|error| error.to_string())?;
     Ok(movies)
@@ -823,12 +1005,18 @@ pub fn update_movie_meta(
         return Err(format!("找不到影片：{movie_id}"));
     }
 
+    // Every statement below belongs to one edit: it either lands completely or
+    // not at all, instead of leaving half-filled metadata behind on an error.
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|error| error.to_string())?;
+
     if let Some(raw_code) = code {
         let next_code = raw_code.trim();
         if next_code.is_empty() {
             return Err("番号不能为空".to_string());
         }
-        let taken: Option<i64> = conn
+        let taken: Option<i64> = tx
             .query_row(
                 "SELECT id FROM movies WHERE code = ?1 AND id <> ?2",
                 params![next_code, movie_id],
@@ -839,39 +1027,40 @@ pub fn update_movie_meta(
         if taken.is_some() {
             return Err(format!("番号 {next_code} 已被其他影片占用"));
         }
-        conn.execute(
+        tx.execute(
             "UPDATE movies SET code = ?2 WHERE id = ?1",
             params![movie_id, next_code],
         )
         .map_err(|error| error.to_string())?;
     }
 
-    apply_optional_text(conn, movie_id, "title", title)?;
-    apply_optional_text(conn, movie_id, "description", description)?;
-    apply_optional_text(conn, movie_id, "release_date", release_date)?;
-    apply_optional_text(conn, movie_id, "director", director)?;
-    apply_optional_text(conn, movie_id, "maker", maker)?;
+    apply_optional_text(&tx, movie_id, "title", title)?;
+    apply_optional_text(&tx, movie_id, "description", description)?;
+    apply_optional_text(&tx, movie_id, "release_date", release_date)?;
+    apply_optional_text(&tx, movie_id, "director", director)?;
+    apply_optional_text(&tx, movie_id, "maker", maker)?;
 
     if let Some(raw_series) = series {
-        let series_id = upsert_named(conn, "series", raw_series)?;
-        set_movie_fk(conn, movie_id, "series_id", series_id)?;
+        let series_id = upsert_named(&tx, "series", raw_series)?;
+        set_movie_fk(&tx, movie_id, "series_id", series_id)?;
     }
     if let Some(raw_studio) = studio {
-        let studio_id = upsert_named(conn, "studios", raw_studio)?;
-        set_movie_fk(conn, movie_id, "studio_id", studio_id)?;
+        let studio_id = upsert_named(&tx, "studios", raw_studio)?;
+        set_movie_fk(&tx, movie_id, "studio_id", studio_id)?;
     }
     if let Some(raw_category) = category {
-        set_movie_category(conn, movie_id, raw_category)?;
+        set_movie_category(&tx, movie_id, raw_category)?;
     }
     if let Some(raw_actors) = actors {
-        set_movie_actors(conn, movie_id, raw_actors)?;
+        set_movie_actors(&tx, movie_id, raw_actors)?;
     }
 
-    conn.execute(
+    tx.execute(
         "UPDATE movies SET duration = ?2 WHERE id = ?1",
         params![movie_id, duration],
     )
     .map_err(|error| error.to_string())?;
+    tx.commit().map_err(|error| error.to_string())?;
     Ok(())
 }
 
@@ -1307,24 +1496,43 @@ pub fn list_scrape_targets_by_ids(
     conn: &Connection,
     movie_ids: &[i64],
 ) -> std::result::Result<Vec<ScrapeTarget>, String> {
+    if movie_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut found: HashMap<i64, ScrapeTarget> = HashMap::new();
+    // One query per batch instead of one query per id: a batch selection can be
+    // thousands of movies long, and N round trips are measurable.
+    for chunk in movie_ids.chunks(SQL_PARAMETER_CHUNK) {
+        let placeholders = std::iter::repeat("?")
+            .take(chunk.len())
+            .collect::<Vec<_>>()
+            .join(",");
+        let sql = format!(
+            "SELECT id, code, scraped_at, scrape_error FROM movies WHERE id IN ({placeholders})"
+        );
+        let mut statement = conn.prepare(&sql).map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map(params_from_iter(chunk.iter()), |row| {
+                Ok(ScrapeTarget {
+                    id: row.get(0)?,
+                    code: row.get(1)?,
+                    scraped_at: row.get(2)?,
+                    scrape_error: row.get(3)?,
+                })
+            })
+            .map_err(|error| error.to_string())?;
+        for target in rows {
+            let target = target.map_err(|error| error.to_string())?;
+            found.insert(target.id, target);
+        }
+    }
+
+    // Keep the caller's order - the batch loop reports progress in it - and skip
+    // ids that no longer exist.
     let mut targets = Vec::new();
     for movie_id in movie_ids {
-        let target = conn
-            .query_row(
-                "SELECT id, code, scraped_at, scrape_error FROM movies WHERE id = ?1",
-                [movie_id],
-                |row| {
-                    Ok(ScrapeTarget {
-                        id: row.get(0)?,
-                        code: row.get(1)?,
-                        scraped_at: row.get(2)?,
-                        scrape_error: row.get(3)?,
-                    })
-                },
-            )
-            .optional()
-            .map_err(|error| error.to_string())?;
-        if let Some(target) = target {
+        if let Some(target) = found.remove(movie_id) {
             targets.push(target);
         }
     }
@@ -1516,11 +1724,16 @@ pub fn apply_scraped_metadata(
         return Err(format!("找不到影片：{movie_id}"));
     }
 
+    // Scraped metadata lands as one transaction: a failure halfway through
+    // must not leave a movie with half of the new fields applied.
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|error| error.to_string())?;
     let mut summary = ApplySummary::default();
 
     // The code is the user's identity for the file: never rewrite it here.
     fill_text_column(
-        conn,
+        &tx,
         movie_id,
         "title",
         meta.title,
@@ -1529,7 +1742,7 @@ pub fn apply_scraped_metadata(
         &mut summary,
     )?;
     fill_text_column(
-        conn,
+        &tx,
         movie_id,
         "release_date",
         meta.release_date,
@@ -1538,7 +1751,7 @@ pub fn apply_scraped_metadata(
         &mut summary,
     )?;
     fill_text_column(
-        conn,
+        &tx,
         movie_id,
         "director",
         meta.director,
@@ -1547,7 +1760,7 @@ pub fn apply_scraped_metadata(
         &mut summary,
     )?;
     fill_text_column(
-        conn,
+        &tx,
         movie_id,
         "maker",
         meta.maker,
@@ -1556,7 +1769,7 @@ pub fn apply_scraped_metadata(
         &mut summary,
     )?;
     fill_number_column(
-        conn,
+        &tx,
         movie_id,
         "duration",
         meta.duration_secs,
@@ -1565,7 +1778,7 @@ pub fn apply_scraped_metadata(
         &mut summary,
     )?;
     fill_named_fk(
-        conn,
+        &tx,
         movie_id,
         "studio_id",
         "studios",
@@ -1575,7 +1788,7 @@ pub fn apply_scraped_metadata(
         &mut summary,
     )?;
     fill_named_fk(
-        conn,
+        &tx,
         movie_id,
         "series_id",
         "series",
@@ -1586,7 +1799,7 @@ pub fn apply_scraped_metadata(
     )?;
 
     summary.tags = fill_relation(
-        conn,
+        &tx,
         movie_id,
         "movie_tags",
         "tag_id",
@@ -1597,7 +1810,7 @@ pub fn apply_scraped_metadata(
         &mut summary,
     )?;
     summary.actors = fill_relation(
-        conn,
+        &tx,
         movie_id,
         "movie_actors",
         "actor_id",
@@ -1615,7 +1828,7 @@ pub fn apply_scraped_metadata(
         let Some(cover) = cover.filter(|value| !value.trim().is_empty()) else {
             continue;
         };
-        let needs_cover: i64 = conn
+        let needs_cover: i64 = tx
             .query_row(
                 &format!(
                     "SELECT CASE WHEN ?2 = 1 OR {column} IS NULL OR {column} = '' THEN 1 ELSE 0 END
@@ -1627,20 +1840,21 @@ pub fn apply_scraped_metadata(
             )
             .map_err(|error| error.to_string())?;
         if needs_cover == 1 {
-            set_movie_cover(conn, movie_id, kind, Some(cover))?;
+            set_movie_cover(&tx, movie_id, kind, Some(cover))?;
             summary.filled.push(label.to_string());
         } else {
             summary.skipped.push(format!("{label}·已有内容"));
         }
     }
 
-    conn.execute(
+    tx.execute(
         "UPDATE movies
             SET source = ?2, scraped_at = CURRENT_TIMESTAMP, scrape_error = NULL
           WHERE id = ?1",
         params![movie_id, meta.source],
     )
     .map_err(|error| error.to_string())?;
+    tx.commit().map_err(|error| error.to_string())?;
 
     Ok(summary)
 }
@@ -1699,9 +1913,9 @@ fn insert_file(
                 file.path,
                 file.size as i64,
                 file.modified.map(|value| value.to_string()),
-                media_info
-                    .and_then(|info| info.video_codec.as_deref())
-                    .unwrap_or(""),
+                // NULL (not an empty string) so a rescan that skipped the
+                // probe keeps the codec that is already stored.
+                media_info.and_then(|info| info.video_codec.as_deref()),
                 media_info
                     .and_then(|info| info.width)
                     .map(|value| value as i64),
@@ -1820,7 +2034,7 @@ mod tests {
                         ),
                         Err(error) => println!("import FAILED: {error}"),
                     }
-                    let movies = list_movies(&conn, Some(library.id)).unwrap();
+                    let movies = list_movies(&conn, Some(library.id), None).unwrap();
                     println!("movies_in_library={}", movies.len());
                 }
             }
@@ -1892,7 +2106,7 @@ mod tests {
         assert_eq!(stats.movies_created, 1);
         assert_eq!(stats.files_inserted, 1);
 
-        let movies = list_movies(&conn, None).unwrap();
+        let movies = list_movies(&conn, None, None).unwrap();
         assert_eq!(movies.len(), 1);
         assert_eq!(movies[0].code, "ABC-123");
         assert_eq!(movies[0].file_count, 1);
@@ -1982,7 +2196,7 @@ mod tests {
         assert_eq!(scoped.total_movies, 1);
         assert_eq!(scoped.total_files, 1);
 
-        let scoped_movies = list_movies(&conn, Some(library_id)).unwrap();
+        let scoped_movies = list_movies(&conn, Some(library_id), None).unwrap();
         assert_eq!(scoped_movies.len(), 1);
         assert_eq!(scoped_movies[0].code, "ABC-123");
     }
@@ -2036,7 +2250,7 @@ mod tests {
         assert!(!column_exists(&conn, "movies", "favorite").unwrap());
         assert!(!column_exists(&conn, "movies", "watched_at").unwrap());
 
-        let movies = list_movies(&conn, None).unwrap();
+        let movies = list_movies(&conn, None, None).unwrap();
         assert_eq!(movies.len(), 1);
         assert_eq!(
             movies[0].cover_landscape.as_deref(),
@@ -2130,7 +2344,7 @@ mod tests {
         )
         .unwrap();
 
-        let summary = &list_movies(&conn, None).unwrap()[0];
+        let summary = &list_movies(&conn, None, None).unwrap()[0];
         assert_eq!(
             summary.cover_portrait.as_deref(),
             Some("covers/abc-123_portrait.jpg")
@@ -2142,7 +2356,10 @@ mod tests {
         assert!(!summary.created_at.is_empty());
 
         set_movie_cover(&conn, movie_id, CoverKind::Portrait, None).unwrap();
-        assert_eq!(list_movies(&conn, None).unwrap()[0].cover_portrait, None);
+        assert_eq!(
+            list_movies(&conn, None, None).unwrap()[0].cover_portrait,
+            None
+        );
         assert!(set_movie_cover(&conn, 999, CoverKind::Portrait, None).is_err());
         assert!(CoverKind::parse("square").is_err());
     }
@@ -2248,7 +2465,7 @@ mod tests {
         .is_err());
 
         // Summaries expose the values the cover wall filters on.
-        let summary = list_movies(&conn, None)
+        let summary = list_movies(&conn, None, None)
             .unwrap()
             .into_iter()
             .find(|movie| movie.id == movie_id)
@@ -2289,7 +2506,7 @@ mod tests {
 
         let deleted = delete_movie(&conn, movie_id).unwrap();
         assert_eq!(deleted.as_deref(), Some("ABC-123"));
-        assert!(list_movies(&conn, None).unwrap().is_empty());
+        assert!(list_movies(&conn, None, None).unwrap().is_empty());
         let tags: i64 = conn
             .query_row("SELECT COUNT(*) FROM movie_tags", [], |row| row.get(0))
             .unwrap();
@@ -2396,5 +2613,148 @@ mod tests {
             .collect::<Result<Vec<_>>>()
             .unwrap();
         assert_eq!(keys, vec!["window_height", "window_width"]);
+    }
+
+    #[test]
+    fn searches_movies_by_code_and_title() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        let (first, _) = ensure_movie(&conn, "ABC-123").unwrap();
+        let (second, _) = ensure_movie(&conn, "DEF-456").unwrap();
+        conn.execute(
+            "UPDATE movies SET title = '海边的第七天' WHERE id = ?1",
+            [second],
+        )
+        .unwrap();
+
+        let by_code = list_movies(&conn, None, Some("abc")).unwrap();
+        assert_eq!(by_code.len(), 1);
+        assert_eq!(by_code[0].id, first);
+
+        let by_title = list_movies(&conn, None, Some("第七天")).unwrap();
+        assert_eq!(by_title.len(), 1);
+        assert_eq!(by_title[0].id, second);
+
+        // LIKE wildcards in the user input are data, not syntax.
+        assert!(list_movies(&conn, None, Some("%")).unwrap().is_empty());
+        assert!(list_movies(&conn, None, Some("_")).unwrap().is_empty());
+        // Whitespace only means "no filter".
+        assert_eq!(list_movies(&conn, None, Some("   ")).unwrap().len(), 2);
+        assert_eq!(list_movies(&conn, None, None).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn keeps_a_file_with_its_movie_after_a_code_edit() {
+        use crate::scanner::VideoCode;
+
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        let library_id = add_library(&conn, "Main", r"E:\Movies").unwrap();
+        let scanned = |path: &str| ScannedFile {
+            path: path.to_string(),
+            file_name: "ABC-123.mp4".to_string(),
+            size: 1,
+            modified: None,
+            code: Some(VideoCode {
+                code: "ABC-123".to_string(),
+                confidence: 1.0,
+                part: None,
+            }),
+        };
+
+        let first = import_scan(
+            &conn,
+            library_id,
+            &[scanned(r"E:\Movies\ABC-123.mp4")],
+            false,
+        )
+        .unwrap();
+        assert_eq!(first.movies_created, 1);
+
+        // The user fixes the code by hand, then the folder is scanned again.
+        let movie_id = list_movies(&conn, None, None).unwrap()[0].id;
+        update_movie_meta(
+            &conn,
+            movie_id,
+            None,
+            Some("ABC-999"),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+
+        let second = import_scan(
+            &conn,
+            library_id,
+            &[scanned(r"E:\Movies\ABC-123.mp4")],
+            false,
+        )
+        .unwrap();
+        assert_eq!(second.movies_created, 0, "no file-less duplicate movie");
+
+        let movies = list_movies(&conn, None, None).unwrap();
+        assert_eq!(movies.len(), 1);
+        assert_eq!(movies[0].id, movie_id);
+        assert_eq!(movies[0].code, "ABC-999", "the hand-edited code survives");
+        assert_eq!(movies[0].file_count, 1, "the file stays with its movie");
+    }
+
+    #[test]
+    fn prunes_only_files_that_are_missing_from_disk() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        let library_id = add_library(&conn, "Main", r"E:\Movies").unwrap();
+
+        let dir = std::env::temp_dir().join(format!("vaultra-prune-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let present = dir.join("ABC-123.mp4");
+        let outside = dir.join("outside.mp4");
+        fs::write(&present, b"video").unwrap();
+        fs::write(&outside, b"video").unwrap();
+        let present_text = present.to_string_lossy().to_string();
+        let outside_text = outside.to_string_lossy().to_string();
+        let gone_text = dir.join("gone.mp4").to_string_lossy().to_string();
+
+        let (movie_id, _) = ensure_movie(&conn, "ABC-123").unwrap();
+        conn.execute(
+            "INSERT INTO files (movie_id, library_id, path, size) VALUES
+                (?1, ?2, ?3, 1), (?1, ?2, ?4, 1), (?1, ?2, ?5, 1)",
+            params![movie_id, library_id, present_text, outside_text, gone_text],
+        )
+        .unwrap();
+
+        // The walk only knows about the present file. The hand-added file lives
+        // outside that folder but still exists, so it must survive; only the
+        // path whose file is gone is dropped.
+        let seen = HashSet::from([present_text.clone()]);
+        assert_eq!(prune_missing_files(&conn, library_id, &seen).unwrap(), 1);
+
+        let mut statement = conn
+            .prepare("SELECT path FROM files ORDER BY path")
+            .unwrap();
+        let remaining = statement
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .collect::<Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(remaining.len(), 2);
+        assert!(remaining.contains(&present_text));
+        assert!(remaining.contains(&outside_text));
+        assert!(!remaining.contains(&gone_text));
+
+        // An empty walk (unplugged drive) prunes nothing.
+        assert_eq!(
+            prune_missing_files(&conn, library_id, &HashSet::new()).unwrap(),
+            0
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
