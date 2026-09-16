@@ -194,11 +194,11 @@ export function SettingsDialog({
                           />
                         </div>
 
-                        <p className="mt-3 min-h-10 text-xs leading-relaxed text-muted-foreground">
+                        <p className="mt-3 min-h-6 text-xs leading-relaxed text-muted-foreground">
                           {source.hint}
                         </p>
 
-                        <div className="mt-auto pt-4">
+                        <div className="mt-auto pt-3">
                           <Separator />
 
                           {source.value === "javlibrary" ? (

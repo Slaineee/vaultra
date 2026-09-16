@@ -309,13 +309,14 @@ export function AppSidebar({
                   style={transform ? { transform } : undefined}
                   className={cn(
                     "group/library w-full touch-none rounded-lg px-2.5 py-2.5 text-left transition-[transform,background-color,border-color,box-shadow,opacity] duration-200 ease-out focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:outline-none",
-                    active
-                      ? "bg-primary/12 shadow-[inset_0_1px_0_rgb(255_255_255_/_5%)] hover:bg-primary/16"
-                      : "hover:bg-accent/55",
+                    !lifted &&
+                      (active
+                        ? "bg-primary/12 shadow-[inset_0_1px_0_rgb(255_255_255_/_5%)] hover:bg-primary/16"
+                        : "hover:bg-accent/55"),
                     dragging &&
-                      "relative z-10 cursor-grabbing select-none bg-surface-raised shadow-[inset_0_1px_0_rgb(255_255_255_/_7%)] transition-none",
+                      "relative z-10 cursor-grabbing select-none bg-popover text-foreground shadow-[inset_0_1px_0_rgb(255_255_255_/_7%),inset_0_0_0_1px_rgb(95_192_221_/_22%)] transition-none",
                     settling &&
-                      "relative z-10 bg-surface-raised shadow-[inset_0_1px_0_rgb(255_255_255_/_5%)]",
+                      "relative z-10 bg-popover text-foreground shadow-[inset_0_1px_0_rgb(255_255_255_/_5%),inset_0_0_0_1px_rgb(95_192_221_/_14%)]",
                     lifted && "opacity-100",
                   )}
                 >

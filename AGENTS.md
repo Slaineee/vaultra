@@ -116,7 +116,9 @@ line in `MEMORY.md`.
   WebView2/Tauri, an internal HTML drag can enter the native file-drop channel
   and trigger the full-window "add video files" overlay instead of reordering.
   Keep pointer sorting state local to `app-sidebar.tsx` and keep
-  `Alt + ArrowUp/ArrowDown` as the keyboard equivalent.
+  `Alt + ArrowUp/ArrowDown` as the keyboard equivalent. The lifted row must stay
+  opaque, keep the same 12px radius, and use a subtle inset accent edge. Do not
+  scale it or add a black outer shadow.
 - Show an immersive title and search area when a library is selected.
 - Provide three library-ingest actions in the main library view: scan folder,
   drag and drop video files, and add a video file path manually.
