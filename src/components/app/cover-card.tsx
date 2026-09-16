@@ -66,7 +66,7 @@ export function CoverCard({
 
   const card = (
     <div
-      className="group/card relative animate-in fade-in-0 duration-300 transition-transform ease-out hover:-translate-y-1"
+      className="group/card relative transition-transform ease-out hover:-translate-y-1"
       onPointerEnter={() => setOverlayVisible(true)}
       onPointerLeave={() => setOverlayVisible(false)}
       onFocusCapture={() => setOverlayVisible(true)}

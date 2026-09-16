@@ -892,6 +892,27 @@ fn enable_window_backdrop(_window: tauri::Window) -> Result<bool, String> {
     Ok(false)
 }
 
+/// Reveal the main window only after React has loaded the first library and
+/// the stored UI settings, so users never see the default grid flip into the
+/// saved view while the native frame is already visible.
+#[tauri::command]
+fn show_main_window(window: tauri::Window) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("only the main window can be revealed".to_string());
+    }
+    if window.is_visible().unwrap_or(false) {
+        return Ok(());
+    }
+    window
+        .show()
+        .map_err(|error| format!("show main window failed: {error}"))?;
+    window
+        .set_focus()
+        .map_err(|error| format!("focus main window failed: {error}"))?;
+    logger::info("main window shown after frontend ready");
+    Ok(())
+}
+
 #[tauri::command]
 fn db_self_test() -> Result<String, String> {
     match store::self_test() {
@@ -1845,14 +1866,24 @@ pub fn run() {
             // dark background colour from the config.
             if let Some(window) = app.get_webview_window("main") {
                 apply_initial_window_geometry(&window);
-                let _ = window.show();
-                let _ = window.set_focus();
-                match window.outer_position() {
-                    Ok(position) => {
-                        logger::info(&format!("window shown at {},{}", position.x, position.y))
+                logger::info("main window prepared hidden until frontend ready");
+
+                // A broken frontend must not leave the process invisible
+                // forever. Normal startup reveals the window from the
+                // `show_main_window` command after the first usable render.
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(5));
+                    let Some(window) = handle.get_webview_window("main") else {
+                        return;
+                    };
+                    if window.is_visible().unwrap_or(true) {
+                        return;
                     }
-                    Err(error) => logger::warn(&format!("window position unreadable: {error}")),
-                }
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                    logger::warn("main window shown by startup fallback");
+                });
             }
             Ok(())
         })
@@ -1893,6 +1924,7 @@ pub fn run() {
             get_ui_settings,
             set_ui_setting,
             enable_window_backdrop,
+            show_main_window,
             open_scrape_verification,
             reset_scrape_state,
             scrape_movie,

@@ -150,7 +150,7 @@ export function MovieList({
           const row = (
             <div
               className={cn(
-                "group/row flex animate-in items-center gap-3 rounded-lg border bg-card/92 py-2 pr-2 pl-3 shadow-[inset_0_1px_0_rgb(255_255_255_/_2%)] transition-[background-color,border-color,box-shadow] duration-200 ease-out fade-in-0",
+                "group/row flex items-center gap-3 rounded-lg border bg-card/92 py-2 pr-2 pl-3 shadow-[inset_0_1px_0_rgb(255_255_255_/_2%)] transition-[background-color,border-color,box-shadow] duration-200 ease-out",
                 checked
                   ? "border-primary ring-1 ring-primary/50 shadow-[0_12px_28px_rgb(0_0_0_/_24%)]"
                   : movie.id === selectedId

@@ -99,10 +99,13 @@ line in `MEMORY.md`.
 - Remember the window size and pin the position: the window is created hidden
   (`visible: false` in `tauri.conf.json`, dark `backgroundColor`), the saved
   logical size from the `settings` table is applied in `setup`, the window is
-  centred on its monitor with `window.center()`, and only then is it shown - no resize
-  flicker, no white flash and no random spot. Windows otherwise cascades a
-  window that is created hidden and shown later, which reads as a random
-  position on every launch.
+  centred on its monitor with `window.center()`, and it stays hidden until the
+  frontend has loaded the stored settings, library list, selected library's
+  initial movie list, database status and Mica state. React reveals it through
+  `show_main_window`; Rust keeps a 5-second fallback show. No resize flicker, no
+  white flash and no random spot. Windows otherwise cascades a window that is
+  created hidden and shown later, which reads as a random position on every
+  launch.
   The size is written on close from the `CloseRequested` event and is clamped to the
   monitor it reopens on. Window coordinates are never persisted.
 - No favourite, rating or watched state: playing a movie must not change any
@@ -173,6 +176,14 @@ line in `MEMORY.md`.
 - Keep at least 12px between the toolbar's bottom edge and the first row of the
   wall, and give the toolbar the denser `--glass-tint-strong` tint so scrolling
   cover art never reads as if it overlaps the controls.
+- Tag the complete movie list with its library id. Switching libraries must
+  render that library's loading state immediately instead of showing the old
+  library's covers for a frame, and content headers/cards/rows must not use
+  entrance fade animations that turn a switch into a flash.
+- On a library switch, cover the content area below the toolbar with a
+  near-opaque loading overlay, keep it visible long enough to read, then fade it
+  out over the already-loaded new library. The loading state itself must not
+  flash for one or two frames.
 - List-view virtual row height follows the selected thumbnail height. Enlarging
   portrait or landscape thumbnails must add row height instead of letting labels
   overlap the next movie.

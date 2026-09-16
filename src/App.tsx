@@ -14,6 +14,7 @@ import {
 } from "@/components/app/empty-states";
 import { LibraryDialog } from "@/components/app/library-dialog";
 import { LibraryHeader, type GroupFilter } from "@/components/app/library-header";
+import { LibraryLoadingOverlay } from "@/components/app/library-loading-overlay";
 import { ManualPathDialog } from "@/components/app/manual-path-dialog";
 import { MovieDetailSheet } from "@/components/app/movie-detail-sheet";
 import { MovieList } from "@/components/app/movie-list";
@@ -36,6 +37,7 @@ import { useUiSettings } from "@/hooks/use-ui-settings";
 import { api, isDemoMode, scrapeFailure } from "@/lib/api";
 import { clampCoverSize } from "@/lib/covers";
 import { pickCoverImage, pickVideoFiles } from "@/lib/pickers";
+import { cn } from "@/lib/utils";
 import type {
   CoverKind,
   Library,
@@ -62,6 +64,8 @@ function uniqueValues(values: Array<string | null>): string[] {
 }
 
 function useWindowBackdrop() {
+  const [ready, setReady] = useState(isDemoMode);
+
   useEffect(() => {
     if (isDemoMode) {
       return;
@@ -90,13 +94,19 @@ function useWindowBackdrop() {
         windows11 = false;
       }
 
-      if (!windows11) {
-        return;
-      }
+      try {
+        if (!windows11) {
+          return;
+        }
 
-      const applied = await api.enableWindowBackdrop().catch(() => false);
-      if (!disposed && applied) {
-        document.documentElement.dataset.systemBackdrop = "active";
+        const applied = await api.enableWindowBackdrop().catch(() => false);
+        if (!disposed && applied) {
+          document.documentElement.dataset.systemBackdrop = "active";
+        }
+      } finally {
+        if (!disposed) {
+          setReady(true);
+        }
       }
     }
 
@@ -105,6 +115,8 @@ function useWindowBackdrop() {
       disposed = true;
     };
   }, []);
+
+  return ready;
 }
 
 function App() {
@@ -114,19 +126,31 @@ function App() {
     selectedId,
     setSelectedId,
     refresh: refreshLibraries,
+    loading: librariesLoading,
     create: createLibrary,
     rename: renameLibrary,
     reorder: reorderLibraries,
     remove: removeLibrary,
   } = useLibraries();
-  const { settings, update: updateSetting, reload: reloadSettings } = useUiSettings();
+  const {
+    settings,
+    ready: settingsReady,
+    update: updateSetting,
+    reload: reloadSettings,
+  } = useUiSettings();
   const { progress, setProgress, clear: clearProgress } = useScanProgress();
   const {
     progress: scrapeProgress,
     clear: clearScrapeProgress,
   } = useScrapeProgress();
 
-  const [dbReady, setDbReady] = useState(false);
+  const [dbReady, setDbReady] = useState<boolean | null>(null);
+  const [shellReady, setShellReady] = useState(false);
+  const [showLibraryLoading, setShowLibraryLoading] = useState(false);
+  const windowShownRef = useRef(false);
+  const initialContentReadyRef = useRef(false);
+  const switchingLibraryRef = useRef(false);
+  const switchStartedAtRef = useRef(0);
   const [query, setQuery] = useState("");
 
   // The search box stays responsive while the query itself is debounced: the
@@ -170,7 +194,7 @@ function App() {
   const [headerRef, headerHeight] = useElementHeight<HTMLElement>();
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
-  useWindowBackdrop();
+  const backdropReady = useWindowBackdrop();
 
   useEffect(() => {
     api
@@ -196,6 +220,74 @@ function App() {
     setSelectedIds(new Set());
     scrollRef.current?.scrollTo({ top: 0 });
   }, [selectedId]);
+
+  const bootstrapReady =
+    backdropReady &&
+    settingsReady &&
+    !librariesLoading &&
+    dbReady !== null &&
+    (selectedId === null || !moviesLoading);
+
+  useEffect(() => {
+    if (!bootstrapReady) {
+      return;
+    }
+    const frame = window.requestAnimationFrame(() => setShellReady(true));
+    return () => window.cancelAnimationFrame(frame);
+  }, [bootstrapReady]);
+
+  useEffect(() => {
+    if (bootstrapReady) {
+      initialContentReadyRef.current = true;
+    }
+  }, [bootstrapReady]);
+
+  useEffect(() => {
+    if (!shellReady || isDemoMode || windowShownRef.current) {
+      return;
+    }
+    const frame = window.requestAnimationFrame(() => {
+      windowShownRef.current = true;
+      void api.showMainWindow().catch(() => {});
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [shellReady]);
+
+  useEffect(() => {
+    if (!initialContentReadyRef.current) {
+      return;
+    }
+    if (selectedId === null) {
+      switchingLibraryRef.current = false;
+      setShowLibraryLoading(false);
+      return;
+    }
+    switchingLibraryRef.current = true;
+    switchStartedAtRef.current = performance.now();
+    setShowLibraryLoading(true);
+  }, [selectedId]);
+
+  useEffect(() => {
+    if (!initialContentReadyRef.current) {
+      return;
+    }
+    if (moviesLoading || !switchingLibraryRef.current) {
+      return;
+    }
+
+    // Keep the spinner visible briefly even when SQLite answers instantly;
+    // otherwise the loading layer itself becomes the flash we are removing.
+    switchingLibraryRef.current = false;
+    const remaining = Math.max(
+      0,
+      240 - (performance.now() - switchStartedAtRef.current),
+    );
+    const timer = window.setTimeout(
+      () => setShowLibraryLoading(false),
+      remaining,
+    );
+    return () => window.clearTimeout(timer);
+  }, [moviesLoading]);
 
   // Drop ids that disappeared (deleted, or filtered out by a library switch).
   useEffect(() => {
@@ -902,12 +994,18 @@ function App() {
 
   return (
     <TooltipProvider>
-      <div className="app-foundation flex h-full w-full flex-col overflow-hidden">
+      <div
+        aria-busy={!shellReady}
+        className={cn(
+          "app-foundation flex h-full w-full flex-col overflow-hidden",
+          !shellReady && "invisible",
+        )}
+      >
         <AppTitleBar />
 
         <div className="flex min-h-0 flex-1 overflow-hidden">
           <AppSidebar
-            dbReady={dbReady}
+            dbReady={dbReady === true}
             libraries={libraries}
             selectedId={selectedId}
             onCreate={() => setLibraryDialogOpen(true)}
@@ -920,14 +1018,14 @@ function App() {
 
           <main className="relative flex min-w-0 flex-1 flex-col">
           {selected ? (
-            <div className="relative min-h-0 flex-1 animate-in fade-in-0 duration-200">
+            <div className="relative min-h-0 flex-1">
               <LibraryHeader
                 ref={headerRef}
                 actorOptions={actorOptions}
                 group={group}
                 library={selected}
                 makerOptions={makerOptions}
-                movieCount={visibleMovies.length}
+                movieCount={moviesLoading ? null : visibleMovies.length}
                 onGroupChange={setGroup}
                 onManualPath={() => setManualDialogOpen(true)}
                 onPickFiles={() => void pickFiles()}
@@ -958,70 +1056,76 @@ function App() {
                 seriesOptions={seriesOptions}
                 settings={settings}
                 studioOptions={studioOptions}
-                totalCount={libraryMovies.length}
+                totalCount={moviesLoading ? null : libraryMovies.length}
               />
 
-              <div className="h-full overflow-y-auto" ref={scrollRef}>
-                <div style={{ paddingTop: headerHeight + 12 }}>
-                  {moviesError ? (
-                    <LibraryErrorState
-                      message={moviesError}
-                      onRetry={() => void refreshMovies()}
-                    />
-                  ) : visibleMovies.length === 0 && !moviesLoading ? (
-                    libraryMovies.length === 0 ? (
-                      <EmptyLibraryState
-                        libraryName={selected.name}
-                        onManualPath={() => setManualDialogOpen(true)}
-                        onPickFiles={() => void pickFiles()}
-                        onScan={() => void scanLibrary()}
+              <div className="relative h-full">
+                <div className="h-full overflow-y-auto" ref={scrollRef}>
+                  <div style={{ paddingTop: headerHeight + 12 }}>
+                    {moviesError ? (
+                      <LibraryErrorState
+                        message={moviesError}
+                        onRetry={() => void refreshMovies()}
+                      />
+                    ) : visibleMovies.length === 0 && !moviesLoading ? (
+                      libraryMovies.length === 0 ? (
+                        <EmptyLibraryState
+                          libraryName={selected.name}
+                          onManualPath={() => setManualDialogOpen(true)}
+                          onPickFiles={() => void pickFiles()}
+                          onScan={() => void scanLibrary()}
+                        />
+                      ) : (
+                        <div className="flex flex-col items-center gap-3 px-6 py-16 text-center">
+                          <SearchX className="size-6 text-muted-foreground" aria-hidden />
+                          <p className="text-sm text-muted-foreground">
+                            没有符合条件的影片
+                          </p>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => {
+                              setQuery("");
+                              setGroup({ kind: "all", value: null });
+                            }}
+                          >
+                            清除筛选
+                          </Button>
+                        </div>
+                      )
+                    ) : settings.view_mode === "grid" ? (
+                      <CoverWall
+                        actions={movieActions}
+                        loading={moviesLoading}
+                        mode={settings.cover_mode}
+                        movies={visibleMovies}
+                        onToggleSelect={toggleSelect}
+                        scrollRef={scrollRef}
+                        selectedId={selectedMovieId}
+                        selectedIds={selectedIds}
+                        selectionMode={selectionMode}
+                        sizeIndex={coverSizeIndex}
                       />
                     ) : (
-                      <div className="flex flex-col items-center gap-3 px-6 py-16 text-center">
-                        <SearchX className="size-6 text-muted-foreground" aria-hidden />
-                        <p className="text-sm text-muted-foreground">
-                          没有符合条件的影片
-                        </p>
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => {
-                            setQuery("");
-                            setGroup({ kind: "all", value: null });
-                          }}
-                        >
-                          清除筛选
-                        </Button>
-                      </div>
-                    )
-                  ) : settings.view_mode === "grid" ? (
-                    <CoverWall
-                      actions={movieActions}
-                      loading={moviesLoading}
-                      mode={settings.cover_mode}
-                      movies={visibleMovies}
-                      onToggleSelect={toggleSelect}
-                      scrollRef={scrollRef}
-                      selectedId={selectedMovieId}
-                      selectedIds={selectedIds}
-                      selectionMode={selectionMode}
-                      sizeIndex={coverSizeIndex}
-                    />
-                  ) : (
-                    <MovieList
-                      actions={movieActions}
-                      loading={moviesLoading}
-                      mode={settings.cover_mode}
-                      movies={visibleMovies}
-                      onToggleSelect={toggleSelect}
-                      scrollRef={scrollRef}
-                      selectedId={selectedMovieId}
-                      selectedIds={selectedIds}
-                      selectionMode={selectionMode}
-                      sizeIndex={coverSizeIndex}
-                    />
-                  )}
+                      <MovieList
+                        actions={movieActions}
+                        loading={moviesLoading}
+                        mode={settings.cover_mode}
+                        movies={visibleMovies}
+                        onToggleSelect={toggleSelect}
+                        scrollRef={scrollRef}
+                        selectedId={selectedMovieId}
+                        selectedIds={selectedIds}
+                        selectionMode={selectionMode}
+                        sizeIndex={coverSizeIndex}
+                      />
+                    )}
+                  </div>
                 </div>
+                <LibraryLoadingOverlay
+                  visible={showLibraryLoading}
+                  top={headerHeight + 12}
+                />
               </div>
             </div>
           ) : (

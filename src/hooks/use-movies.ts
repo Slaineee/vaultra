@@ -18,7 +18,12 @@ function describeListFailure(cause: unknown): string {
  * the match runs in SQLite and only the hits travel over IPC.
  */
 export function useMovies(libraryId: number | null, search: string) {
-  const [libraryMovies, setLibraryMovies] = useState<MovieSummary[]>([]);
+  // Tag the complete list with its library so a switch never paints the old
+  // library under the new header while the next IPC request is in flight.
+  const [libraryData, setLibraryData] = useState<{
+    libraryId: number;
+    movies: MovieSummary[];
+  } | null>(null);
   // Tagged with the library it belongs to, so a switch never shows the
   // previous library's search hits while the new query is still in flight.
   const [searchMovies, setSearchMovies] = useState<{
@@ -44,7 +49,7 @@ export function useMovies(libraryId: number | null, search: string) {
 
     if (libraryId === null) {
       searchRequest.current += 1;
-      setLibraryMovies([]);
+      setLibraryData(null);
       setSearchMovies(null);
       setError(null);
       setLoading(false);
@@ -57,12 +62,12 @@ export function useMovies(libraryId: number | null, search: string) {
       // Only the newest request may write state: switching libraries leaves an
       // older answer in flight and it must not overwrite the new list.
       if (libraryRequest.current === request) {
-        setLibraryMovies(next);
+        setLibraryData({ libraryId, movies: next });
         setError(null);
       }
     } catch (cause) {
       if (libraryRequest.current === request) {
-        setLibraryMovies([]);
+        setLibraryData({ libraryId, movies: [] });
         setError(describeListFailure(cause));
       }
     } finally {
@@ -103,12 +108,20 @@ export function useMovies(libraryId: number | null, search: string) {
 
   const hits =
     searchMovies && searchMovies.libraryId === libraryId ? searchMovies.movies : null;
+  const libraryMovies =
+    libraryId !== null && libraryData?.libraryId === libraryId
+      ? libraryData.movies
+      : [];
+  const loadingCurrentLibrary =
+    loading || (libraryId !== null && libraryData?.libraryId !== libraryId);
+  const currentError =
+    libraryData?.libraryId === libraryId ? error : null;
 
   return {
     movies: hits ?? libraryMovies,
     libraryMovies,
-    loading,
-    error,
+    loading: loadingCurrentLibrary,
+    error: currentError,
     refresh,
   };
 }

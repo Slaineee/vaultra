@@ -49,8 +49,8 @@ export type GroupFilter = {
 
 type LibraryHeaderProps = {
   library: Library;
-  movieCount: number;
-  totalCount: number;
+  movieCount: number | null;
+  totalCount: number | null;
   query: string;
   group: GroupFilter;
   seriesOptions: string[];
@@ -141,7 +141,7 @@ export const LibraryHeader = forwardRef<HTMLElement, LibraryHeaderProps>(
     return (
       <header
         ref={ref}
-        className="glass-toolbar absolute inset-x-0 top-0 z-20 animate-in shadow-[0_12px_32px_rgb(0_0_0_/_20%)] duration-200 fade-in-0 slide-in-from-top-1"
+        className="glass-toolbar absolute inset-x-0 top-0 z-20 shadow-[0_12px_32px_rgb(0_0_0_/_20%)]"
       >
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-6 pt-4 pb-3">
           <div className="min-w-[180px] flex-1 basis-[260px]">
@@ -380,8 +380,14 @@ export const LibraryHeader = forwardRef<HTMLElement, LibraryHeaderProps>(
           </div>
 
           <span className="ml-auto text-[11px] tabular-nums text-muted-foreground">
-            {formatCount(movieCount)}
-            {movieCount !== totalCount ? ` / ${formatCount(totalCount)}` : ""} 部
+            {movieCount === null || totalCount === null ? (
+              "正在读取影片…"
+            ) : (
+              <>
+                {formatCount(movieCount)}
+                {movieCount !== totalCount ? ` / ${formatCount(totalCount)}` : ""} 部
+              </>
+            )}
           </span>
 
           <Button

@@ -57,6 +57,7 @@ export function scrapeFailure(error: unknown): ScrapeFailure {
 // (ArgumentCase::Camel is the macro default), so every argument below is
 // camelCase even though the Rust parameters stay snake_case.
 export const api = {
+  showMainWindow: () => call<void>("show_main_window"),
   dbSelfTest: () => call<string>("db_self_test"),
 
   listLibraries: () => call<Library[]>("list_libraries"),
