@@ -53,6 +53,9 @@ fn write(level: &str, message: &str) {
     let Some(path) = guard.as_ref() else {
         return;
     };
+    // Rotation must also happen during a long-running session; doing it only
+    // in `init` lets the log grow past its ceiling until the next restart.
+    rotate_if_needed(path);
     if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
         let _ = file.write_all(line.as_bytes());
     }
@@ -143,6 +146,22 @@ mod tests {
         assert!(contents.contains("[INFO] test line"));
         assert!(!contents.contains("1970"));
         assert!(path.to_string_lossy().ends_with("logs\\vaultra.log"));
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn rotates_an_oversized_log_on_demand() {
+        let dir = std::env::temp_dir().join(format!("vaultra-log-rotate-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("vaultra.log");
+        let file = fs::File::create(&path).unwrap();
+        file.set_len(MAX_LOG_BYTES).unwrap();
+        drop(file);
+
+        rotate_if_needed(&path);
+
+        assert!(!path.exists());
+        assert!(path.with_extension("log.1").exists());
         fs::remove_dir_all(&dir).ok();
     }
 }

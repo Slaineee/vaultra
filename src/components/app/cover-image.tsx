@@ -8,6 +8,8 @@ type CoverImageProps = {
   path: string | null;
   code: string;
   className?: string;
+  /** Changes after a cover replacement even when the stored path stays the same. */
+  revision?: string | number;
 };
 
 /** Demo covers and remote previews are already usable URLs. */
@@ -17,11 +19,13 @@ function isExternal(path: string) {
 
 type Stage = "thumb" | "original" | "inline";
 
-function stageUrl(path: string, stage: Stage): string {
+function stageUrl(path: string, stage: Stage, revision?: string | number): string {
   if (isExternal(path)) {
     return imageSrc(path);
   }
-  return stage === "thumb" ? imageSrc(thumbPathFor(path)) : imageSrc(path);
+  return stage === "thumb"
+    ? imageSrc(thumbPathFor(path), revision)
+    : imageSrc(path, revision);
 }
 
 /**
@@ -31,14 +35,14 @@ function stageUrl(path: string, stage: Stage): string {
  *
  * A missing cover never borrows the other aspect ratio.
  */
-export function CoverImage({ path, code, className }: CoverImageProps) {
+export function CoverImage({ path, code, className, revision }: CoverImageProps) {
   const [source, setSource] = useState<string | null>(null);
   const [stage, setStage] = useState<Stage>("thumb");
 
   useEffect(() => {
     setStage("thumb");
-    setSource(path ? stageUrl(path, "thumb") : null);
-  }, [path]);
+    setSource(path ? stageUrl(path, "thumb", revision) : null);
+  }, [path, revision]);
 
   if (!path || !source) {
     return (
@@ -71,7 +75,7 @@ export function CoverImage({ path, code, className }: CoverImageProps) {
         }
         if (stage === "thumb") {
           setStage("original");
-          setSource(stageUrl(path, "original"));
+          setSource(stageUrl(path, "original", revision));
           return;
         }
         if (stage === "original") {

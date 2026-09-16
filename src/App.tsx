@@ -186,6 +186,8 @@ function App() {
   const [logPath, setLogPath] = useState<string | null>(null);
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set());
+  /** Bumped after a cover write so unchanged asset paths still reload. */
+  const [coverRevision, setCoverRevision] = useState(() => Date.now());
   /** Movies waiting for the delete confirmation dialog. */
   const [deleteTargets, setDeleteTargets] = useState<MovieSummary[] | null>(null);
   /** Open the detail sheet straight into its edit form. */
@@ -194,6 +196,9 @@ function App() {
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   const backdropReady = useWindowBackdrop();
+  const refreshCoverImages = useCallback(() => {
+    setCoverRevision((revision) => revision + 1);
+  }, []);
 
   useEffect(() => {
     api
@@ -556,6 +561,7 @@ function App() {
         }
         setBusyAction(`cover-${kind}`);
         await api.setMovieCover(detail.id, kind, source);
+        refreshCoverImages();
         toast.success(kind === "portrait" ? "竖版封面已更新。" : "横版封面已更新。");
         await Promise.all([refreshMovies(), loadDetail(detail.id)]);
       } catch (error) {
@@ -564,7 +570,7 @@ function App() {
         setBusyAction(null);
       }
     },
-    [detail, loadDetail, refreshMovies],
+    [detail, loadDetail, refreshCoverImages, refreshMovies],
   );
 
   const clearCover = useCallback(
@@ -575,6 +581,7 @@ function App() {
       setBusyAction(`cover-${kind}`);
       try {
         await api.setMovieCover(detail.id, kind, null);
+        refreshCoverImages();
         toast.success("封面已移除。");
         await Promise.all([refreshMovies(), loadDetail(detail.id)]);
       } catch (error) {
@@ -583,7 +590,7 @@ function App() {
         setBusyAction(null);
       }
     },
-    [detail, loadDetail, refreshMovies],
+    [detail, loadDetail, refreshCoverImages, refreshMovies],
   );
 
   const createLibraryAndSelect = useCallback(
@@ -724,6 +731,9 @@ function App() {
           return;
         }
         setScrapeChoice(null);
+        if (outcome.cover_saved) {
+          refreshCoverImages();
+        }
         const filled =
           outcome.filled.length > 0
             ? `填充 ${outcome.filled.join("、")}`
@@ -754,7 +764,7 @@ function App() {
         setScrapeBusy(false);
       }
     },
-    [loadDetail, refreshMovies, startVerification],
+    [loadDetail, refreshCoverImages, refreshMovies, startVerification],
   );
 
   const scrapeBatch = useCallback(
@@ -765,6 +775,9 @@ function App() {
       setScrapeBusy(true);
       try {
         const stats = await api.scrapeLibrary(selectedId, onlyMissing, force);
+        if (stats.succeeded > 0) {
+          refreshCoverImages();
+        }
         if (stats.aborted) {
           toast.error(
             `刮削已中止：成功 ${stats.succeeded} / ${stats.total}，失败 ${stats.failed}`,
@@ -811,6 +824,7 @@ function App() {
     [
       clearScrapeProgress,
       refreshLibraries,
+      refreshCoverImages,
       refreshMovies,
       selectedId,
       startVerification,
@@ -890,6 +904,9 @@ function App() {
     setScrapeBusy(true);
     try {
       const stats = await api.scrapeMovies(ids, false);
+      if (stats.succeeded > 0) {
+        refreshCoverImages();
+      }
       if (stats.aborted) {
         toast.error(
           `刮削已中止：成功 ${stats.succeeded} / ${stats.total}，失败 ${stats.failed}`,
@@ -932,7 +949,13 @@ function App() {
       setScrapeBusy(false);
       clearScrapeProgress();
     }
-  }, [clearScrapeProgress, refreshMovies, selectedIds, startVerification]);
+  }, [
+    clearScrapeProgress,
+    refreshCoverImages,
+    refreshMovies,
+    selectedIds,
+    startVerification,
+  ]);
 
   const confirmDelete = useCallback(async () => {
     if (!deleteTargets || deleteTargets.length === 0) {
@@ -1101,6 +1124,7 @@ function App() {
                     ) : settings.view_mode === "grid" ? (
                       <CoverWall
                         actions={movieActions}
+                        coverRevision={coverRevision}
                         loading={moviesLoading}
                         mode={settings.cover_mode}
                         movies={visibleMovies}
@@ -1114,6 +1138,7 @@ function App() {
                     ) : (
                       <MovieList
                         actions={movieActions}
+                        coverRevision={coverRevision}
                         loading={moviesLoading}
                         mode={settings.cover_mode}
                         movies={visibleMovies}
@@ -1138,7 +1163,8 @@ function App() {
         <DropOverlay active={dragging} />
 
         <MovieDetailSheet
-          busyAction={busyAction}
+          busyAction={busyAction ?? (scrapeBusy ? "scrape" : null)}
+          coverRevision={coverRevision}
           detail={detail}
           files={files}
           loading={detailLoading}

@@ -31,6 +31,44 @@ fn sanitize_file_stem(value: &str) -> String {
     }
 }
 
+/// Windows canonical paths carry a verbatim prefix (`\\?\`) that is useful for
+/// the OS but noisy in the library UI. Keep the canonical path for uniqueness
+/// checks while storing the friendly form.
+fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        let value = path.to_string_lossy();
+        if let Some(rest) = value.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{rest}"));
+        }
+        if let Some(rest) = value.strip_prefix(r"\\?\") {
+            return PathBuf::from(rest);
+        }
+    }
+    path
+}
+
+/// Validate and canonicalise a library folder before it reaches SQLite.
+///
+/// On Windows the filesystem is case-insensitive and accepts trailing
+/// separators, so storing the raw input allowed two libraries to point at the
+/// same directory. A later scan then moved the existing file rows between them.
+fn canonical_library_path(path: &str) -> Result<String, String> {
+    let path = path.trim();
+    if path.is_empty() {
+        return Err("没有收到文件夹路径".to_string());
+    }
+    let canonical = fs::canonicalize(path).map_err(|error| format!("文件夹不存在：{error}"))?;
+    if !canonical.is_dir() {
+        return Err(format!("路径不是文件夹：{path}"));
+    }
+    let normalized = strip_verbatim_prefix(canonical);
+    normalized
+        .to_str()
+        .map(str::to_string)
+        .ok_or_else(|| "文件夹路径不是有效文本".to_string())
+}
+
 /// `covers/thumbs/<stem>.jpg` mirrors how the frontend resolves thumbnails:
 /// the cover file name with its extension replaced by `.jpg`.
 fn thumbnail_file_name(cover_path: &str) -> Option<String> {
@@ -310,15 +348,12 @@ struct LibraryDeleteSummary {
 #[tauri::command]
 fn add_library(name: String, path: String) -> Result<i64, String> {
     let name = name.trim();
-    let path = path.trim();
     if name.is_empty() {
         return Err("影片库名称不能为空".to_string());
     }
-    if !Path::new(path).is_dir() {
-        return Err(format!("文件夹不存在：{path}"));
-    }
+    let path = canonical_library_path(&path)?;
     let conn = store::open_app()?;
-    let id = store::add_library(&conn, name, path)?;
+    let id = store::add_library(&conn, name, &path)?;
     logger::info(&format!("add_library id={id} path={path}"));
     Ok(id)
 }
@@ -371,18 +406,9 @@ async fn delete_library(library_id: i64) -> Result<LibraryDeleteSummary, String>
 /// Validate a folder dropped onto the New Library dialog before it is stored.
 #[tauri::command]
 async fn validate_library_folder(path: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let path = path.trim();
-        if path.is_empty() {
-            return Err("没有收到文件夹路径".to_string());
-        }
-        if !Path::new(path).is_dir() {
-            return Err(format!("拖入的不是文件夹：{path}"));
-        }
-        Ok(path.to_string())
-    })
-    .await
-    .map_err(|error| format!("检查文件夹任务异常结束：{error}"))?
+    tauri::async_runtime::spawn_blocking(move || canonical_library_path(&path))
+        .await
+        .map_err(|error| format!("检查文件夹任务异常结束：{error}"))?
 }
 
 /// Scanning walks the folder tree, spawns ffprobe for changed files and writes
@@ -1160,6 +1186,7 @@ async fn scrape_movie(
     force: bool,
     candidate_url: Option<String>,
 ) -> Result<ScrapeOutcome, ScrapeFailure> {
+    let _run = ScrapeRunGuard::acquire()?;
     let (settings, code) = {
         let conn = store::open_app().map_err(ScrapeFailure::plain)?;
         (
@@ -1186,6 +1213,7 @@ async fn scrape_library(
     only_missing: bool,
     force: bool,
 ) -> Result<ScrapeBatchStats, ScrapeFailure> {
+    let _run = ScrapeRunGuard::acquire()?;
     let (settings, targets) = {
         let conn = store::open_app()?;
         (
@@ -1216,6 +1244,33 @@ async fn scrape_library(
 
 /// Set while a batch runs; cancel_scrape_batch flips it to stop the run.
 static SCRAPE_CANCEL: AtomicBool = AtomicBool::new(false);
+
+/// One scrape at a time, including single-movie scrapes.
+///
+/// The cancel flag is intentionally global for the one permitted run. Without
+/// this guard a second run could reset that flag, stop the wrong batch, or
+/// concurrently replace the same cover and metadata.
+static SCRAPE_RUN_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+struct ScrapeRunGuard;
+
+impl ScrapeRunGuard {
+    fn acquire() -> Result<Self, ScrapeFailure> {
+        SCRAPE_RUN_ACTIVE
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .map(|_| Self)
+            .map_err(|_| {
+                logger::warn("overlapping scrape request rejected");
+                ScrapeFailure::plain("已有刮削任务正在运行，请等待完成后再试")
+            })
+    }
+}
+
+impl Drop for ScrapeRunGuard {
+    fn drop(&mut self) {
+        SCRAPE_RUN_ACTIVE.store(false, Ordering::SeqCst);
+    }
+}
 
 /// Ask the running batch to stop after the movie it is working on.
 ///
@@ -1416,6 +1471,7 @@ async fn scrape_movies(
     movie_ids: Vec<i64>,
     force: bool,
 ) -> Result<ScrapeBatchStats, ScrapeFailure> {
+    let _run = ScrapeRunGuard::acquire()?;
     let (settings, targets) = {
         let conn = store::open_app()?;
         (
@@ -1997,6 +2053,44 @@ mod tests {
             verification_url("https://www.javlibrary.com/", 1789305000),
             "https://www.javlibrary.com/cn/?vaultra_verify=1789305000"
         );
+    }
+
+    #[test]
+    fn canonicalises_library_paths_for_windows_uniqueness() {
+        let dir = std::env::temp_dir().join(format!("vaultra-path-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let dotted = dir.join(".");
+        let normalized = canonical_library_path(&dotted.to_string_lossy()).unwrap();
+        assert!(Path::new(&normalized).is_dir());
+        assert!(!normalized.starts_with(r"\\?\"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn canonicalises_windows_case_variants_to_the_same_path() {
+        let dir = std::env::temp_dir().join(format!("Vaultra-Path-Case-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let lower = dir.to_string_lossy().to_lowercase();
+        let upper = dir.to_string_lossy().to_uppercase();
+        assert_eq!(
+            canonical_library_path(&lower).unwrap(),
+            canonical_library_path(&upper).unwrap()
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rejects_overlapping_scrapes_and_releases_on_drop() {
+        let first = ScrapeRunGuard::acquire().unwrap();
+        let second = match ScrapeRunGuard::acquire() {
+            Ok(_) => panic!("second run must be rejected"),
+            Err(error) => error,
+        };
+        assert!(second.message.contains("已有刮削任务"));
+
+        drop(first);
+        assert!(ScrapeRunGuard::acquire().is_ok());
     }
 
     #[test]

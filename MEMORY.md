@@ -115,6 +115,19 @@
 - `npm run build` 通过。
 - `npm run tauri build -- --no-bundle` 通过；便携版刷新为 `dist-portable\Vaultra.exe`，大小 12,221,440 bytes，SHA-256 `9DD888B301F7CBFDEAEC285E46E7BC75A3BB7A9492707BCC6A2184234E46C2F1`。
 
+### 第十七轮：刮削并发、路径唯一性、日志与验证复原（2026-09-17，v0.6.6）
+
+本轮修复 review 发现的 5 个问题：
+
+1. **同路径封面刷新**：前端增加会话级 `coverRevision`，上传、移除或刮削产出封面后追加到本地 asset URL 查询参数，避免文件路径不变时 WebView 继续显示旧图。
+2. **刮削直接互斥**：后端新增 `ScrapeRunGuard`，单部、库级和批量选择刮削共用一个原子守卫；重叠请求直接返回“已有刮削任务正在运行”。取消标志因此只对应唯一运行中的批次。
+3. **影片库路径唯一性**：新增库和拖入校验统一 canonicalize，并去掉 Windows `\\?\` 前缀；大小写、`.`/`..` 和尾斜杠不会再创建指向同一目录的重复库。
+4. **日志运行中轮转**：`logger::write` 每次写入前检查 4MB 上限，不再只在程序启动时轮转。
+5. **删除影片库集合化**：移除逐影片 COUNT / 详情 / 删除循环，改为集合查询、级联删除独占影片和统一清理该库文件行。
+JavLibrary 验证代码按用户要求保持最新 commit 版本，不包含本轮验证流程改动。
+
+**验证**：`cargo test` 通过 70 passed / 0 failed / 7 ignored；新增路径规范化与 Windows 大小写变体、重叠刮削拒绝和日志即时轮转测试。`cargo clippy --all-targets`、`cargo fmt --all -- --check`、`npm run build`、`npm run tauri build -- --no-bundle` 均通过。便携版刷新为 `dist-portable\Vaultra.exe`，大小 12,222,976 bytes，SHA-256 `6EF1F0BD7712093FC30440B47DB90B2F93A87896E7256766896D5374EE4EAC18`。
+
 ### 第十二轮：库排序拖拽隔离与设置页排版（2026-09-17，v0.6.6）
 
 用户反馈多影片库时拖拽排序条目不生效，拖动过程中反而触发“拖动影片进入影片库”；设置页两个刮削源下方仍留下大片空白，来源卡内部也没有形成稳定的视觉中心。
