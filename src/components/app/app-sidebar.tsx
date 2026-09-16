@@ -10,6 +10,7 @@ import {
   FolderPlus,
   GripVertical,
   Library as LibraryIcon,
+  LoaderCircle,
   PencilLine,
   Settings2,
   Trash2,
@@ -31,8 +32,10 @@ import { cn } from "@/lib/utils";
 type AppSidebarProps = {
   libraries: Library[];
   selectedId: number | null;
+  pendingId: number | null;
   dbReady: boolean;
   onSelect: (id: number) => void;
+  onPrefetch: (id: number) => void;
   onCreate: () => void;
   onOpenSettings: () => void;
   onRename: (library: Library) => void;
@@ -54,8 +57,10 @@ type LibraryDragSession = {
 export function AppSidebar({
   libraries,
   selectedId,
+  pendingId,
   dbReady,
   onSelect,
+  onPrefetch,
   onCreate,
   onOpenSettings,
   onRename,
@@ -109,7 +114,11 @@ export function AppSidebar({
     event: ReactPointerEvent<HTMLButtonElement>,
     libraryId: number,
   ) => {
-    if (event.button !== 0 || settlingId !== null) {
+    if (
+      event.button !== 0 ||
+      settlingId !== null ||
+      pendingId === libraryId
+    ) {
       return;
     }
     resetDragState();
@@ -345,6 +354,7 @@ export function AppSidebar({
                   : 0;
               const dragging = draggedId === library.id;
               const settling = settlingId === library.id;
+              const pending = pendingId === library.id;
               const lifted = dragging || settling;
               const transform = dragging
                 ? "translate3d(0, var(--drag-y, 0px), 0)"
@@ -356,6 +366,7 @@ export function AppSidebar({
               const button = (
                 <button
                   type="button"
+                  aria-busy={pending}
                   aria-current={active ? "true" : undefined}
                   aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
                   data-library-id={library.id}
@@ -376,10 +387,12 @@ export function AppSidebar({
                   onKeyDown={(event) =>
                     handleLibraryKeyDown(event, library.id)
                   }
+                  onFocus={() => onPrefetch(library.id)}
                   onPointerCancel={resetDragState}
                   onPointerDown={(event) =>
                     beginLibraryDrag(event, library.id)
                   }
+                  onPointerEnter={() => onPrefetch(library.id)}
                   onPointerMove={moveLibraryDrag}
                   onPointerUp={endLibraryDrag}
                   style={transform ? { transform } : undefined}
@@ -436,16 +449,30 @@ export function AppSidebar({
                     <span
                       className={cn(
                         "grid size-7 shrink-0 place-items-center rounded-md transition-[color,background-color,opacity,transform] duration-200 group-hover/library:bg-background/45 group-hover/library:opacity-100",
-                        active
+                        pending
+                          ? "text-primary"
+                          : active
                           ? "text-primary/70 group-hover/library:text-primary"
                           : "text-muted-foreground/35 group-hover/library:text-muted-foreground",
                       )}
-                      title="拖拽排序；Alt + 上/下也可调整顺序"
+                      title={
+                        pending
+                          ? "正在读取影片库"
+                          : "拖拽排序；Alt + 上/下也可调整顺序"
+                      }
                     >
-                      <GripVertical
-                        className="size-4 cursor-grab active:cursor-grabbing"
-                        aria-hidden
-                      />
+                      {pending ? (
+                        <LoaderCircle
+                          className="size-4 animate-spin"
+                          strokeWidth={1.5}
+                          aria-hidden
+                        />
+                      ) : (
+                        <GripVertical
+                          className="size-4 cursor-grab active:cursor-grabbing"
+                          aria-hidden
+                        />
+                      )}
                     </span>
                   </span>
                 </button>

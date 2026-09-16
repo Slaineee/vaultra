@@ -180,10 +180,11 @@ line in `MEMORY.md`.
   render that library's loading state immediately instead of showing the old
   library's covers for a frame, and content headers/cards/rows must not use
   entrance fade animations that turn a switch into a flash.
-- On a library switch, cover the content area below the toolbar with a
-  near-opaque loading overlay, keep it visible long enough to read, then fade it
-  out over the already-loaded new library. The loading state itself must not
-  flash for one or two frames.
+- Prefetch the target library on sidebar hover/focus and cache the result. If a
+  switch is requested before the cache is ready, keep the current library
+  rendered, show a small spinner on the target sidebar row, and change
+  `selectedId` only after the new list has loaded. Never replace the whole
+  right-hand collection area with a loading page.
 - List-view virtual row height follows the selected thumbnail height. Enlarging
   portrait or landscape thumbnails must add row height instead of letting labels
   overlap the next movie.

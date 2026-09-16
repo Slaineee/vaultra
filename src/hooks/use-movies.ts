@@ -42,6 +42,41 @@ export function useMovies(libraryId: number | null, search: string) {
   const [refreshToken, setRefreshToken] = useState(0);
   const libraryRequest = useRef(0);
   const searchRequest = useRef(0);
+  const libraryCache = useRef(new Map<number, MovieSummary[]>());
+  const libraryLoads = useRef(new Map<number, Promise<MovieSummary[]>>());
+
+  const loadLibrary = useCallback((id: number) => {
+    const cached = libraryCache.current.get(id);
+    if (cached) {
+      return Promise.resolve(cached);
+    }
+    const pending = libraryLoads.current.get(id);
+    if (pending) {
+      return pending;
+    }
+    const request = api
+      .listMovies(id)
+      .then((next) => {
+        libraryCache.current.set(id, next);
+        libraryLoads.current.delete(id);
+        return next;
+      })
+      .catch((cause) => {
+        libraryLoads.current.delete(id);
+        throw cause;
+      });
+    libraryLoads.current.set(id, request);
+    return request;
+  }, []);
+
+  const preload = useCallback(
+    (id: number) => loadLibrary(id),
+    [loadLibrary],
+  );
+  const getCached = useCallback(
+    (id: number) => libraryCache.current.get(id) ?? null,
+    [],
+  );
 
   const refresh = useCallback(async () => {
     const request = libraryRequest.current + 1;
@@ -62,6 +97,7 @@ export function useMovies(libraryId: number | null, search: string) {
       // Only the newest request may write state: switching libraries leaves an
       // older answer in flight and it must not overwrite the new list.
       if (libraryRequest.current === request) {
+        libraryCache.current.set(libraryId, next);
         setLibraryData({ libraryId, movies: next });
         setError(null);
       }
@@ -79,8 +115,48 @@ export function useMovies(libraryId: number | null, search: string) {
   }, [libraryId]);
 
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    const request = libraryRequest.current + 1;
+    libraryRequest.current = request;
+
+    if (libraryId === null) {
+      searchRequest.current += 1;
+      setLibraryData(null);
+      setSearchMovies(null);
+      setError(null);
+      setLoading(false);
+      return;
+    }
+
+    const cached = libraryCache.current.get(libraryId);
+    if (cached) {
+      setLibraryData({ libraryId, movies: cached });
+      setError(null);
+      setLoading(false);
+      setRefreshToken((token) => token + 1);
+      return;
+    }
+
+    setLoading(true);
+    void loadLibrary(libraryId)
+      .then((next) => {
+        if (libraryRequest.current === request) {
+          setLibraryData({ libraryId, movies: next });
+          setError(null);
+        }
+      })
+      .catch((cause) => {
+        if (libraryRequest.current === request) {
+          setLibraryData({ libraryId, movies: [] });
+          setError(describeListFailure(cause));
+        }
+      })
+      .finally(() => {
+        if (libraryRequest.current === request) {
+          setLoading(false);
+          setRefreshToken((token) => token + 1);
+        }
+      });
+  }, [libraryId, loadLibrary]);
 
   useEffect(() => {
     const query = search.trim();
@@ -111,9 +187,16 @@ export function useMovies(libraryId: number | null, search: string) {
   const libraryMovies =
     libraryId !== null && libraryData?.libraryId === libraryId
       ? libraryData.movies
-      : [];
+      : libraryId !== null
+        ? libraryCache.current.get(libraryId) ?? []
+        : [];
+  const cachedCurrentLibrary =
+    libraryId !== null && libraryCache.current.has(libraryId);
   const loadingCurrentLibrary =
-    loading || (libraryId !== null && libraryData?.libraryId !== libraryId);
+    loading ||
+    (libraryId !== null &&
+      libraryData?.libraryId !== libraryId &&
+      !cachedCurrentLibrary);
   const currentError =
     libraryData?.libraryId === libraryId ? error : null;
 
@@ -123,5 +206,7 @@ export function useMovies(libraryId: number | null, search: string) {
     loading: loadingCurrentLibrary,
     error: currentError,
     refresh,
+    preload,
+    getCached,
   };
 }

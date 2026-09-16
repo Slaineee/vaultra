@@ -14,7 +14,6 @@ import {
 } from "@/components/app/empty-states";
 import { LibraryDialog } from "@/components/app/library-dialog";
 import { LibraryHeader, type GroupFilter } from "@/components/app/library-header";
-import { LibraryLoadingOverlay } from "@/components/app/library-loading-overlay";
 import { ManualPathDialog } from "@/components/app/manual-path-dialog";
 import { MovieDetailSheet } from "@/components/app/movie-detail-sheet";
 import { MovieList } from "@/components/app/movie-list";
@@ -146,11 +145,9 @@ function App() {
 
   const [dbReady, setDbReady] = useState<boolean | null>(null);
   const [shellReady, setShellReady] = useState(false);
-  const [showLibraryLoading, setShowLibraryLoading] = useState(false);
+  const [pendingLibraryId, setPendingLibraryId] = useState<number | null>(null);
   const windowShownRef = useRef(false);
-  const initialContentReadyRef = useRef(false);
-  const switchingLibraryRef = useRef(false);
-  const switchStartedAtRef = useRef(0);
+  const librarySelectionRequestRef = useRef(0);
   const [query, setQuery] = useState("");
 
   // The search box stays responsive while the query itself is debounced: the
@@ -163,6 +160,8 @@ function App() {
     loading: moviesLoading,
     error: moviesError,
     refresh: refreshMovies,
+    preload: preloadMovies,
+    getCached: getCachedMovies,
   } = useMovies(selectedId, debouncedQuery);
   const [group, setGroup] = useState<GroupFilter>({ kind: "all", value: null });
   const [selectedMovieId, setSelectedMovieId] = useState<number | null>(null);
@@ -237,12 +236,6 @@ function App() {
   }, [bootstrapReady]);
 
   useEffect(() => {
-    if (bootstrapReady) {
-      initialContentReadyRef.current = true;
-    }
-  }, [bootstrapReady]);
-
-  useEffect(() => {
     if (!shellReady || isDemoMode || windowShownRef.current) {
       return;
     }
@@ -252,42 +245,6 @@ function App() {
     });
     return () => window.cancelAnimationFrame(frame);
   }, [shellReady]);
-
-  useEffect(() => {
-    if (!initialContentReadyRef.current) {
-      return;
-    }
-    if (selectedId === null) {
-      switchingLibraryRef.current = false;
-      setShowLibraryLoading(false);
-      return;
-    }
-    switchingLibraryRef.current = true;
-    switchStartedAtRef.current = performance.now();
-    setShowLibraryLoading(true);
-  }, [selectedId]);
-
-  useEffect(() => {
-    if (!initialContentReadyRef.current) {
-      return;
-    }
-    if (moviesLoading || !switchingLibraryRef.current) {
-      return;
-    }
-
-    // Keep the spinner visible briefly even when SQLite answers instantly;
-    // otherwise the loading layer itself becomes the flash we are removing.
-    switchingLibraryRef.current = false;
-    const remaining = Math.max(
-      0,
-      240 - (performance.now() - switchStartedAtRef.current),
-    );
-    const timer = window.setTimeout(
-      () => setShowLibraryLoading(false),
-      remaining,
-    );
-    return () => window.clearTimeout(timer);
-  }, [moviesLoading]);
 
   // Drop ids that disappeared (deleted, or filtered out by a library switch).
   useEffect(() => {
@@ -370,6 +327,52 @@ function App() {
     }
     return sorted;
   }, [movies, group, settings.sort_key]);
+
+  const prefetchLibrary = useCallback(
+    (libraryId: number) => {
+      if (libraryId === selectedId) {
+        return;
+      }
+      void preloadMovies(libraryId).catch(() => {});
+    },
+    [preloadMovies, selectedId],
+  );
+
+  const selectLibrary = useCallback(
+    (libraryId: number) => {
+      if (libraryId === selectedId) {
+        librarySelectionRequestRef.current += 1;
+        setPendingLibraryId(null);
+        return;
+      }
+
+      const cached = getCachedMovies(libraryId);
+      if (cached) {
+        librarySelectionRequestRef.current += 1;
+        setPendingLibraryId(null);
+        setSelectedId(libraryId);
+        return;
+      }
+
+      const request = librarySelectionRequestRef.current + 1;
+      librarySelectionRequestRef.current = request;
+      setPendingLibraryId(libraryId);
+      void preloadMovies(libraryId)
+        .then(() => {
+          if (librarySelectionRequestRef.current === request) {
+            setSelectedId(libraryId);
+            setPendingLibraryId(null);
+          }
+        })
+        .catch((error) => {
+          if (librarySelectionRequestRef.current === request) {
+            setPendingLibraryId(null);
+            toast.error(`读取影片库失败：${error}`);
+          }
+        });
+    },
+    [getCachedMovies, preloadMovies, selectedId, setSelectedId],
+  );
 
   /** Bumped whenever an in-flight detail load has to be ignored. */
   const detailRequestRef = useRef(0);
@@ -1011,9 +1014,11 @@ function App() {
             onCreate={() => setLibraryDialogOpen(true)}
             onDelete={setDeleteLibraryTarget}
             onOpenSettings={() => setSettingsOpen(true)}
+            onPrefetch={prefetchLibrary}
             onRename={setRenameLibraryTarget}
             onReorder={(ids) => void reorderLibraries(ids)}
-            onSelect={setSelectedId}
+            onSelect={selectLibrary}
+            pendingId={pendingLibraryId}
           />
 
           <main className="relative flex min-w-0 flex-1 flex-col">
@@ -1122,10 +1127,6 @@ function App() {
                     )}
                   </div>
                 </div>
-                <LibraryLoadingOverlay
-                  visible={showLibraryLoading}
-                  top={headerHeight + 12}
-                />
               </div>
             </div>
           ) : (
