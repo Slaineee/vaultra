@@ -27,7 +27,10 @@ import { formatDuration } from "@/lib/format";
 import type { CoverMode, MovieActions, MovieSummary } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-const ROW_HEIGHT = 92;
+const MIN_ROW_CONTENT_HEIGHT = 84;
+const ROW_GAP = 8;
+const ROW_VERTICAL_PADDING = 16;
+const ROW_FRAME_HEIGHT = 2;
 
 type MovieListProps = {
   movies: MovieSummary[];
@@ -106,23 +109,32 @@ export function MovieList({
   const cardWidth = spec.presets[clampCoverSize(sizeIndex)];
   const thumbWidth = Math.round(cardWidth * 0.42);
   const thumbHeight = Math.round(thumbWidth / spec.aspect);
+  const rowContentHeight = Math.max(
+    MIN_ROW_CONTENT_HEIGHT,
+    thumbHeight + ROW_VERTICAL_PADDING,
+  );
+  const rowHeight = rowContentHeight + ROW_FRAME_HEIGHT + ROW_GAP;
 
   const virtualizer = useVirtualizer({
     count: movies.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => ROW_HEIGHT,
+    estimateSize: () => rowHeight,
     overscan: 8,
   });
 
   useEffect(() => {
     virtualizer.measure();
-  }, [virtualizer, thumbWidth]);
+  }, [virtualizer, rowHeight]);
 
   if (loading && movies.length === 0) {
     return (
       <div className="space-y-2 px-6 pt-4 pb-8">
         {Array.from({ length: 8 }).map((_, index) => (
-          <Skeleton className="h-[84px] rounded-lg" key={index} />
+          <Skeleton
+            className="rounded-lg"
+            key={index}
+            style={{ height: rowContentHeight }}
+          />
         ))}
       </div>
     );
@@ -212,7 +224,7 @@ export function MovieList({
             <div
               className="absolute inset-x-0"
               key={item.key}
-              style={{ transform: `translateY(${item.start}px)`, height: ROW_HEIGHT }}
+              style={{ transform: `translateY(${item.start}px)`, height: rowHeight }}
             >
               {selectionMode ? (
                 row

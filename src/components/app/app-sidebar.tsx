@@ -5,6 +5,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
+import { flushSync } from "react-dom";
 import {
   FolderPlus,
   GripVertical,
@@ -39,6 +40,16 @@ type AppSidebarProps = {
   onReorder: (libraryIds: number[]) => void;
 };
 
+type LibraryDragSession = {
+  libraryId: number;
+  pointerId: number;
+  startY: number;
+  dragY: number;
+  moving: boolean;
+  pitch: number;
+  centers: Map<number, number>;
+};
+
 /** The sidebar only creates, orders and switches libraries. */
 export function AppSidebar({
   libraries,
@@ -57,26 +68,18 @@ export function AppSidebar({
   const listRef = useRef<HTMLUListElement | null>(null);
   const draggedElementRef = useRef<HTMLElement | null>(null);
   const previewOrderRef = useRef<number[] | null>(null);
-  const settleTimerRef = useRef<number | null>(null);
-  const dragSessionRef = useRef<{
-    libraryId: number;
-    pointerId: number;
-    startY: number;
-    moving: boolean;
-    pitch: number;
-    centers: Map<number, number>;
-  } | null>(null);
+  const settleAnimationRef = useRef<Animation | null>(null);
+  const dragSessionRef = useRef<LibraryDragSession | null>(null);
   const suppressClickRef = useRef<number | null>(null);
 
-  const clearSettleTimer = () => {
-    if (settleTimerRef.current !== null) {
-      window.clearTimeout(settleTimerRef.current);
-      settleTimerRef.current = null;
-    }
+  const clearSettleAnimation = () => {
+    const animation = settleAnimationRef.current;
+    settleAnimationRef.current = null;
+    animation?.cancel();
   };
 
   const resetDragState = () => {
-    clearSettleTimer();
+    clearSettleAnimation();
     draggedElementRef.current?.style.removeProperty("--drag-y");
     draggedElementRef.current = null;
     dragSessionRef.current = null;
@@ -88,7 +91,7 @@ export function AppSidebar({
 
   useEffect(
     () => () => {
-      clearSettleTimer();
+      clearSettleAnimation();
       draggedElementRef.current?.style.removeProperty("--drag-y");
     },
     [],
@@ -106,7 +109,7 @@ export function AppSidebar({
     event: ReactPointerEvent<HTMLButtonElement>,
     libraryId: number,
   ) => {
-    if (event.button !== 0) {
+    if (event.button !== 0 || settlingId !== null) {
       return;
     }
     resetDragState();
@@ -130,6 +133,7 @@ export function AppSidebar({
       libraryId,
       pointerId: event.pointerId,
       startY: event.clientY,
+      dragY: 0,
       moving: false,
       pitch,
       centers,
@@ -147,7 +151,7 @@ export function AppSidebar({
         return;
       }
       session.moving = true;
-      clearSettleTimer();
+      clearSettleAnimation();
       draggedElementRef.current = event.currentTarget;
       draggedElementRef.current.style.setProperty("--drag-y", "0px");
       setDraggedId(session.libraryId);
@@ -158,6 +162,7 @@ export function AppSidebar({
 
     event.preventDefault();
     const dragY = event.clientY - session.startY;
+    session.dragY = dragY;
     event.currentTarget.style.setProperty("--drag-y", `${dragY}px`);
 
     const nextOrder = libraries
@@ -185,19 +190,90 @@ export function AppSidebar({
       event.preventDefault();
       suppressClickRef.current = session.libraryId;
       const finalOrder = previewOrderRef.current ?? libraries.map((item) => item.id);
-      setDraggedId(null);
-      setSettlingId(session.libraryId);
-      onReorder(finalOrder);
-      window.requestAnimationFrame(() => {
-        draggedElementRef.current?.style.setProperty("--drag-y", "0px");
+      const orderChanged = finalOrder.some(
+        (libraryId, index) => libraryId !== libraries[index]?.id,
+      );
+      const element = event.currentTarget;
+      const libraryIds = libraries.map((library) => library.id);
+      const actualIndex = libraryIds.indexOf(session.libraryId);
+      const finalIndex = finalOrder.indexOf(session.libraryId);
+      const finalOffset =
+        actualIndex >= 0 && finalIndex >= 0
+          ? (finalIndex - actualIndex) * session.pitch
+          : 0;
+
+      flushSync(() => {
+        setDraggedId(null);
+        setSettlingId(session.libraryId);
       });
-      clearSettleTimer();
-      settleTimerRef.current = window.setTimeout(() => {
-        resetDragState();
-        if (suppressClickRef.current === session.libraryId) {
-          suppressClickRef.current = null;
-        }
-      }, 220);
+
+      const commitDrop = () => {
+        element.style.setProperty("--drag-y", `${finalOffset}px`);
+        const rows = Array.from(
+          listRef.current?.querySelectorAll<HTMLElement>("[data-library-id]") ?? [],
+        );
+        // Layout reorder and transform cleanup must land in the same frame.
+        // Letting transform transitions run here moves every row twice.
+        rows.forEach((row) => row.style.setProperty("transition", "none"));
+        flushSync(() => {
+          dragSessionRef.current = null;
+          previewOrderRef.current = null;
+          draggedElementRef.current = null;
+          setDraggedId(null);
+          setSettlingId(null);
+          setPreviewOrder(null);
+          if (orderChanged) {
+            onReorder(finalOrder);
+          }
+        });
+        element.style.removeProperty("--drag-y");
+        window.requestAnimationFrame(() => {
+          rows.forEach((row) => row.style.removeProperty("transition"));
+        });
+        window.setTimeout(() => {
+          if (suppressClickRef.current === session.libraryId) {
+            suppressClickRef.current = null;
+          }
+        }, 0);
+      };
+
+      const reducedMotion = window.matchMedia(
+        "(prefers-reduced-motion: reduce)",
+      ).matches;
+
+      if (reducedMotion || typeof element.animate !== "function") {
+        commitDrop();
+        return;
+      }
+
+      // Let every row finish its preview transition before the real order is
+      // committed. This avoids a second layout shift in the release frame.
+      const animation = element.animate(
+        [
+          { transform: `translate3d(0, ${session.dragY}px, 0)` },
+          { transform: `translate3d(0, ${finalOffset}px, 0)` },
+        ],
+        {
+          duration: 220,
+          easing: "cubic-bezier(0.16, 1, 0.3, 1)",
+          fill: "both",
+        },
+      );
+      settleAnimationRef.current = animation;
+      animation.finished
+        .then(() => {
+          if (settleAnimationRef.current === animation) {
+            settleAnimationRef.current = null;
+          }
+          element.style.setProperty("--drag-y", `${finalOffset}px`);
+          animation.cancel();
+          commitDrop();
+        })
+        .catch(() => {
+          if (settleAnimationRef.current === animation) {
+            settleAnimationRef.current = null;
+          }
+        });
       return;
     }
     resetDragState();
@@ -316,7 +392,7 @@ export function AppSidebar({
                     dragging &&
                       "relative z-10 cursor-grabbing select-none bg-popover text-foreground shadow-[inset_0_1px_0_rgb(255_255_255_/_7%),inset_0_0_0_1px_rgb(95_192_221_/_22%)] transition-none",
                     settling &&
-                      "relative z-10 bg-popover text-foreground shadow-[inset_0_1px_0_rgb(255_255_255_/_5%),inset_0_0_0_1px_rgb(95_192_221_/_14%)]",
+                      "relative z-10 bg-popover text-foreground shadow-[inset_0_1px_0_rgb(255_255_255_/_5%),inset_0_0_0_1px_rgb(95_192_221_/_14%)] transition-none",
                     lifted && "opacity-100",
                   )}
                 >

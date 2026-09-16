@@ -118,7 +118,10 @@ line in `MEMORY.md`.
   Keep pointer sorting state local to `app-sidebar.tsx` and keep
   `Alt + ArrowUp/ArrowDown` as the keyboard equivalent. The lifted row must stay
   opaque, keep the same 12px radius, and use a subtle inset accent edge. Do not
-  scale it or add a black outer shadow.
+  scale it or add a black outer shadow. On drop, settle the lifted row from its
+  pointer position into the final preview slot before committing the real order,
+  then disable row transform transitions for the commit frame so DOM movement
+  and transform cleanup cannot visually stack into a second jump.
 - Show an immersive title and search area when a library is selected.
 - Provide three library-ingest actions in the main library view: scan folder,
   drag and drop video files, and add a video file path manually.
@@ -170,6 +173,9 @@ line in `MEMORY.md`.
 - Keep at least 12px between the toolbar's bottom edge and the first row of the
   wall, and give the toolbar the denser `--glass-tint-strong` tint so scrolling
   cover art never reads as if it overlaps the controls.
+- List-view virtual row height follows the selected thumbnail height. Enlarging
+  portrait or landscape thumbnails must add row height instead of letting labels
+  overlap the next movie.
 
 ### Visual Language
 
