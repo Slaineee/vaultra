@@ -1,4 +1,5 @@
 import {
+  useEffect,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -51,36 +52,54 @@ export function AppSidebar({
   onReorder,
 }: AppSidebarProps) {
   const [draggedId, setDraggedId] = useState<number | null>(null);
-  const [dropTargetId, setDropTargetId] = useState<number | null>(null);
+  const [settlingId, setSettlingId] = useState<number | null>(null);
+  const [previewOrder, setPreviewOrder] = useState<number[] | null>(null);
+  const listRef = useRef<HTMLUListElement | null>(null);
+  const draggedElementRef = useRef<HTMLElement | null>(null);
+  const previewOrderRef = useRef<number[] | null>(null);
+  const settleTimerRef = useRef<number | null>(null);
   const dragSessionRef = useRef<{
     libraryId: number;
     pointerId: number;
-    startX: number;
     startY: number;
-    active: boolean;
+    moving: boolean;
+    pitch: number;
+    centers: Map<number, number>;
   } | null>(null);
-  const dropTargetRef = useRef<number | null>(null);
   const suppressClickRef = useRef<number | null>(null);
 
-  const reorderLibrary = (sourceId: number, targetId: number) => {
-    if (sourceId === targetId) {
-      return;
-    }
-    const next = [...libraries];
-    const sourceIndex = next.findIndex((library) => library.id === sourceId);
-    const targetIndex = next.findIndex((library) => library.id === targetId);
-    if (sourceIndex >= 0 && targetIndex >= 0) {
-      const [moved] = next.splice(sourceIndex, 1);
-      next.splice(targetIndex, 0, moved);
-      onReorder(next.map((library) => library.id));
+  const clearSettleTimer = () => {
+    if (settleTimerRef.current !== null) {
+      window.clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = null;
     }
   };
 
-  const clearDragState = () => {
+  const resetDragState = () => {
+    clearSettleTimer();
+    draggedElementRef.current?.style.removeProperty("--drag-y");
+    draggedElementRef.current = null;
     dragSessionRef.current = null;
-    dropTargetRef.current = null;
+    previewOrderRef.current = null;
     setDraggedId(null);
-    setDropTargetId(null);
+    setSettlingId(null);
+    setPreviewOrder(null);
+  };
+
+  useEffect(
+    () => () => {
+      clearSettleTimer();
+      draggedElementRef.current?.style.removeProperty("--drag-y");
+    },
+    [],
+  );
+
+  const updatePreviewOrder = (nextOrder: number[]) => {
+    if (previewOrderRef.current?.join(",") === nextOrder.join(",")) {
+      return;
+    }
+    previewOrderRef.current = nextOrder;
+    setPreviewOrder(nextOrder);
   };
 
   const beginLibraryDrag = (
@@ -90,13 +109,30 @@ export function AppSidebar({
     if (event.button !== 0) {
       return;
     }
+    resetDragState();
     suppressClickRef.current = null;
+    const rows = Array.from(
+      listRef.current?.querySelectorAll<HTMLElement>("[data-library-id]") ?? [],
+    );
+    const centers = new Map<number, number>();
+    rows.forEach((row) => {
+      const id = Number(row.dataset.libraryId);
+      const rect = row.getBoundingClientRect();
+      centers.set(id, rect.top + rect.height / 2);
+    });
+    const firstCenter = centers.get(libraries[0]?.id ?? -1);
+    const secondCenter = centers.get(libraries[1]?.id ?? -1);
+    const pitch =
+      firstCenter !== undefined && secondCenter !== undefined
+        ? secondCenter - firstCenter
+        : (rows[0]?.offsetHeight ?? 0) + 4;
     dragSessionRef.current = {
       libraryId,
       pointerId: event.pointerId,
-      startX: event.clientX,
       startY: event.clientY,
-      active: false,
+      moving: false,
+      pitch,
+      centers,
     };
     event.currentTarget.setPointerCapture(event.pointerId);
   };
@@ -106,28 +142,33 @@ export function AppSidebar({
     if (!session || session.pointerId !== event.pointerId) {
       return;
     }
-    if (!session.active) {
-      const distance = Math.hypot(
-        event.clientX - session.startX,
-        event.clientY - session.startY,
-      );
-      if (distance < 5) {
+    if (!session.moving) {
+      if (Math.abs(event.clientY - session.startY) < 5) {
         return;
       }
-      session.active = true;
+      session.moving = true;
+      clearSettleTimer();
+      draggedElementRef.current = event.currentTarget;
+      draggedElementRef.current.style.setProperty("--drag-y", "0px");
       setDraggedId(session.libraryId);
+      setSettlingId(null);
+      setPreviewOrder(libraries.map((library) => library.id));
+      previewOrderRef.current = libraries.map((library) => library.id);
     }
 
     event.preventDefault();
-    const element = document.elementFromPoint(event.clientX, event.clientY);
-    const item = element?.closest("[data-library-id]") as HTMLElement | null;
-    const targetId = item ? Number(item.dataset.libraryId) : null;
-    const nextTarget =
-      targetId !== null && targetId !== session.libraryId ? targetId : null;
-    if (dropTargetRef.current !== nextTarget) {
-      dropTargetRef.current = nextTarget;
-      setDropTargetId(nextTarget);
-    }
+    const dragY = event.clientY - session.startY;
+    event.currentTarget.style.setProperty("--drag-y", `${dragY}px`);
+
+    const nextOrder = libraries
+      .map((library) => library.id)
+      .filter((id) => id !== session.libraryId);
+    const targetIndex = nextOrder.reduce((count, id) => {
+      const center = session.centers.get(id);
+      return center !== undefined && event.clientY > center ? count + 1 : count;
+    }, 0);
+    nextOrder.splice(targetIndex, 0, session.libraryId);
+    updatePreviewOrder(nextOrder);
   };
 
   const endLibraryDrag = (event: ReactPointerEvent<HTMLButtonElement>) => {
@@ -140,20 +181,26 @@ export function AppSidebar({
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
 
-    if (session.active) {
+    if (session.moving) {
       event.preventDefault();
       suppressClickRef.current = session.libraryId;
-      const targetId = dropTargetRef.current;
-      if (targetId !== null) {
-        reorderLibrary(session.libraryId, targetId);
-      }
-      window.setTimeout(() => {
+      const finalOrder = previewOrderRef.current ?? libraries.map((item) => item.id);
+      setDraggedId(null);
+      setSettlingId(session.libraryId);
+      onReorder(finalOrder);
+      window.requestAnimationFrame(() => {
+        draggedElementRef.current?.style.setProperty("--drag-y", "0px");
+      });
+      clearSettleTimer();
+      settleTimerRef.current = window.setTimeout(() => {
+        resetDragState();
         if (suppressClickRef.current === session.libraryId) {
           suppressClickRef.current = null;
         }
-      }, 0);
+      }, 220);
+      return;
     }
-    clearDragState();
+    resetDragState();
   };
 
   const handleLibraryKeyDown = (
@@ -177,6 +224,10 @@ export function AppSidebar({
     [next[index], next[targetIndex]] = [next[targetIndex], next[index]];
     onReorder(next.map((library) => library.id));
   };
+
+  const libraryIds = libraries.map((library) => library.id);
+  const visualOrder = previewOrder ?? libraryIds;
+  const dragPitch = dragSessionRef.current?.pitch ?? 0;
 
   return (
     <aside className="glass-navigation flex h-full w-[264px] shrink-0 flex-col border-y-0 border-l-0 border-r">
@@ -205,11 +256,27 @@ export function AppSidebar({
             还没有影片库。指定一个本地文件夹即可开始，Vaultra 不会修改其中的文件。
           </p>
         ) : (
-          <ul className="flex flex-col gap-1 pb-3">
+          <ul ref={listRef} className="flex flex-col gap-1 pb-3">
             {libraries.map((library) => {
               const active = library.id === selectedId;
-              const dropTarget =
-                dropTargetId === library.id && draggedId !== library.id;
+              const actualIndex = libraries.findIndex(
+                (item) => item.id === library.id,
+              );
+              const visualIndex = visualOrder.indexOf(library.id);
+              const offset =
+                actualIndex >= 0 && visualIndex >= 0
+                  ? (visualIndex - actualIndex) * dragPitch
+                  : 0;
+              const dragging = draggedId === library.id;
+              const settling = settlingId === library.id;
+              const lifted = dragging || settling;
+              const transform = dragging
+                ? "translate3d(0, var(--drag-y, 0px), 0)"
+                : settling
+                  ? "translate3d(0, var(--drag-y, 0px), 0)"
+                  : offset !== 0
+                    ? `translate3d(0, ${offset}px, 0)`
+                    : undefined;
               const button = (
                 <button
                   type="button"
@@ -233,28 +300,31 @@ export function AppSidebar({
                   onKeyDown={(event) =>
                     handleLibraryKeyDown(event, library.id)
                   }
-                  onPointerCancel={clearDragState}
+                  onPointerCancel={resetDragState}
                   onPointerDown={(event) =>
                     beginLibraryDrag(event, library.id)
                   }
                   onPointerMove={moveLibraryDrag}
                   onPointerUp={endLibraryDrag}
+                  style={transform ? { transform } : undefined}
                   className={cn(
-                    "group/library interactive-lift w-full touch-none rounded-lg px-2.5 py-2.5 text-left focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:outline-none",
+                    "group/library w-full touch-none rounded-lg px-2.5 py-2.5 text-left transition-[transform,background-color,border-color,box-shadow,opacity] duration-200 ease-out focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:outline-none",
                     active
-                      ? "bg-brand-soft ring-1 ring-primary/35 shadow-[inset_0_1px_0_rgb(255_255_255_/_4%),0_10px_28px_rgb(0_0_0_/_18%)]"
-                      : "hover:bg-accent/65 hover:shadow-[0_8px_22px_rgb(0_0_0_/_14%)]",
-                    draggedId === library.id &&
-                      "cursor-grabbing select-none opacity-55",
-                    dropTarget && "bg-primary/10 ring-1 ring-primary/45",
+                      ? "bg-primary/12 shadow-[inset_0_1px_0_rgb(255_255_255_/_5%)] hover:bg-primary/16"
+                      : "hover:bg-accent/55",
+                    dragging &&
+                      "relative z-10 cursor-grabbing select-none bg-surface-raised shadow-[inset_0_1px_0_rgb(255_255_255_/_7%)] transition-none",
+                    settling &&
+                      "relative z-10 bg-surface-raised shadow-[inset_0_1px_0_rgb(255_255_255_/_5%)]",
+                    lifted && "opacity-100",
                   )}
                 >
                   <span className="flex items-start gap-2.5">
                     <span
                       className={cn(
-                        "grid size-8 shrink-0 place-items-center rounded-md border transition-colors duration-200",
+                        "grid size-8 shrink-0 place-items-center rounded-md border transition-[color,background-color,border-color,box-shadow] duration-200",
                         active
-                          ? "border-primary/35 bg-primary/14 text-primary"
+                          ? "border-transparent bg-primary text-primary-foreground shadow-[0_7px_18px_rgb(95_192_221_/_18%)]"
                           : "border-border/70 bg-background/35 text-muted-foreground group-hover/library:text-foreground",
                       )}
                     >
@@ -271,7 +341,12 @@ export function AppSidebar({
                           {library.name}
                         </span>
                         <Badge
-                          className="h-5 min-w-6 justify-center border-border/70 bg-background/35 px-1.5 text-[10px] tabular-nums"
+                          className={cn(
+                            "h-5 min-w-6 justify-center px-1.5 text-[10px] tabular-nums",
+                            active
+                              ? "border-primary/20 bg-primary/14 text-primary"
+                              : "border-border/70 bg-background/35",
+                          )}
                           variant="outline"
                         >
                           {library.movie_count}
@@ -282,7 +357,12 @@ export function AppSidebar({
                       </span>
                     </span>
                     <span
-                      className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground/35 transition-[color,background-color,opacity,transform] duration-200 group-hover/library:bg-background/45 group-hover/library:text-muted-foreground group-hover/library:opacity-100"
+                      className={cn(
+                        "grid size-7 shrink-0 place-items-center rounded-md transition-[color,background-color,opacity,transform] duration-200 group-hover/library:bg-background/45 group-hover/library:opacity-100",
+                        active
+                          ? "text-primary/70 group-hover/library:text-primary"
+                          : "text-muted-foreground/35 group-hover/library:text-muted-foreground",
+                      )}
                       title="拖拽排序；Alt + 上/下也可调整顺序"
                     >
                       <GripVertical

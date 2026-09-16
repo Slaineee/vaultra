@@ -144,7 +144,7 @@ export function SettingsDialog({
                         key={source.value}
                         onClick={() => selectSource(source.value)}
                       >
-                        <div className="flex shrink-0 items-center gap-2.5">
+                        <div className="flex min-h-6 shrink-0 items-center gap-2.5">
                           <RadioGroupItem
                             id={`scrape-source-${source.value}`}
                             value={source.value}
@@ -163,89 +163,100 @@ export function SettingsDialog({
                           ) : null}
                         </div>
 
-                        <div className="flex flex-1 flex-col justify-center gap-3 py-4">
-                          <div
-                            className="flex flex-col gap-1.5"
-                            data-source-field
-                            onClick={(event) => event.stopPropagation()}
-                            onPointerDown={(event) => event.stopPropagation()}
+                        <div
+                          className="mt-5 flex flex-col gap-1.5"
+                          data-source-field
+                          onClick={(event) => event.stopPropagation()}
+                          onPointerDown={(event) => event.stopPropagation()}
+                        >
+                          <Label
+                            className="text-[11px] text-muted-foreground"
+                            htmlFor={`scrape-base-${source.value}`}
                           >
-                            <Label
-                              className="text-[11px] text-muted-foreground"
-                              htmlFor={`scrape-base-${source.value}`}
-                            >
-                              域名
-                            </Label>
-                            <Input
-                              id={`scrape-base-${source.value}`}
-                              placeholder={`https://www.${source.value}.com`}
-                              value={
-                                source.value === "javbus"
-                                  ? draft.baseJavbus
-                                  : draft.baseJavlibrary
-                              }
-                              onChange={(event) =>
-                                setDraft((current) => ({
-                                  ...current,
-                                  [source.value === "javbus"
-                                    ? "baseJavbus"
-                                    : "baseJavlibrary"]: event.currentTarget.value,
-                                }))
-                              }
-                            />
-                          </div>
-
-                          <p className="text-xs leading-relaxed text-muted-foreground">
-                            {source.hint}
-                          </p>
+                            域名
+                          </Label>
+                          <Input
+                            id={`scrape-base-${source.value}`}
+                            placeholder={`https://www.${source.value}.com`}
+                            value={
+                              source.value === "javbus"
+                                ? draft.baseJavbus
+                                : draft.baseJavlibrary
+                            }
+                            onChange={(event) =>
+                              setDraft((current) => ({
+                                ...current,
+                                [source.value === "javbus"
+                                  ? "baseJavbus"
+                                  : "baseJavlibrary"]: event.currentTarget.value,
+                              }))
+                            }
+                          />
                         </div>
 
-                        <Separator />
+                        <p className="mt-3 min-h-10 text-xs leading-relaxed text-muted-foreground">
+                          {source.hint}
+                        </p>
 
-                        {source.value === "javlibrary" ? (
-                          <div className="flex min-h-11 items-center justify-between gap-3 pt-3">
-                            <div className="flex min-w-0 items-start gap-2">
-                              <ShieldCheck
-                                className={cn(
-                                  "mt-0.5 size-3.5 shrink-0",
-                                  verified ? "text-primary" : "text-muted-foreground",
-                                )}
-                                aria-hidden
-                              />
-                              <div className="min-w-0">
-                                <span className="block text-[11px] font-medium">
-                                  Cloudflare 验证
-                                </span>
-                                <span className="mt-0.5 block text-[11px] leading-relaxed text-muted-foreground">
-                                  {verified
-                                    ? `已验证 · ${formatStamp(settings.scrape_cookie_javlibrary_at)}`
-                                    : "尚未完成。未验证时批量刮削会在请求前停止。"}
-                                </span>
+                        <div className="mt-auto pt-4">
+                          <Separator />
+
+                          {source.value === "javlibrary" ? (
+                            <div className="flex h-[58px] items-center justify-between gap-3 pt-3">
+                              <div className="flex min-w-0 items-start gap-2">
+                                <ShieldCheck
+                                  className={cn(
+                                    "mt-0.5 size-3.5 shrink-0",
+                                    verified
+                                      ? "text-primary"
+                                      : "text-muted-foreground",
+                                  )}
+                                  aria-hidden
+                                />
+                                <div className="min-w-0">
+                                  <span className="block text-[11px] font-medium">
+                                    Cloudflare 验证
+                                  </span>
+                                  <span className="mt-0.5 block text-[11px] leading-relaxed text-muted-foreground">
+                                    {verified
+                                      ? `已验证 · ${formatStamp(settings.scrape_cookie_javlibrary_at)}`
+                                      : "尚未完成。未验证时批量刮削会在请求前停止。"}
+                                  </span>
+                                </div>
+                              </div>
+                              <Button
+                                disabled={busy}
+                                size="xs"
+                                type="button"
+                                variant={verified ? "outline" : "default"}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  selectSource("javlibrary");
+                                  onVerify();
+                                }}
+                              >
+                                验证
+                              </Button>
+                            </div>
+                          ) : (
+                            <div className="flex h-[58px] items-center pt-3">
+                              <div className="flex items-start gap-2">
+                                <ShieldCheck
+                                  className="mt-0.5 size-3.5 shrink-0 text-success"
+                                  aria-hidden
+                                />
+                                <div className="min-w-0">
+                                  <span className="block text-[11px] font-medium">
+                                    浏览器验证
+                                  </span>
+                                  <span className="mt-0.5 block text-[11px] leading-relaxed text-muted-foreground">
+                                    无需验证，可直接请求。
+                                  </span>
+                                </div>
                               </div>
                             </div>
-                            <Button
-                              disabled={busy}
-                              size="xs"
-                              type="button"
-                              variant={verified ? "outline" : "default"}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                selectSource("javlibrary");
-                                onVerify();
-                              }}
-                            >
-                              验证
-                            </Button>
-                          </div>
-                        ) : (
-                          <div className="flex min-h-11 items-center gap-2 pt-3 text-[11px] text-muted-foreground">
-                            <ShieldCheck
-                              className="size-3.5 shrink-0 text-success"
-                              aria-hidden
-                            />
-                            <span>无需浏览器验证，可直接请求。</span>
-                          </div>
-                        )}
+                          )}
+                        </div>
                       </div>
                     );
                   })}
