@@ -42,6 +42,25 @@
 - **便携版（免安装）**：`npm run tauri build -- --no-bundle` 产出 `src-tauri/target/release/vaultra.exe`，连同 `使用说明.txt` 打包为 `dist-portable/Vaultra-0.4.0-portable.zip`（`dist-portable/` 已加入 .gitignore）。数据默认落在 exe 同级 `data\`，整包可拷贝/U 盘运行。当前版本号 0.4.0（package.json / Cargo.toml / tauri.conf.json 三处保持一致）。
 - 实机冒烟结果（release 便携版）：启动日志写入正常、`mica backdrop requested ok=true`（本机 Win11 生效）、`db self test: sqlite ok, schema_version=3`。
 
+### 第十二轮：库排序拖拽隔离与设置页排版（2026-09-17，v0.6.6）
+
+用户反馈多影片库时拖拽排序条目不生效，拖动过程中反而触发“拖动影片进入影片库”；设置页两个刮削源下方仍留下大片空白，来源卡内部也没有形成稳定的视觉中心。
+
+**根因**：`AppSidebar` 的库条目使用 HTML `draggable`。在 WebView2 中，页面内 HTML 拖拽会进入 Tauri 的原生 drag/drop 事件通道，与 `useDragDrop` 的全窗口视频投放监听冲突，所以应用把库排序识别成文件拖入。单纯在 `onDragOver` 上补 `preventDefault` 不能可靠隔离两个拖放体系。
+
+**修复**：
+
+1. **库排序改为 pointer capture**：删除库条目的 `draggable` 与 `DataTransfer` 逻辑，改为在 `app-sidebar.tsx` 内用 pointerdown / pointermove / pointerup 和 `elementFromPoint` 计算目标条目。超过 5px 才进入排序态，拖动结束后抑制随后的 click；同时增加 `Alt + ArrowUp/ArrowDown` 键盘排序，避免破坏可访问性。原生视频文件投放通道不再被页面内排序触发。
+2. **设置页改为全宽分区**：`settings-dialog.tsx` 使用固定可用高度；刮削来源占满上方两列，网络与抓取节奏并排，重置状态与日志并排。来源卡改为 flex 纵向节奏，域名和说明在中部占满并居中，状态区固定在底部；JavBus 增加“无需浏览器验证”的事实状态，使两张来源卡高度与视觉重心一致。
+3. **规范固化**：`AGENTS.md` 增加侧栏排序实现约束，`PLAN.md` 更新侧栏排序与设置 Dialog 的已确认结构，避免后续重新引入 HTML `draggable`。
+
+**验证**：
+
+- `npm run build` 通过。
+- 浏览器 demo 实际拖动库条目，顺序从 `[1, 2]` 正确变为 `[2, 1]`，再拖回；全过程没有出现“松开以添加视频文件”的全屏投放层。
+- 设置页在 `1440x900` 下完整呈现所有分区；在最小 `960x540` 下保持纵向滚动，无横向溢出。
+- `npm run tauri build -- --no-bundle` 通过，便携版刷新为 `dist-portable\Vaultra.exe`，大小 12,215,296 bytes，SHA-256 `50508310C231F8802750C3C68EC6078DEF13BD7FCA7180819729BBE202E40B27`。
+
 ### 第十一轮：UI/UX 视觉重构（2026-09-16，v0.6.6）
 
 用户基于 `1440x900` 实机截图指出：新建影片库弹窗向下错位、背景被过度影响；设置里的 JavLibrary 未验证状态被截断；侧栏拖拽手柄尺寸和位置失衡；标题栏与主体背景割裂；大量组件缺少 hover/press/focus 反馈，可读性和动效不足。
@@ -229,6 +248,8 @@
 ### 采用 Tailwind v4 + shadcn/ui
 
 选择原因：设计 token、暗色主题与交互原语（Dialog/Sheet/Dropdown/Slider/ToggleGroup）一次性对齐，组件代码落在仓库里便于后续改造；shadcn 组件统一从 `cn` 包导入合并函数（`@/lib/utils` 也 re-export 同一个 `cn`）。图标统一 `lucide-react`。
+
+**shadcn/ui 设计规范（2026-09-17）**：使用或设计 shadcn/ui 相关内容时，必须先阅读并遵循 [$shadcn](<C:\Users\Jiawei Lee\.codex\skills\shadcn\SKILL.md>)。按该 skill 的项目上下文、现有组件、组件文档、内置变体、语义 token 和验证流程执行，不凭记忆猜 API 或另起一套组件写法。
 
 ### 封面比例与尺寸交给用户
 

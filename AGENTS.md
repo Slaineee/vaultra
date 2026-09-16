@@ -64,7 +64,7 @@ Recommended dials:
 ### Required design skills
 
 Any UI work — a new screen, a redesign, a layout or visual fix — must start by
-reading these two skills and following them, in this order:
+reading these two general skills and following them, in this order:
 
 1. **design-taste-frontend** — `C:\Users\Jiawei Lee\.codex\skills\taste-skill\SKILL.md`
    Pick the design direction before writing markup; on redesigns audit the
@@ -73,6 +73,11 @@ reading these two skills and following them, in this order:
    Operate-mode craft floor: hierarchy, spacing rhythm, states (hover /
    focus-visible / disabled / loading / empty), contrast, motion budget, and the
    anti-slop bans. Run its checks as one batched pass, not a polish loop.
+
+**shadcn/ui work:** When using or designing anything related to shadcn/ui, also
+read and follow [$shadcn](<C:\Users\Jiawei Lee\.codex\skills\shadcn\SKILL.md>)
+before editing. Follow its project-context, component-docs, existing-component,
+built-in-variant, semantic-token, and verification workflow instead of guessing.
 
 Read each `SKILL.md` in full before editing, and keep the rules below consistent
 with what they prescribe. Skills never override product requirements in this
@@ -107,6 +112,11 @@ line in `MEMORY.md`.
   title bar owns the wordmark `Vaultra`, the version from `package.json`
   (injected as `__APP_VERSION__`) and the minimize / maximize / close controls;
   do not reintroduce a sidebar brand block, logo tile, tagline or subtitle.
+- Library reordering must use pointer capture, not HTML `draggable`. In
+  WebView2/Tauri, an internal HTML drag can enter the native file-drop channel
+  and trigger the full-window "add video files" overlay instead of reordering.
+  Keep pointer sorting state local to `app-sidebar.tsx` and keep
+  `Alt + ArrowUp/ArrowDown` as the keyboard equivalent.
 - Show an immersive title and search area when a library is selected.
 - Provide three library-ingest actions in the main library view: scan folder,
   drag and drop video files, and add a video file path manually.

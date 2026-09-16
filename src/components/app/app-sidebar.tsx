@@ -1,4 +1,9 @@
-import { useState } from "react";
+import {
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import {
   FolderPlus,
   GripVertical,
@@ -47,23 +52,130 @@ export function AppSidebar({
 }: AppSidebarProps) {
   const [draggedId, setDraggedId] = useState<number | null>(null);
   const [dropTargetId, setDropTargetId] = useState<number | null>(null);
+  const dragSessionRef = useRef<{
+    libraryId: number;
+    pointerId: number;
+    startX: number;
+    startY: number;
+    active: boolean;
+  } | null>(null);
+  const dropTargetRef = useRef<number | null>(null);
+  const suppressClickRef = useRef<number | null>(null);
 
-  const dropLibrary = (targetId: number) => {
-    if (draggedId === null || draggedId === targetId) {
-      setDraggedId(null);
-      setDropTargetId(null);
+  const reorderLibrary = (sourceId: number, targetId: number) => {
+    if (sourceId === targetId) {
       return;
     }
     const next = [...libraries];
-    const sourceIndex = next.findIndex((library) => library.id === draggedId);
+    const sourceIndex = next.findIndex((library) => library.id === sourceId);
     const targetIndex = next.findIndex((library) => library.id === targetId);
     if (sourceIndex >= 0 && targetIndex >= 0) {
       const [moved] = next.splice(sourceIndex, 1);
       next.splice(targetIndex, 0, moved);
       onReorder(next.map((library) => library.id));
     }
+  };
+
+  const clearDragState = () => {
+    dragSessionRef.current = null;
+    dropTargetRef.current = null;
     setDraggedId(null);
     setDropTargetId(null);
+  };
+
+  const beginLibraryDrag = (
+    event: ReactPointerEvent<HTMLButtonElement>,
+    libraryId: number,
+  ) => {
+    if (event.button !== 0) {
+      return;
+    }
+    suppressClickRef.current = null;
+    dragSessionRef.current = {
+      libraryId,
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      active: false,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
+  const moveLibraryDrag = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const session = dragSessionRef.current;
+    if (!session || session.pointerId !== event.pointerId) {
+      return;
+    }
+    if (!session.active) {
+      const distance = Math.hypot(
+        event.clientX - session.startX,
+        event.clientY - session.startY,
+      );
+      if (distance < 5) {
+        return;
+      }
+      session.active = true;
+      setDraggedId(session.libraryId);
+    }
+
+    event.preventDefault();
+    const element = document.elementFromPoint(event.clientX, event.clientY);
+    const item = element?.closest("[data-library-id]") as HTMLElement | null;
+    const targetId = item ? Number(item.dataset.libraryId) : null;
+    const nextTarget =
+      targetId !== null && targetId !== session.libraryId ? targetId : null;
+    if (dropTargetRef.current !== nextTarget) {
+      dropTargetRef.current = nextTarget;
+      setDropTargetId(nextTarget);
+    }
+  };
+
+  const endLibraryDrag = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const session = dragSessionRef.current;
+    if (!session || session.pointerId !== event.pointerId) {
+      return;
+    }
+
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+
+    if (session.active) {
+      event.preventDefault();
+      suppressClickRef.current = session.libraryId;
+      const targetId = dropTargetRef.current;
+      if (targetId !== null) {
+        reorderLibrary(session.libraryId, targetId);
+      }
+      window.setTimeout(() => {
+        if (suppressClickRef.current === session.libraryId) {
+          suppressClickRef.current = null;
+        }
+      }, 0);
+    }
+    clearDragState();
+  };
+
+  const handleLibraryKeyDown = (
+    event: ReactKeyboardEvent<HTMLButtonElement>,
+    libraryId: number,
+  ) => {
+    if (
+      !event.altKey ||
+      (event.key !== "ArrowUp" && event.key !== "ArrowDown")
+    ) {
+      return;
+    }
+    const index = libraries.findIndex((library) => library.id === libraryId);
+    const targetIndex =
+      event.key === "ArrowUp" ? index - 1 : index + 1;
+    if (index < 0 || targetIndex < 0 || targetIndex >= libraries.length) {
+      return;
+    }
+    event.preventDefault();
+    const next = [...libraries];
+    [next[index], next[targetIndex]] = [next[targetIndex], next[index]];
+    onReorder(next.map((library) => library.id));
   };
 
   return (
@@ -102,43 +214,38 @@ export function AppSidebar({
                 <button
                   type="button"
                   aria-current={active ? "true" : undefined}
-                  draggable
-                  onClick={() => onSelect(library.id)}
-                  onDragStart={(event) => {
-                    setDraggedId(library.id);
-                    event.dataTransfer.effectAllowed = "move";
-                    event.dataTransfer.setData("text/plain", String(library.id));
-                  }}
-                  onDragEnd={() => {
-                    setDraggedId(null);
-                    setDropTargetId(null);
-                  }}
-                  onDragOver={(event) => {
-                    if (draggedId === null || draggedId === library.id) {
+                  aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+                  data-library-id={library.id}
+                  onClick={() => {
+                    if (suppressClickRef.current === library.id) {
+                      suppressClickRef.current = null;
                       return;
                     }
-                    event.preventDefault();
-                    event.dataTransfer.dropEffect = "move";
-                    setDropTargetId(library.id);
+                    onSelect(library.id);
                   }}
-                  onDragLeave={(event) => {
-                    const related = event.relatedTarget;
-                    if (!(related instanceof Node) || !event.currentTarget.contains(related)) {
-                      setDropTargetId((current) =>
-                        current === library.id ? null : current,
-                      );
+                  onClickCapture={(event) => {
+                    if (suppressClickRef.current === library.id) {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      suppressClickRef.current = null;
                     }
                   }}
-                  onDrop={(event) => {
-                    event.preventDefault();
-                    dropLibrary(library.id);
-                  }}
+                  onKeyDown={(event) =>
+                    handleLibraryKeyDown(event, library.id)
+                  }
+                  onPointerCancel={clearDragState}
+                  onPointerDown={(event) =>
+                    beginLibraryDrag(event, library.id)
+                  }
+                  onPointerMove={moveLibraryDrag}
+                  onPointerUp={endLibraryDrag}
                   className={cn(
-                    "group/library interactive-lift w-full rounded-lg px-2.5 py-2.5 text-left focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:outline-none",
+                    "group/library interactive-lift w-full touch-none rounded-lg px-2.5 py-2.5 text-left focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:outline-none",
                     active
                       ? "bg-brand-soft ring-1 ring-primary/35 shadow-[inset_0_1px_0_rgb(255_255_255_/_4%),0_10px_28px_rgb(0_0_0_/_18%)]"
                       : "hover:bg-accent/65 hover:shadow-[0_8px_22px_rgb(0_0_0_/_14%)]",
-                    draggedId === library.id && "opacity-55",
+                    draggedId === library.id &&
+                      "cursor-grabbing select-none opacity-55",
                     dropTarget && "bg-primary/10 ring-1 ring-primary/45",
                   )}
                 >
@@ -176,7 +283,7 @@ export function AppSidebar({
                     </span>
                     <span
                       className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground/35 transition-[color,background-color,opacity,transform] duration-200 group-hover/library:bg-background/45 group-hover/library:text-muted-foreground group-hover/library:opacity-100"
-                      title="拖拽排序"
+                      title="拖拽排序；Alt + 上/下也可调整顺序"
                     >
                       <GripVertical
                         className="size-4 cursor-grab active:cursor-grabbing"

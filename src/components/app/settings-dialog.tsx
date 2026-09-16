@@ -102,16 +102,16 @@ export function SettingsDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="overflow-hidden p-0 sm:max-w-[980px]">
-        <div className="flex max-h-[calc(100dvh-2.5rem)] min-h-0 flex-col">
-          <DialogHeader className="border-b border-border/60 px-6 pt-5 pb-4">
+        <div className="flex h-[min(780px,calc(100dvh-2rem))] min-h-0 flex-col">
+          <DialogHeader className="shrink-0 border-b border-border/60 px-6 pt-5 pb-4">
             <DialogTitle className="font-display text-xl tracking-[-0.015em]">设置</DialogTitle>
             <DialogDescription>
               抓取和网络配置只影响 Vaultra，不会改动影片文件。
             </DialogDescription>
           </DialogHeader>
 
-          <div className="min-h-0 overflow-y-auto px-6 py-5">
-            <div className="grid gap-6 md:grid-cols-[minmax(0,1.45fr)_minmax(270px,0.8fr)]">
+          <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+            <div className="flex flex-col gap-5">
               <section className="flex min-w-0 flex-col gap-3">
                 <div className="flex flex-col gap-1">
                   <h3 className="text-sm font-semibold">刮削来源</h3>
@@ -121,7 +121,7 @@ export function SettingsDialog({
                 </div>
 
                 <RadioGroup
-                  className="grid items-start gap-3 sm:grid-cols-2"
+                  className="grid items-stretch gap-3 sm:grid-cols-2"
                   value={draft.source}
                   onValueChange={(value) => {
                     if (value) {
@@ -134,7 +134,7 @@ export function SettingsDialog({
                     return (
                       <div
                         className={cn(
-                          "interactive-lift flex cursor-pointer flex-col rounded-xl border p-3.5",
+                          "interactive-lift flex h-full min-h-[216px] cursor-pointer flex-col rounded-xl p-4",
                           "surface-panel",
                           selected
                             ? "border-primary/55 shadow-[inset_0_1px_0_rgb(255_255_255_/_5%),0_14px_36px_rgb(0_0_0_/_24%),0_0_0_1px_rgb(95_192_221_/_12%)]"
@@ -144,7 +144,7 @@ export function SettingsDialog({
                         key={source.value}
                         onClick={() => selectSource(source.value)}
                       >
-                        <div className="flex items-center gap-2.5">
+                        <div className="flex shrink-0 items-center gap-2.5">
                           <RadioGroupItem
                             id={`scrape-source-${source.value}`}
                             value={source.value}
@@ -163,87 +163,97 @@ export function SettingsDialog({
                           ) : null}
                         </div>
 
-                        <div
-                          className="mt-3 flex flex-col gap-1.5 pl-6"
-                          data-source-field
-                          onClick={(event) => event.stopPropagation()}
-                          onPointerDown={(event) => event.stopPropagation()}
-                        >
-                          <Label
-                            className="text-[11px] text-muted-foreground"
-                            htmlFor={`scrape-base-${source.value}`}
+                        <div className="flex flex-1 flex-col justify-center gap-3 py-4">
+                          <div
+                            className="flex flex-col gap-1.5"
+                            data-source-field
+                            onClick={(event) => event.stopPropagation()}
+                            onPointerDown={(event) => event.stopPropagation()}
                           >
-                            域名
-                          </Label>
-                          <Input
-                            id={`scrape-base-${source.value}`}
-                            placeholder={`https://www.${source.value}.com`}
-                            value={
-                              source.value === "javbus"
-                                ? draft.baseJavbus
-                                : draft.baseJavlibrary
-                            }
-                            onChange={(event) =>
-                              setDraft((current) => ({
-                                ...current,
-                                [source.value === "javbus"
-                                  ? "baseJavbus"
-                                  : "baseJavlibrary"]: event.currentTarget.value,
-                              }))
-                            }
-                          />
+                            <Label
+                              className="text-[11px] text-muted-foreground"
+                              htmlFor={`scrape-base-${source.value}`}
+                            >
+                              域名
+                            </Label>
+                            <Input
+                              id={`scrape-base-${source.value}`}
+                              placeholder={`https://www.${source.value}.com`}
+                              value={
+                                source.value === "javbus"
+                                  ? draft.baseJavbus
+                                  : draft.baseJavlibrary
+                              }
+                              onChange={(event) =>
+                                setDraft((current) => ({
+                                  ...current,
+                                  [source.value === "javbus"
+                                    ? "baseJavbus"
+                                    : "baseJavlibrary"]: event.currentTarget.value,
+                                }))
+                              }
+                            />
+                          </div>
+
+                          <p className="text-xs leading-relaxed text-muted-foreground">
+                            {source.hint}
+                          </p>
                         </div>
 
-                        <p className="mt-3 pl-6 text-xs leading-relaxed text-muted-foreground">
-                          {source.hint}
-                        </p>
+                        <Separator />
 
                         {source.value === "javlibrary" ? (
-                          <div className="mt-4 border-t border-border/60 pt-3">
-                            <div className="flex items-start justify-between gap-3">
+                          <div className="flex min-h-11 items-center justify-between gap-3 pt-3">
+                            <div className="flex min-w-0 items-start gap-2">
+                              <ShieldCheck
+                                className={cn(
+                                  "mt-0.5 size-3.5 shrink-0",
+                                  verified ? "text-primary" : "text-muted-foreground",
+                                )}
+                                aria-hidden
+                              />
                               <div className="min-w-0">
-                                <div className="flex items-center gap-2">
-                                  <ShieldCheck
-                                    className={cn(
-                                      "size-3.5",
-                                      verified ? "text-primary" : "text-muted-foreground",
-                                    )}
-                                    aria-hidden
-                                  />
-                                  <span className="text-xs font-medium">
-                                    Cloudflare 验证
-                                  </span>
-                                </div>
-                                <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
+                                <span className="block text-[11px] font-medium">
+                                  Cloudflare 验证
+                                </span>
+                                <span className="mt-0.5 block text-[11px] leading-relaxed text-muted-foreground">
                                   {verified
                                     ? `已验证 · ${formatStamp(settings.scrape_cookie_javlibrary_at)}`
                                     : "尚未完成。未验证时批量刮削会在请求前停止。"}
-                                </p>
+                                </span>
                               </div>
-                              <Button
-                                disabled={busy}
-                                size="xs"
-                                type="button"
-                                variant={verified ? "outline" : "default"}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  selectSource("javlibrary");
-                                  onVerify();
-                                }}
-                              >
-                                验证
-                              </Button>
                             </div>
+                            <Button
+                              disabled={busy}
+                              size="xs"
+                              type="button"
+                              variant={verified ? "outline" : "default"}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                selectSource("javlibrary");
+                                onVerify();
+                              }}
+                            >
+                              验证
+                            </Button>
                           </div>
-                        ) : null}
+                        ) : (
+                          <div className="flex min-h-11 items-center gap-2 pt-3 text-[11px] text-muted-foreground">
+                            <ShieldCheck
+                              className="size-3.5 shrink-0 text-success"
+                              aria-hidden
+                            />
+                            <span>无需浏览器验证，可直接请求。</span>
+                          </div>
+                        )}
                       </div>
                     );
                   })}
                 </RadioGroup>
               </section>
 
-              <div className="flex min-w-0 flex-col gap-4">
-                <section className="surface-control flex flex-col gap-3 rounded-xl p-3.5">
+              <div className="grid gap-4 md:grid-cols-2">
+                <section className="surface-control flex min-w-0 flex-col gap-3 rounded-xl p-4">
                   <div className="flex flex-col gap-1">
                     <h3 className="text-sm font-semibold">网络</h3>
                     <p className="text-xs leading-relaxed text-muted-foreground">
@@ -268,9 +278,14 @@ export function SettingsDialog({
                   </div>
                 </section>
 
-                <section className="surface-control flex flex-col gap-3 rounded-xl p-3.5">
-                  <h3 className="text-sm font-semibold">抓取节奏</h3>
-                  <div className="grid gap-3">
+                <section className="surface-control flex min-w-0 flex-col gap-3 rounded-xl p-4">
+                  <div className="flex flex-col gap-1">
+                    <h3 className="text-sm font-semibold">抓取节奏</h3>
+                    <p className="text-xs leading-relaxed text-muted-foreground">
+                      批量刮削按此节奏请求，并优先复用缓存。
+                    </p>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-3">
                     <div className="flex flex-col gap-1.5">
                       <Label className="text-[11px]" htmlFor="scrape-cache">
                         缓存天数
@@ -321,8 +336,10 @@ export function SettingsDialog({
                     </div>
                   </div>
                 </section>
+              </div>
 
-                <section className="surface-control flex flex-col gap-3 rounded-xl p-3.5">
+              <div className="grid gap-4 md:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
+                <section className="surface-control flex flex-col gap-3 rounded-xl p-4">
                   <div className="flex flex-col gap-1">
                     <h3 className="text-sm font-semibold">重置刮削状态</h3>
                     <p className="text-xs leading-relaxed text-muted-foreground">
@@ -344,12 +361,13 @@ export function SettingsDialog({
                   </div>
                 </section>
 
-                <Separator />
-
-                <section className="flex flex-col gap-2">
+                <section className="surface-control flex min-w-0 flex-col gap-3 rounded-xl p-4">
                   <h3 className="text-sm font-semibold">日志</h3>
-                  <div className="surface-control flex items-center gap-2 rounded-xl px-3 py-2.5">
-                    <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                  <div className="flex min-w-0 items-center gap-2">
+                    <FileText
+                      className="size-4 shrink-0 text-muted-foreground"
+                      aria-hidden
+                    />
                     <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">
                       {logPath ?? "日志未启用"}
                     </span>
@@ -362,7 +380,7 @@ export function SettingsDialog({
             </div>
           </div>
 
-          <DialogFooter className="border-t border-border/60 bg-popover/92 px-6 py-4">
+          <DialogFooter className="shrink-0 border-t border-border/60 bg-popover/92 px-6 py-4">
             <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
               取消
             </Button>
