@@ -426,12 +426,11 @@ function App() {
       try {
         const message = await api.openMovie(movieId);
         toast.success(message);
-        await refreshMovies();
       } catch (error) {
         toast.error(`打开影片失败：${error}`);
       }
     },
-    [refreshMovies],
+    [],
   );
 
   const reportImport = useCallback(
