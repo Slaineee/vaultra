@@ -1638,7 +1638,7 @@ async fn open_scrape_verification(app: tauri::AppHandle, source: String) -> Resu
     tauri::async_runtime::spawn(async move {
         // A human check takes seconds; the cap keeps the watcher from running
         // forever if the window is left in the background.
-        for _ in 0..900 {
+        for _ in 0..60 {
             tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
 
             let Some(window) = handle.get_webview_window(VERIFY_WINDOW_LABEL) else {
@@ -1685,6 +1685,9 @@ async fn open_scrape_verification(app: tauri::AppHandle, source: String) -> Resu
             if !confirmed {
                 forget_clearance();
                 logger::warn(&format!("javlibrary clearance rejected: {failure}"));
+                if let Some(window) = handle.get_webview_window(VERIFY_WINDOW_LABEL) {
+                    let _ = window.close();
+                }
                 let _ = handle.emit(
                     "scrape-verification",
                     ScrapeVerificationEvent {
@@ -1715,6 +1718,9 @@ async fn open_scrape_verification(app: tauri::AppHandle, source: String) -> Resu
             return;
         }
         logger::warn("scrape verification timed out");
+        if let Some(window) = handle.get_webview_window(VERIFY_WINDOW_LABEL) {
+            let _ = window.close();
+        }
         let _ = handle.emit(
             "scrape-verification",
             ScrapeVerificationEvent {
