@@ -659,14 +659,61 @@ function App() {
     [libraryMovies],
   );
 
-  /** Open the browser-check window for a source that sits behind Cloudflare. */
-  const startVerification = useCallback(async (source: ScrapeSource = "javlibrary") => {
+  /**
+   * One-shot reset of everything that can keep a source looking handled: the
+   * saved credential, the metadata cache and the webview's cookies + HTML
+   * cache (a cached page is why the check window once skipped the challenge).
+   */
+  const resetScrapeState = useCallback(async () => {
+    setBusyAction("scrape-reset");
     try {
-      await api.openScrapeVerification(source);
+      const summary = await api.resetScrapeState();
+      const parts = [
+        summary.credential_cleared ? "验证凭证已清除" : "没有保存的凭证",
+        `元数据缓存 ${summary.cache_rows} 条`,
+        summary.browsing_data_cleared ? "浏览器数据已清除" : "浏览器数据清除失败",
+      ];
+      const toastFn = summary.browsing_data_cleared ? toast.success : toast.warning;
+      toastFn(`已重置刮削状态：${parts.join(" · ")}`);
+      await reloadSettings();
+      setResetOpen(false);
+      return true;
     } catch (error) {
-      toast.error(`无法打开验证窗口：${String(error)}`);
+      toast.error(`重置失败：${String(error)}`);
+      return false;
+    } finally {
+      setBusyAction(null);
     }
-  }, []);
+  }, [reloadSettings]);
+
+  /** Open the browser-check window for a source that sits behind Cloudflare. */
+  const startVerification = useCallback(
+    async (
+      source: ScrapeSource = "javlibrary",
+      options?: { resetFirst?: boolean },
+    ) => {
+      if (options?.resetFirst && !(await resetScrapeState())) {
+        return;
+      }
+      try {
+        await api.openScrapeVerification(source);
+      } catch (error) {
+        toast.error(`无法打开验证窗口：${String(error)}`);
+      }
+    },
+    [resetScrapeState],
+  );
+
+  /**
+   * A challenge can mean two different things: no credential yet, or a saved
+   * credential that the site no longer accepts. The latter must clear the stale
+   * credential and browsing cache before reopening the check window.
+   */
+  const verifyJavLibrary = useCallback(() => {
+    void startVerification("javlibrary", {
+      resetFirst: settings.scrape_cookie_javlibrary.trim().length > 0,
+    });
+  }, [settings.scrape_cookie_javlibrary, startVerification]);
 
   const handleVerification = useCallback(
     (event: ScrapeVerificationEvent) => {
@@ -693,31 +740,6 @@ function App() {
   );
 
   useScrapeVerification(handleVerification);
-
-  /**
-   * One-shot reset of everything that can keep a source looking handled: the
-   * saved credential, the metadata cache and the webview's cookies + HTML
-   * cache (a cached page is why the check window once skipped the challenge).
-   */
-  const confirmReset = useCallback(async () => {
-    setBusyAction("scrape-reset");
-    try {
-      const summary = await api.resetScrapeState();
-      const parts = [
-        summary.credential_cleared ? "验证凭证已清除" : "没有保存的凭证",
-        `元数据缓存 ${summary.cache_rows} 条`,
-        summary.browsing_data_cleared ? "浏览器数据已清除" : "浏览器数据清除失败",
-      ];
-      const toastFn = summary.browsing_data_cleared ? toast.success : toast.warning;
-      toastFn(`已重置刮削状态：${parts.join(" · ")}`);
-      await reloadSettings();
-      setResetOpen(false);
-    } catch (error) {
-      toast.error(`重置失败：${String(error)}`);
-    } finally {
-      setBusyAction(null);
-    }
-  }, [reloadSettings]);
 
   const scrapeOne = useCallback(
     async (movieId: number, code: string, force: boolean, candidateUrl?: string | null) => {
@@ -753,7 +775,7 @@ function App() {
             duration: 15000,
             action: {
               label: "去验证",
-              onClick: () => void startVerification("javlibrary"),
+              onClick: verifyJavLibrary,
             },
           });
         } else {
@@ -764,7 +786,7 @@ function App() {
         setScrapeBusy(false);
       }
     },
-    [loadDetail, refreshCoverImages, refreshMovies, startVerification],
+    [loadDetail, refreshCoverImages, refreshMovies, verifyJavLibrary],
   );
 
   const scrapeBatch = useCallback(
@@ -796,7 +818,7 @@ function App() {
             duration: 15000,
             action: {
               label: "去验证",
-              onClick: () => void startVerification("javlibrary"),
+              onClick: verifyJavLibrary,
             },
           });
         } else {
@@ -810,7 +832,7 @@ function App() {
             duration: 15000,
             action: {
               label: "去验证",
-              onClick: () => void startVerification("javlibrary"),
+              onClick: verifyJavLibrary,
             },
           });
         } else {
@@ -827,7 +849,7 @@ function App() {
       refreshCoverImages,
       refreshMovies,
       selectedId,
-      startVerification,
+      verifyJavLibrary,
     ],
   );
 
@@ -925,7 +947,7 @@ function App() {
           duration: 15000,
           action: {
             label: "去验证",
-            onClick: () => void startVerification("javlibrary"),
+            onClick: verifyJavLibrary,
           },
         });
       } else {
@@ -939,7 +961,7 @@ function App() {
           duration: 15000,
           action: {
             label: "去验证",
-            onClick: () => void startVerification("javlibrary"),
+            onClick: verifyJavLibrary,
           },
         });
       } else {
@@ -954,7 +976,7 @@ function App() {
     refreshCoverImages,
     refreshMovies,
     selectedIds,
-    startVerification,
+    verifyJavLibrary,
   ]);
 
   const confirmDelete = useCallback(async () => {
@@ -1214,7 +1236,7 @@ function App() {
         />
 
         <SettingsDialog
-          busy={scrapeBusy}
+          busy={scrapeBusy || busyAction === "scrape-reset"}
           logPath={logPath}
           open={settingsOpen}
           settings={settings}
@@ -1226,7 +1248,7 @@ function App() {
               .catch((error) => toast.error(`打开日志目录失败：${error}`));
           }}
           onSave={saveScrapeSettings}
-          onVerify={() => void startVerification("javlibrary")}
+          onVerify={verifyJavLibrary}
           onRequestReset={() => {
             setSettingsOpen(false);
             setResetOpen(true);
@@ -1236,7 +1258,7 @@ function App() {
         <ResetScrapeDialog
           busy={busyAction === "scrape-reset"}
           open={resetOpen}
-          onConfirm={() => void confirmReset()}
+          onConfirm={() => void resetScrapeState()}
           onOpenChange={setResetOpen}
         />
 

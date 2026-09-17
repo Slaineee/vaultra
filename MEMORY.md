@@ -115,6 +115,23 @@
 - `npm run build` 通过。
 - `npm run tauri build -- --no-bundle` 通过；便携版刷新为 `dist-portable\Vaultra.exe`，大小 12,221,440 bytes，SHA-256 `9DD888B301F7CBFDEAEC285E46E7BC75A3BB7A9492707BCC6A2184234E46C2F1`。
 
+### 第十八轮：验证入口按凭证状态重置（2026-09-17，v0.6.6）
+
+用户要求：JavLibrary 已保存凭证时，设置里的验证按钮改为「重置并验证」，点击后先执行“重置刮削状态”，再进入验证流程；刮削失败 toast 的「去验证」也要按当前凭证状态选择直接验证，或先重置再验证。
+
+**实现**：
+
+1. 前端抽出可复用的 `resetScrapeState`，保留原有确认入口的汇报内容，并让“重置并验证”复用同一条重置链路。
+2. `startVerification` 增加 `resetFirst` 选项：只有重置成功才打开验证窗口；设置卡在 `verified` 时直接走该组合路径。
+3. 未验证的刮削 toast 统一改用 `verifyJavLibrary`：未保存凭证时直接打开验证窗口，已保存凭证时先重置并重新读取设置，再打开验证窗口。
+4. 设置卡按钮文案随状态切换为「验证 / 重置并验证」，重置与验证进行中禁用相关入口，避免重复触发。
+
+**验证**：
+
+- 浏览器 demo 实测未验证状态显示「验证」，临时注入凭证后显示「重置并验证」；点击后先清除凭证与浏览器数据，设置状态随即回到「未验证 / 验证」，再进入验证窗口流程。
+- `npm run build`、`cargo fmt --all -- --check`、`cargo test`（70 passed / 0 failed / 7 ignored）与 `git diff --check` 均通过。
+- `npm run tauri build -- --no-bundle` 通过；便携版刷新为 `dist-portable\Vaultra.exe`，大小 12,222,976 bytes，SHA-256 `A15330020D26279C2E2F88A35A1DB43DA4874CCAD21AF100A2C492FC9546E5A9`。
+
 ### 第十七轮：刮削并发、路径唯一性、日志与验证复原（2026-09-17，v0.6.6）
 
 本轮修复 review 发现的 5 个问题：
