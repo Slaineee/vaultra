@@ -6,8 +6,6 @@ type CoverModeSpec = {
   /** width / height, used to derive row heights from the chosen card width. */
   aspect: number;
   aspectClass: string;
-  /** Card widths the stepped size control stops on. */
-  presets: readonly number[];
   field: "cover_portrait" | "cover_landscape";
   kind: "portrait" | "landscape";
 };
@@ -17,7 +15,6 @@ export const COVER_MODES: Record<CoverMode, CoverModeSpec> = {
     label: "竖版",
     aspect: 147 / 200,
     aspectClass: "aspect-[147/200]",
-    presets: [130, 170, 210, 260],
     field: "cover_portrait",
     kind: "portrait",
   },
@@ -25,20 +22,18 @@ export const COVER_MODES: Record<CoverMode, CoverModeSpec> = {
     label: "横版",
     aspect: 800 / 535,
     aspectClass: "aspect-[800/535]",
-    presets: [240, 320, 420, 540],
     field: "cover_landscape",
     kind: "landscape",
   },
 };
 
 export const COVER_MODE_ORDER: CoverMode[] = ["portrait", "landscape"];
-export const COVER_SIZE_LABELS = ["小", "较小", "较大", "大"] as const;
 
-export function clampCoverSize(value: number): number {
+export function clampCoverColumns(value: number): number {
   if (!Number.isFinite(value)) {
-    return 1;
+    return 2;
   }
-  return Math.min(COVER_SIZE_LABELS.length - 1, Math.max(0, Math.round(value)));
+  return Math.min(10, Math.max(2, Math.round(value)));
 }
 
 export function coverPathFor(

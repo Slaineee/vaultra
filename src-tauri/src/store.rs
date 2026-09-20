@@ -459,8 +459,8 @@ impl CoverKind {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct UiSettings {
     pub cover_mode: String,
-    pub cover_size_portrait: i64,
-    pub cover_size_landscape: i64,
+    pub cover_columns_portrait: i64,
+    pub cover_columns_landscape: i64,
     pub view_mode: String,
     pub sort_key: String,
     pub scrape_source: String,
@@ -1297,16 +1297,16 @@ fn set_movie_actors(
     Ok(())
 }
 
-const ENUM_SETTING_VALUES: [(&str, &[&str]); 6] = [
+const ENUM_SETTING_VALUES: [(&str, &[&str]); 4] = [
     ("cover_mode", &["portrait", "landscape"]),
-    ("cover_size_portrait", &["0", "1", "2", "3"]),
-    ("cover_size_landscape", &["0", "1", "2", "3"]),
     ("view_mode", &["grid", "list"]),
     ("sort_key", &["added", "code", "title"]),
     ("scrape_source", &["javbus", "javlibrary"]),
 ];
 
-const NUMBER_SETTING_RANGES: [(&str, i64, i64); 4] = [
+const NUMBER_SETTING_RANGES: [(&str, i64, i64); 6] = [
+    ("cover_columns_portrait", 2, 10),
+    ("cover_columns_landscape", 2, 10),
     ("scrape_cache_days", 0, 365),
     ("scrape_delay_ms", 0, 10_000),
     ("scrape_timeout_secs", 5, 120),
@@ -1390,7 +1390,17 @@ pub fn get_ui_settings(conn: &Connection) -> std::result::Result<UiSettings, Str
             .and_then(|value| value.parse::<i64>().ok())
             .unwrap_or(fallback)
     };
-    let cover_size = |key: &str| number(key, 1).clamp(0, 3);
+    let cover_columns = |key: &str, legacy_key: &str, legacy: [i64; 4], fallback: i64| {
+        lookup(key)
+            .and_then(|value| value.parse::<i64>().ok())
+            .filter(|value| (2..=10).contains(value))
+            .or_else(|| {
+                lookup(legacy_key)
+                    .and_then(|value| value.parse::<i64>().ok())
+                    .map(|value| legacy[value.clamp(0, 3) as usize])
+            })
+            .unwrap_or(fallback)
+    };
     let text = |key: &str, fallback: &str| {
         lookup(key)
             .map(|value| value.trim().to_string())
@@ -1400,8 +1410,18 @@ pub fn get_ui_settings(conn: &Connection) -> std::result::Result<UiSettings, Str
 
     Ok(UiSettings {
         cover_mode: lookup("cover_mode").unwrap_or_else(|| "portrait".to_string()),
-        cover_size_portrait: cover_size("cover_size_portrait"),
-        cover_size_landscape: cover_size("cover_size_landscape"),
+        cover_columns_portrait: cover_columns(
+            "cover_columns_portrait",
+            "cover_size_portrait",
+            [8, 6, 5, 4],
+            6,
+        ),
+        cover_columns_landscape: cover_columns(
+            "cover_columns_landscape",
+            "cover_size_landscape",
+            [4, 3, 2, 2],
+            3,
+        ),
         view_mode: lookup("view_mode").unwrap_or_else(|| "grid".to_string()),
         sort_key: lookup("sort_key").unwrap_or_else(|| "added".to_string()),
         scrape_source: lookup("scrape_source").unwrap_or_else(|| "javbus".to_string()),
@@ -2384,29 +2404,65 @@ mod tests {
 
         let defaults = get_ui_settings(&conn).unwrap();
         assert_eq!(defaults.cover_mode, "portrait");
-        assert_eq!(defaults.cover_size_portrait, 1);
-        assert_eq!(defaults.cover_size_landscape, 1);
+        assert_eq!(defaults.cover_columns_portrait, 6);
+        assert_eq!(defaults.cover_columns_landscape, 3);
         assert_eq!(defaults.view_mode, "grid");
         assert_eq!(defaults.sort_key, "added");
 
         set_ui_setting(&conn, "cover_mode", "landscape").unwrap();
-        set_ui_setting(&conn, "cover_size_landscape", "3").unwrap();
+        set_ui_setting(&conn, "cover_columns_landscape", "3").unwrap();
         set_ui_setting(&conn, "sort_key", "code").unwrap();
 
         let stored = get_ui_settings(&conn).unwrap();
         assert_eq!(stored.cover_mode, "landscape");
-        assert_eq!(stored.cover_size_landscape, 3);
-        assert_eq!(stored.cover_size_portrait, 1);
+        assert_eq!(stored.cover_columns_landscape, 3);
+        assert_eq!(stored.cover_columns_portrait, 6);
         assert_eq!(stored.sort_key, "code");
 
         assert!(set_ui_setting(&conn, "cover_mode", "square").is_err());
-        assert!(set_ui_setting(&conn, "cover_size_portrait", "9").is_err());
+        assert!(set_ui_setting(&conn, "cover_columns_portrait", "1").is_err());
+        assert!(set_ui_setting(&conn, "cover_columns_portrait", "11").is_err());
+        assert!(set_ui_setting(&conn, "cover_size_portrait", "3").is_err());
         assert!(set_ui_setting(&conn, "unknown_key", "value").is_err());
         // The scrape source is exactly one of the two providers.
         set_ui_setting(&conn, "scrape_source", "javlibrary").unwrap();
         assert_eq!(get_ui_settings(&conn).unwrap().scrape_source, "javlibrary");
         assert!(set_ui_setting(&conn, "scrape_source", "auto").is_err());
         assert!(set_ui_setting(&conn, "scrape_fallback", "1").is_err());
+    }
+
+    #[test]
+    fn migrates_legacy_cover_size_settings_to_columns() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('cover_size_portrait', '3')",
+            [],
+        )
+        .unwrap();
+
+        let settings = get_ui_settings(&conn).unwrap();
+        assert_eq!(settings.cover_columns_portrait, 4);
+        assert_eq!(settings.cover_columns_landscape, 3);
+
+        // Migration is read-only: the old key remains for rollback, and the
+        // new key is not created until the user actually changes the setting.
+        let legacy: String = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'cover_size_portrait'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(legacy, "3");
+        let migrated_rows: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM settings WHERE key = 'cover_columns_portrait'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(migrated_rows, 0);
     }
 
     #[test]

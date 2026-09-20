@@ -123,8 +123,8 @@ let libraries: Library[] = [
 
 const DEFAULT_SETTINGS: UiSettings = {
   cover_mode: "portrait",
-  cover_size_portrait: 1,
-  cover_size_landscape: 1,
+  cover_columns_portrait: 6,
+  cover_columns_landscape: 3,
   view_mode: "grid",
   sort_key: "added",
   scrape_source: "javbus",
@@ -342,12 +342,22 @@ export async function invokeMock<T>(command: string, args: MockArgs): Promise<T>
       case "set_ui_setting": {
         const key = args?.key as keyof UiSettings;
         const raw = args?.value as string;
+        if (
+          key === "cover_columns_portrait" ||
+          key === "cover_columns_landscape"
+        ) {
+          const parsed = Number(raw);
+          if (!Number.isFinite(parsed)) {
+            throw new Error("列数必须是数字");
+          }
+          const columns = Math.min(10, Math.max(2, Math.round(parsed)));
+          settings = { ...settings, [key]: columns };
+          writeSettings(settings);
+          return null;
+        }
         settings = {
           ...settings,
-          [key]:
-            key === "cover_size_portrait" || key === "cover_size_landscape"
-              ? Number(raw)
-              : raw,
+          [key]: raw,
         };
         writeSettings(settings);
         return null;

@@ -130,8 +130,11 @@ line in `MEMORY.md`.
   drag and drop video files, and add a video file path manually.
 - The main view is a cover wall. Each movie can store two covers: portrait
   (147x200) and landscape (800x535). The wall switches between those ratios and
-  offers four preset sizes per ratio (portrait 130/170/210/260px, landscape
-  240/320/420/540px); both the ratio and each size are remembered.
+  lets the user choose the number of covers per row. Card widths fill the
+  available content width; portrait supports 2-10 target columns and landscape
+  supports 2-10 as a stored preference, with the effective range clamped by the
+  current window width. Both the ratio and each column preference are
+  remembered.
 - A missing cover shows the shared placeholder tile. Never substitute the other
   ratio at render time, never fabricate covers or metadata, and never generate a
   cover from the video file: the only cover sources are scraping and manual
@@ -192,6 +195,10 @@ line in `MEMORY.md`.
 - List-view virtual row height follows the selected thumbnail height. Enlarging
   portrait or landscape thumbnails must add row height instead of letting labels
   overlap the next movie.
+- Cover-wall row height follows the computed card width. The virtualizer must
+  remeasure when either the effective column count or the row height changes,
+  otherwise resizing the window without changing columns leaves stale row
+  offsets and the cards overlap.
 
 ### Visual Language
 

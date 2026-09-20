@@ -80,8 +80,8 @@ export type SortKey = "added" | "code" | "title";
 
 export type UiSettings = {
   cover_mode: CoverMode;
-  cover_size_portrait: number;
-  cover_size_landscape: number;
+  cover_columns_portrait: number;
+  cover_columns_landscape: number;
   view_mode: ViewMode;
   sort_key: SortKey;
   scrape_source: ScrapeSource;

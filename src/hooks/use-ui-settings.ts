@@ -5,8 +5,8 @@ import type { UiSettings } from "@/lib/types";
 
 const DEFAULT_SETTINGS: UiSettings = {
   cover_mode: "portrait",
-  cover_size_portrait: 1,
-  cover_size_landscape: 1,
+  cover_columns_portrait: 6,
+  cover_columns_landscape: 3,
   view_mode: "grid",
   sort_key: "added",
   scrape_source: "javbus",

@@ -25,6 +25,7 @@ import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { useCoverLayout } from "@/hooks/use-cover-layout";
 import { useDragDrop } from "@/hooks/use-drag-drop";
 import { useElementHeight } from "@/hooks/use-element-height";
 import { useLibraries } from "@/hooks/use-libraries";
@@ -34,11 +35,12 @@ import { useScrapeVerification } from "@/hooks/use-scrape-verification";
 import { useScrapeProgress } from "@/hooks/use-scrape-progress";
 import { useUiSettings } from "@/hooks/use-ui-settings";
 import { api, isDemoMode, scrapeFailure } from "@/lib/api";
-import { clampCoverSize } from "@/lib/covers";
+import { clampCoverColumns } from "@/lib/covers";
 import { pickCoverImage, pickVideoFiles } from "@/lib/pickers";
 import { cn } from "@/lib/utils";
 import type {
   CoverKind,
+  CoverMode,
   Library,
   MovieActions,
   MovieDetail,
@@ -194,6 +196,9 @@ function App() {
   const [editIntent, setEditIntent] = useState(false);
   const [headerRef, headerHeight] = useElementHeight<HTMLElement>();
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [coverColumnPreview, setCoverColumnPreview] = useState<
+    Partial<Record<CoverMode, number>>
+  >({});
 
   const backdropReady = useWindowBackdrop();
   const refreshCoverImages = useCallback(() => {
@@ -1033,10 +1038,33 @@ function App() {
     [editMovie, openCover, openMovie, playMovie, revealLocation, scrapeOne],
   );
 
-  const coverSizeIndex = clampCoverSize(
+  const storedCoverColumns = clampCoverColumns(
     settings.cover_mode === "portrait"
-      ? settings.cover_size_portrait
-      : settings.cover_size_landscape,
+      ? settings.cover_columns_portrait
+      : settings.cover_columns_landscape,
+  );
+  const coverColumns =
+    coverColumnPreview[settings.cover_mode] ?? storedCoverColumns;
+  const coverLayout = useCoverLayout({
+    hostRef: scrollRef,
+    mode: settings.cover_mode,
+    columns: coverColumns,
+    measurementKey: selectedId,
+  });
+
+  const previewCoverColumns = useCallback(
+    (columns: number | null) => {
+      setCoverColumnPreview((previous) => {
+        const next = { ...previous };
+        if (columns === null) {
+          delete next[settings.cover_mode];
+        } else {
+          next[settings.cover_mode] = columns;
+        }
+        return next;
+      });
+    },
+    [settings.cover_mode],
   );
 
   return (
@@ -1073,9 +1101,11 @@ function App() {
                 actorOptions={actorOptions}
                 group={group}
                 library={selected}
+                layout={coverLayout}
                 makerOptions={makerOptions}
                 movieCount={moviesLoading ? null : visibleMovies.length}
                 onGroupChange={setGroup}
+                onColumnPreview={previewCoverColumns}
                 onManualPath={() => setManualDialogOpen(true)}
                 onPickFiles={() => void pickFiles()}
                 onQueryChange={setQuery}
@@ -1147,6 +1177,7 @@ function App() {
                         actions={movieActions}
                         coverRevision={coverRevision}
                         loading={moviesLoading}
+                        layout={coverLayout}
                         mode={settings.cover_mode}
                         movies={visibleMovies}
                         onToggleSelect={toggleSelect}
@@ -1154,13 +1185,13 @@ function App() {
                         selectedId={selectedMovieId}
                         selectedIds={selectedIds}
                         selectionMode={selectionMode}
-                        sizeIndex={coverSizeIndex}
                       />
                     ) : (
                       <MovieList
                         actions={movieActions}
                         coverRevision={coverRevision}
                         loading={moviesLoading}
+                        layout={coverLayout}
                         mode={settings.cover_mode}
                         movies={visibleMovies}
                         onToggleSelect={toggleSelect}
@@ -1168,7 +1199,6 @@ function App() {
                         selectedId={selectedMovieId}
                         selectedIds={selectedIds}
                         selectionMode={selectionMode}
-                        sizeIndex={coverSizeIndex}
                       />
                     )}
                   </div>

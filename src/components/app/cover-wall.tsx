@@ -1,18 +1,21 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { CoverCard } from "@/components/app/cover-card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { COVER_MODES, clampCoverSize } from "@/lib/covers";
+import {
+  COVER_GAP,
+  type CoverLayout,
+} from "@/hooks/use-cover-layout";
+import { COVER_MODES } from "@/lib/covers";
 import type { CoverMode, MovieActions, MovieSummary } from "@/lib/types";
 
-const GAP = 16;
 /** `mt-2` plus the fixed caption block in `CoverCard`. */
 const CAPTION_HEIGHT = 42;
 
 type CoverWallProps = {
   movies: MovieSummary[];
   mode: CoverMode;
-  sizeIndex: number;
+  layout: CoverLayout;
   loading: boolean;
   selectedId: number | null;
   scrollRef: React.RefObject<HTMLDivElement | null>;
@@ -26,7 +29,7 @@ type CoverWallProps = {
 export function CoverWall({
   movies,
   mode,
-  sizeIndex,
+  layout,
   loading,
   selectedId,
   scrollRef,
@@ -36,30 +39,11 @@ export function CoverWall({
   coverRevision,
   onToggleSelect,
 }: CoverWallProps) {
-  const [width, setWidth] = useState(0);
-  const observerRef = useRef<ResizeObserver | null>(null);
-
-  // Callback ref: the wall container mounts after the first (loading) render.
-  const containerRef = useCallback((element: HTMLDivElement | null) => {
-    observerRef.current?.disconnect();
-    observerRef.current = null;
-
-    if (!element) {
-      return;
-    }
-    const update = () => setWidth(element.clientWidth);
-    update();
-    const observer = new ResizeObserver(update);
-    observer.observe(element);
-    observerRef.current = observer;
-  }, []);
-
   const spec = COVER_MODES[mode];
-  const cardWidth = spec.presets[clampCoverSize(sizeIndex)];
-  const columns = Math.max(1, Math.floor((width + GAP) / (cardWidth + GAP)));
+  const { cardWidth, effectiveColumns } = layout;
   const mediaHeight = Math.round(cardWidth / spec.aspect);
-  const rowHeight = mediaHeight + CAPTION_HEIGHT + GAP;
-  const rowCount = Math.ceil(movies.length / columns);
+  const rowHeight = mediaHeight + CAPTION_HEIGHT + COVER_GAP;
+  const rowCount = Math.ceil(movies.length / effectiveColumns);
 
   const virtualizer = useVirtualizer({
     count: rowCount,
@@ -70,14 +54,16 @@ export function CoverWall({
 
   useEffect(() => {
     virtualizer.measure();
-  }, [virtualizer, rowHeight, columns]);
+  }, [effectiveColumns, rowHeight, virtualizer]);
 
   return (
-    <div ref={containerRef} className="px-6 pt-4 pb-8">
+    <div className="px-6 pt-4 pb-8">
       {loading && movies.length === 0 ? (
         <div
           className="grid gap-4"
-          style={{ gridTemplateColumns: `repeat(auto-fill, ${cardWidth}px)` }}
+          style={{
+            gridTemplateColumns: `repeat(${effectiveColumns}, ${cardWidth}px)`,
+          }}
         >
           {Array.from({ length: 12 }).map((_, index) => (
             <Skeleton
@@ -90,16 +76,16 @@ export function CoverWall({
       ) : (
         <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
           {virtualizer.getVirtualItems().map((row) => {
-            const start = row.index * columns;
-            const rowMovies = movies.slice(start, start + columns);
+            const start = row.index * effectiveColumns;
+            const rowMovies = movies.slice(start, start + effectiveColumns);
             return (
               <div
                 className="absolute inset-x-0 grid"
-                key={row.key}
+                key={`${effectiveColumns}-${row.key}`}
                 style={{
                   transform: `translateY(${row.start}px)`,
-                  gap: GAP,
-                  gridTemplateColumns: `repeat(${columns}, minmax(0, ${cardWidth}px))`,
+                  gap: COVER_GAP,
+                  gridTemplateColumns: `repeat(${effectiveColumns}, ${cardWidth}px)`,
                 }}
               >
                 {rowMovies.map((movie) => (

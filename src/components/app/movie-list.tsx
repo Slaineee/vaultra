@@ -22,7 +22,8 @@ import {
 } from "@/components/ui/context-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CoverImage } from "@/components/app/cover-image";
-import { COVER_MODES, clampCoverSize, coverPathFor } from "@/lib/covers";
+import type { CoverLayout } from "@/hooks/use-cover-layout";
+import { COVER_MODES, coverPathFor } from "@/lib/covers";
 import { formatDuration } from "@/lib/format";
 import type { CoverMode, MovieActions, MovieSummary } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -35,7 +36,7 @@ const ROW_FRAME_HEIGHT = 2;
 type MovieListProps = {
   movies: MovieSummary[];
   mode: CoverMode;
-  sizeIndex: number;
+  layout: CoverLayout;
   loading: boolean;
   selectedId: number | null;
   scrollRef: React.RefObject<HTMLDivElement | null>;
@@ -97,7 +98,7 @@ function movieMenu(movie: MovieSummary, actions: MovieActions) {
 export function MovieList({
   movies,
   mode,
-  sizeIndex,
+  layout,
   loading,
   selectedId,
   scrollRef,
@@ -108,7 +109,7 @@ export function MovieList({
   onToggleSelect,
 }: MovieListProps) {
   const spec = COVER_MODES[mode];
-  const cardWidth = spec.presets[clampCoverSize(sizeIndex)];
+  const { cardWidth } = layout;
   const thumbWidth = Math.round(cardWidth * 0.42);
   const thumbHeight = Math.round(thumbWidth / spec.aspect);
   const rowContentHeight = Math.max(

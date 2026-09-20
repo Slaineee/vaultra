@@ -35,8 +35,9 @@ import {
 import { Separator } from "@/components/ui/separator";
 import { Slider } from "@/components/ui/slider";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { COVER_MODES, COVER_MODE_ORDER, COVER_SIZE_LABELS, clampCoverSize } from "@/lib/covers";
+import { COVER_MODES, COVER_MODE_ORDER, clampCoverColumns } from "@/lib/covers";
 import { formatCount } from "@/lib/format";
+import type { CoverLayout } from "@/hooks/use-cover-layout";
 import type { Library, ScanProgress, ScrapeProgress, UiSettings } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -64,6 +65,7 @@ type LibraryHeaderProps = {
   pendingScrapeCount: number;
   selectionMode: boolean;
   selectedCount: number;
+  layout: CoverLayout;
   onScrapeMissing: () => void;
   onScrapeAll: () => void;
   /** Stops the batch that is currently running. */
@@ -76,6 +78,7 @@ type LibraryHeaderProps = {
   onQueryChange: (value: string) => void;
   onGroupChange: (value: GroupFilter) => void;
   onSettingsChange: <K extends keyof UiSettings>(key: K, value: UiSettings[K]) => void;
+  onColumnPreview: (columns: number | null) => void;
   onScan: () => void;
   onPickFiles: () => void;
   onManualPath: () => void;
@@ -100,6 +103,7 @@ export const LibraryHeader = forwardRef<HTMLElement, LibraryHeaderProps>(
       pendingScrapeCount,
       selectionMode,
       selectedCount,
+      layout,
       onScrapeMissing,
       onScrapeAll,
       onCancelScrape,
@@ -111,6 +115,7 @@ export const LibraryHeader = forwardRef<HTMLElement, LibraryHeaderProps>(
       onQueryChange,
       onGroupChange,
       onSettingsChange,
+      onColumnPreview,
       onScan,
       onPickFiles,
       onManualPath,
@@ -118,13 +123,13 @@ export const LibraryHeader = forwardRef<HTMLElement, LibraryHeaderProps>(
     ref,
   ) {
     const mode = settings.cover_mode;
-    const spec = COVER_MODES[mode];
-    const sizeIndex = clampCoverSize(
+    const storedColumns = clampCoverColumns(
       mode === "portrait"
-        ? settings.cover_size_portrait
-        : settings.cover_size_landscape,
+        ? settings.cover_columns_portrait
+        : settings.cover_columns_landscape,
     );
-    const sizeKey = mode === "portrait" ? "cover_size_portrait" : "cover_size_landscape";
+    const columnsKey =
+      mode === "portrait" ? "cover_columns_portrait" : "cover_columns_landscape";
     const scanning = progress !== null && progress.phase !== "done";
     const percent =
       progress && progress.total > 0
@@ -263,16 +268,22 @@ export const LibraryHeader = forwardRef<HTMLElement, LibraryHeaderProps>(
 
           <div className="flex items-center gap-2">
             <Slider
-              aria-label="封面尺寸"
+              aria-label="每行封面数量"
               className="w-20 xl:w-28"
-              max={COVER_SIZE_LABELS.length - 1}
-              min={0}
+              max={layout.maxColumns}
+              min={layout.minColumns}
               step={1}
-              value={[sizeIndex]}
-              onValueChange={([value]) => onSettingsChange(sizeKey, value ?? 0)}
+              value={[layout.effectiveColumns]}
+              onValueChange={([value]) => onColumnPreview(value ?? storedColumns)}
+              onValueCommit={([value]) => {
+                if (value !== undefined) {
+                  onSettingsChange(columnsKey, value);
+                }
+                onColumnPreview(null);
+              }}
             />
             <span className="w-[68px] text-[11px] whitespace-nowrap tabular-nums text-muted-foreground">
-              {COVER_SIZE_LABELS[sizeIndex]} · {spec.presets[sizeIndex]}px
+              每行 {layout.effectiveColumns} 列
             </span>
           </div>
 
