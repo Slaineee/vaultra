@@ -37,8 +37,7 @@ Frontend layout after the 2026-09 cover-wall rebuild:
 - **Every finished round ships a portable exe for real-machine testing**: build
   with `npm run tauri build -- --no-bundle` and copy
   `src-tauri/target/release/vaultra.exe` to `dist-portable\Vaultra.exe`. The exe is
-  the only artefact - do not add a zip and do not write or refresh a
-  `使用说明.txt` unless the user asks for one.
+  the only artefact.
 
 ## Coding Style & Naming Conventions
 
