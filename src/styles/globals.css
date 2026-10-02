@@ -44,6 +44,8 @@
   --surface-panel: #141b25;
   --surface-raised: #18212d;
   --surface-glass-solid: #18212b;
+  /* Solid fallback for the denser toolbar tint under reduced transparency. */
+  --surface-glass-strong: #1a2430;
   --surface-overlay: rgb(8 12 17 / 88%);
   --shadow-panel: 0 28px 80px rgb(0 0 0 / 52%);
   --shadow-raised: 0 12px 34px rgb(0 0 0 / 28%);
@@ -53,7 +55,11 @@
   --motion-base: 220ms;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 
-  /* Glass tokens: one semantic set, reused by every translucent surface. */
+  /*
+   * Glass tokens: one semantic set, reused by every translucent surface.
+   * Chrome surfaces are flat tints of the shared window field and differ only
+   * in density, so no two blocks can disagree about a gradient angle.
+   */
   --glass-blur: 24px;
   --glass-saturate: 118%;
   --glass-tint: color-mix(in srgb, #101720 82%, transparent);
@@ -66,6 +72,7 @@
   --glass-rim: color-mix(in srgb, #ffffff 14%, transparent);
   --glass-radius: 12px;
   --glass-shadow: 0 18px 44px rgb(0 0 0 / 34%);
+  /* Floating overlays only; docked chrome stays flat. */
   --glass-highlight: linear-gradient(180deg, rgb(255 255 255 / 6%), transparent 46%);
 }
 
@@ -185,39 +192,50 @@
   /*
    * Window foundation. Solid until the native backdrop is confirmed, then
    * tinted so Mica reads through without losing text contrast.
+   *
+   * One light source only: an accent wash anchored to the top-left corner plus
+   * a single top-edge highlight. Opposing corner washes were removed because
+   * every docked surface samples this field, so two light sources made the
+   * title bar, rail and toolbar read as three unrelated gradient blocks.
    */
   .app-foundation {
     background-color: var(--background);
     background-image:
-      radial-gradient(circle at 8% -10%, rgb(95 192 221 / 11%), transparent 38%),
-      radial-gradient(circle at 100% 110%, rgb(31 40 60 / 42%), transparent 44%),
-      linear-gradient(180deg, rgb(255 255 255 / 1.5%), transparent 28%);
+      radial-gradient(120% 80% at 0% 0%, rgb(95 192 221 / 9%), transparent 58%),
+      linear-gradient(180deg, rgb(255 255 255 / 2.2%), transparent 24%);
   }
 
   :root[data-system-backdrop="active"] .app-foundation {
     background-color: color-mix(in srgb, var(--background) 82%, transparent);
   }
 
+  /*
+   * Docked chrome is a flat tint, never its own gradient. The title bar and the
+   * rail share one density; the toolbar uses a denser one so scrolling cover art
+   * still cannot read as if it overlaps the controls.
+   */
   .glass-navigation,
   .glass-toolbar,
   .glass-transient {
     color: var(--foreground);
     border: 1px solid var(--glass-border);
     background-color: var(--surface-glass-solid);
-    box-shadow: inset 0 1px 0 var(--glass-rim);
   }
 
   .glass-toolbar {
     border-width: 0 0 1px 0;
     border-radius: 0;
-    box-shadow:
-      inset 0 -1px 0 var(--glass-rim),
-      0 8px 26px rgb(0 0 0 / 18%);
   }
 
+  /*
+   * The title bar continues the rail instead of floating as a fourth block:
+   * one rim on the window's top edge, one hairline underneath.
+   */
   .app-titlebar {
-    background-color: transparent;
-    box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--border) 72%, transparent);
+    background-color: var(--surface-glass-solid);
+    box-shadow:
+      inset 0 1px 0 var(--glass-rim),
+      inset 0 -1px 0 var(--glass-border);
   }
 
   .surface-panel {
@@ -256,12 +274,17 @@
     @media (prefers-reduced-transparency: no-preference) {
       .glass-navigation,
       .glass-toolbar,
-      .glass-transient {
+      .glass-transient,
+      .app-titlebar {
         background-color: var(--glass-tint);
-        background-image: var(--glass-highlight);
         backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
         -webkit-backdrop-filter: blur(var(--glass-blur))
           saturate(var(--glass-saturate));
+      }
+
+      /* Only floating overlays carry a top highlight. */
+      .glass-transient {
+        background-image: var(--glass-highlight);
       }
 
       .glass-toolbar {
@@ -281,11 +304,16 @@
 @media (prefers-reduced-transparency: reduce) {
   .glass-navigation,
   .glass-toolbar,
-  .glass-transient {
+  .glass-transient,
+  .app-titlebar {
     background-color: var(--surface-glass-solid);
     background-image: none;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
+  }
+
+  .glass-toolbar {
+    background-color: var(--surface-glass-strong);
   }
 
   [data-slot="dialog-overlay"],
@@ -303,6 +331,7 @@
   body,
   #root,
   .app-foundation,
+  .app-titlebar,
   .glass-navigation,
   .glass-toolbar,
   .glass-transient,

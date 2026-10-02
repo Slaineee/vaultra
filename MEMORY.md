@@ -44,6 +44,33 @@
 - **便携版（免安装）**：`npm run tauri build -- --no-bundle` 产出 `src-tauri/target/release/vaultra.exe`，连同 `使用说明.txt` 打包为 `dist-portable/Vaultra-0.4.0-portable.zip`（`dist-portable/` 已加入 .gitignore）。数据默认落在 exe 同级 `data\`，整包可拷贝/U 盘运行。当前版本号 0.4.0（package.json / Cargo.toml / tauri.conf.json 三处保持一致）。
 - 实机冒烟结果（release 便携版）：启动日志写入正常、`mica backdrop requested ok=true`（本机 Win11 生效）、`db self test: sqlite ok, schema_version=3`。
 
+### 第十九轮：外壳底色统一（2026-10-02，v0.6.6）
+
+用户实机反馈：侧栏、工具栏、标题栏的底色像三个各自独立的渐变色块，渐变角度互不一致。
+
+**根因**：三块外壳各自带一套渐变。
+
+1. `.app-foundation` 同时用两个方向相反的角向径向渐变（左上冰青 11% + 右下 slate 42%）加一条顶部高光，等于两个光源。
+2. `--glass-highlight`（180deg 白色顶部高光）被逐面板复用，侧栏和工具栏各自从自己的顶边重新开始，接缝处相位断裂。
+3. 标题栏 `background-color: transparent`，直接透出 foundation 的斜向渐变。
+4. 侧栏有 `inset 0 1px 0` 顶部白边而工具栏没有，`y=40` 处那条线只画了侧栏一段。
+
+**修复**：改成「一整块窗面 + 三种密度」。
+
+1. `.app-foundation` 只留一个光源：左上锚定冰青径向（`120% 80% at 0% 0%`，9%，58% 收尾）+ 一条 180deg 顶部高光；删掉右下反向径向。
+2. 停靠外壳一律平涂、不再自带渐变，`.glass-navigation` / `.glass-toolbar` 去掉 `background-image: var(--glass-highlight)`；只有浮动浮层 `.glass-transient` 保留顶部高光。
+3. `.app-titlebar` 从透明改为与侧栏同密度（`--glass-tint`）的平涂，带一条全宽顶部 rim 和一条全宽底部 hairline；侧栏不再单独画顶部白边，`y=40` 的接缝线现在横贯整窗。
+4. 工具栏维持更密的 `--glass-tint-strong`（91%），滚动封面不会透出来读成压住控件；新增 `--surface-glass-strong: #1a2430` 作为 reduced-transparency 下工具栏的实心兜底（此前该模式下工具栏与侧栏同色，密度层级丢失）。
+5. 删除 `.glass-toolbar` 里被组件 Tailwind `shadow-[...]` 覆盖、实际从未渲染的 `box-shadow`。
+
+**验证**：
+
+- 计算样式核对：`.app-foundation` 的 `background-image` 只剩 2 层且无右下径向；`.glass-navigation` / `.glass-toolbar` 的 `background-image` 为 `none`；`.app-titlebar` 与 `.glass-navigation` 背景同为 `color(srgb 0.0627451 0.0901961 0.12549 / 0.82)`。
+- 浏览器 demo 在 1440×900 与最小 960×540 下逐块比对：标题栏与侧栏连成一整块框架，工具栏是更密的单一横带，接缝处不再出现角度突变。
+- 滚动封面墙复查：封面从工具栏下方滑过时没有透出，遮挡关系仍成立。
+- `npm run build` 通过；`impeccable detect --json src` 回到改动前基线（8 条字号 + 1 条滚动条圆角误报，无新增）。
+- `npm run tauri build -- --no-bundle` 通过；便携版刷新为 `dist-portable\Vaultra.exe`，大小 12,225,024 bytes，SHA-256 `75D5CF9B6FB6483DC41D38072DF9FEF7E9BD69F49DDA32D1356B3F3DBD5F5A67`。
+
 ### 第十三轮：拖动层级与来源卡基线精修（2026-09-17，v0.6.6）
 
 用户实机反馈：拖动影片库条目时圆角会变化，并出现明显的黑色外阴影；设置页两个刮削源的状态分割线与状态区视觉重心不够一致，地址框下方说明文字到分割线的间距偏大。
