@@ -58,7 +58,7 @@
 
 **结果**：`src/` 与 `src-tauri/` 中不再出现 `glass`、`mica`、`backdrop-blur`、`backdrop-filter`、窗口 `transparent` 标志或 `set_effects`。`prefers-reduced-motion` 与 `forced-colors` 兜底保留，`prefers-reduced-transparency` 已无对象可降级。
 
-**验证**：`cargo test` 71 passed / 0 failed / 7 ignored；`npm run build` 通过。
+**验证**：`cargo test` 71 passed / 0 failed / 7 ignored；`npm run build` 通过。**实机确认（2026-10-04）**：启动首帧没有闪白，并且去掉 `transparent: true` 之后窗口仍保留 Windows 系统圆角，没有变成直角 —— 所以不需要为了圆角把透明窗口加回来。
 
 ### 第十九轮：外壳底色统一（2026-10-02，v0.6.6）
 
