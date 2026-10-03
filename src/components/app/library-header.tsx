@@ -146,7 +146,7 @@ export const LibraryHeader = forwardRef<HTMLElement, LibraryHeaderProps>(
     return (
       <header
         ref={ref}
-        className="glass-toolbar absolute inset-x-0 top-0 z-20 shadow-[0_12px_32px_rgb(0_0_0_/_20%)]"
+        className="shell-toolbar absolute inset-x-0 top-0 z-20 shadow-[0_12px_32px_rgb(0_0_0_/_20%)]"
       >
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-6 pt-4 pb-3">
           <div className="min-w-[180px] flex-1 basis-[260px]">

@@ -44,7 +44,7 @@ export function ScrapeCandidateDialog({
               <button
                 type="button"
                 onClick={() => onPick(candidate)}
-                className="w-full rounded-lg border border-border bg-card/50 px-3 py-2.5 text-left transition-colors duration-150 hover:border-primary/50 hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:outline-none"
+                className="w-full rounded-lg border border-border bg-card px-3 py-2.5 text-left transition-colors duration-150 hover:border-primary/50 hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:outline-none"
               >
                 <span className="flex items-baseline gap-2">
                   <span className="font-mono text-[11px] tracking-wide text-primary">

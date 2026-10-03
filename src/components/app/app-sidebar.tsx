@@ -315,7 +315,7 @@ export function AppSidebar({
   const dragPitch = dragSessionRef.current?.pitch ?? 0;
 
   return (
-    <aside className="glass-navigation flex h-full w-[264px] shrink-0 flex-col border-y-0 border-l-0 border-r">
+    <aside className="shell-nav flex h-full w-[264px] shrink-0 flex-col border-y-0 border-l-0 border-r">
       <div className="px-3 pt-3">
         <Button
           className="w-full justify-start gap-2 border-primary/20 bg-primary/12 text-foreground hover:bg-primary/18"

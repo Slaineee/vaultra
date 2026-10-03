@@ -392,7 +392,7 @@ export function SettingsDialog({
             </div>
           </div>
 
-          <DialogFooter className="shrink-0 border-t border-border/60 bg-popover/92 px-6 py-4">
+          <DialogFooter className="shrink-0 border-t border-border/60 bg-popover px-6 py-4">
             <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
               取消
             </Button>

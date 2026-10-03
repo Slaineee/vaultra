@@ -27,7 +27,7 @@ export function CoverSlot({
   const spec = COVER_MODES[kind];
 
   return (
-    <div className="rounded-lg border border-border bg-card/60 p-3">
+    <div className="rounded-lg border border-border bg-card p-3">
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-medium">{spec.label}封面</span>
       </div>

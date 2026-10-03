@@ -9,8 +9,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-#[cfg(target_os = "windows")]
-use tauri::window::{Effect, EffectsBuilder};
 use tauri::{Emitter, Manager};
 use tauri_plugin_opener::OpenerExt;
 
@@ -893,29 +891,6 @@ fn get_ui_settings() -> Result<store::UiSettings, String> {
 fn set_ui_setting(key: String, value: String) -> Result<(), String> {
     let conn = store::open_app()?;
     store::set_ui_setting(&conn, &key, &value)
-}
-
-/// Ask Windows for a Mica window backdrop.
-///
-/// Returns `true` when the effect was dispatched. Tauri applies the effect on
-/// the main thread without surfacing compositor errors, so the frontend also
-/// checks it is running on Windows 11 before making the app shell translucent.
-/// When this returns `false` the shell keeps its opaque, readable background.
-#[cfg(target_os = "windows")]
-#[tauri::command]
-fn enable_window_backdrop(window: tauri::Window) -> Result<bool, String> {
-    let result = window
-        .set_effects(EffectsBuilder::new().effect(Effect::Mica).build())
-        .map_err(|error| error.to_string());
-    logger::info(&format!("mica backdrop requested ok={}", result.is_ok()));
-    result?;
-    Ok(true)
-}
-
-#[cfg(not(target_os = "windows"))]
-#[tauri::command]
-fn enable_window_backdrop(_window: tauri::Window) -> Result<bool, String> {
-    Ok(false)
 }
 
 /// Reveal the main window only after React has loaded the first library and
@@ -1985,7 +1960,6 @@ pub fn run() {
             update_movie_meta,
             get_ui_settings,
             set_ui_setting,
-            enable_window_backdrop,
             show_main_window,
             open_scrape_verification,
             reset_scrape_state,

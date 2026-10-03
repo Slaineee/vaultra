@@ -143,8 +143,6 @@ export const api = {
   setUiSetting: (key: keyof UiSettings, value: string) =>
     call<void>("set_ui_setting", { key, value }),
 
-  enableWindowBackdrop: () => call<boolean>("enable_window_backdrop"),
-
   logFrontend: (level: "info" | "warn" | "error", message: string) =>
     call<void>("log_frontend", { level, message }),
   logFilePath: () => call<string | null>("log_file_path"),

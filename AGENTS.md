@@ -22,7 +22,7 @@ Frontend layout after the 2026-09 cover-wall rebuild:
 - `src/components/app/` — product components (sidebar, header, wall, card, list, detail sheet, cover slots, stats, empty states).
 - `src/hooks/` — data and platform hooks (`use-libraries`, `use-movies`, `use-ui-settings`, `use-scan-progress`, `use-drag-drop`, `use-element-height`).
 - `src/lib/` — Tauri command wrappers (`api.ts`), cover path rules (`covers.ts`), formatting, native pickers, and dev-only demo data (`mock.ts`).
-- `src/styles/globals.css` — the single source of design tokens and glass utilities.
+- `src/styles/globals.css` — the single source of design tokens and shared surface utilities.
 
 ## Build, Test, and Development Commands
 
@@ -52,7 +52,8 @@ Frontend layout after the 2026-09 cover-wall rebuild:
 
 Vaultra is a Windows desktop media library, so design it as **Operate-first**:
 scanability, consistency, and native Windows expectations outrank decorative
-expression. The visual direction is a dark, cinematic, glass-layered interface.
+expression. The visual direction is a dark, cinematic, tonal interface built
+from fully opaque surface steps.
 
 Recommended dials:
 
@@ -100,7 +101,7 @@ line in `MEMORY.md`.
   logical size from the `settings` table is applied in `setup`, the window is
   centred on its monitor with `window.center()`, and it stays hidden until the
   frontend has loaded the stored settings, library list, selected library's
-  initial movie list, database status and Mica state. React reveals it through
+  initial movie list and database status. React reveals it through
   `show_main_window`; Rust keeps a 5-second fallback show. No resize flicker, no
   white flash and no random spot. Windows otherwise cascades a window that is
   created hidden and shown later, which reads as a random position on every
@@ -180,8 +181,8 @@ line in `MEMORY.md`.
   (checkbox + primary ring) and reveals a selection bar with 已选 N /
   全选当前结果 / 清空选择 / 刮削信息 / 删除; `Esc` leaves the mode.
 - Keep at least 12px between the toolbar's bottom edge and the first row of the
-  wall, and give the toolbar the denser `--glass-tint-strong` tint so scrolling
-  cover art never reads as if it overlaps the controls.
+  wall, and keep the toolbar on its own opaque surface step (`--surface-toolbar`)
+  so scrolling cover art never reads as if it overlaps the controls.
 - Tag the complete movie list with its library id. Switching libraries must
   render that library's loading state immediately instead of showing the old
   library's covers for a frame, and content headers/cards/rows must not use
@@ -209,11 +210,12 @@ line in `MEMORY.md`.
 - Never trade readability for translucency: content cards and dense reading
   surfaces stay solid or nearly opaque, and text must meet WCAG AA whatever sits
   behind it (including covers and photos).
-- The window surface is already implemented - `transparent: true` in
-  `tauri.conf.json`, the runtime `enable_window_backdrop` command, and
-  `.app-foundation` carrying the tint. Keep that behaviour working, and do not add
-  `core:window:*` permissions for it (the Rust side is not subject to the webview
-  ACL, and the static audit rule TWG203 is a known false positive).
+- The window is opaque. `tauri.conf.json` leaves `transparent` off and keeps an
+  opaque `backgroundColor`, so the native frame already paints the app colour
+  before the frontend mounts and the first frame cannot flash. `.app-foundation`
+  is the solid window field; the rail, title bar and toolbar are the opaque
+  surface steps `.shell-nav` and `.shell-toolbar`. Do not reintroduce window
+  transparency, Mica/Acrylic, or `backdrop-filter` blur anywhere in the shell.
 
 ### Layout & Composition
 
@@ -236,11 +238,11 @@ line in `MEMORY.md`.
 ### Motion & Accessibility
 
 - Use motion only to explain state, hierarchy, or feedback, not as decoration.
-- Respect `prefers-reduced-motion` and `prefers-reduced-transparency`.
+- Respect `prefers-reduced-motion`.
 - Keep standard Windows window behavior, shortcuts, dialogs, snap/resize and
   context menus; the custom title bar only replaces the decorations.
-- Verify text and controls meet WCAG AA contrast on blurred or photographic
-  backdrops.
+- Verify text and controls meet WCAG AA contrast on solid surfaces and over
+  cover art.
 
 ## Testing Guidelines
 

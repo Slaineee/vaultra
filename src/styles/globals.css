@@ -5,8 +5,8 @@
 
 /*
  * Vaultra is a dark-only, Operate-first Windows desktop app: cool neutral
- * surfaces, one restrained ice-blue accent, and glass reserved for the
- * navigation rail, the library toolbar and transient overlays.
+ * surfaces, one restrained ice-blue accent, and fully opaque chrome. There is
+ * no native window backdrop and no blur anywhere in the shell.
  */
 :root {
   color-scheme: dark;
@@ -43,9 +43,13 @@
   --surface-content: #10161e;
   --surface-panel: #141b25;
   --surface-raised: #18212d;
-  --surface-glass-solid: #18212b;
-  /* Solid fallback for the denser toolbar tint under reduced transparency. */
-  --surface-glass-strong: #1a2430;
+  /*
+   * Docked chrome. Opaque on purpose: the rail and the toolbar separate
+   * themselves from the content with a surface step and a hairline border, and
+   * never blend with the cover wall scrolling underneath.
+   */
+  --surface-nav: #121a24;
+  --surface-toolbar: #151e29;
   --surface-overlay: rgb(8 12 17 / 88%);
   --shadow-panel: 0 28px 80px rgb(0 0 0 / 52%);
   --shadow-raised: 0 12px 34px rgb(0 0 0 / 28%);
@@ -54,26 +58,6 @@
   --motion-fast: 150ms;
   --motion-base: 220ms;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
-
-  /*
-   * Glass tokens: one semantic set, reused by every translucent surface.
-   * Chrome surfaces are flat tints of the shared window field and differ only
-   * in density, so no two blocks can disagree about a gradient angle.
-   */
-  --glass-blur: 24px;
-  --glass-saturate: 118%;
-  --glass-tint: color-mix(in srgb, #101720 82%, transparent);
-  /*
-   * The toolbar sits on top of scrolling cover art, so it uses a denser tint:
-   * content passing underneath must not read as if it overlaps the controls.
-   */
-  --glass-tint-strong: color-mix(in srgb, #111821 91%, transparent);
-  --glass-border: color-mix(in srgb, #ffffff 11%, transparent);
-  --glass-rim: color-mix(in srgb, #ffffff 14%, transparent);
-  --glass-radius: 12px;
-  --glass-shadow: 0 18px 44px rgb(0 0 0 / 34%);
-  /* Floating overlays only; docked chrome stays flat. */
-  --glass-highlight: linear-gradient(180deg, rgb(255 255 255 / 6%), transparent 46%);
 }
 
 @theme inline {
@@ -131,8 +115,8 @@
 
   body {
     margin: 0;
-    /* Transparent so the native Mica backdrop can show through the window. */
-    background: transparent;
+    /* The window paints this same colour, so there is no first-frame flash. */
+    background: var(--background);
     color: var(--foreground);
     font-family: var(--font-sans);
     font-size: 0.875rem;
@@ -190,8 +174,7 @@
 
 @layer components {
   /*
-   * Window foundation. Solid until the native backdrop is confirmed, then
-   * tinted so Mica reads through without losing text contrast.
+   * Window foundation. One opaque field, always at full opacity.
    *
    * One light source only: an accent wash anchored to the top-left corner plus
    * a single top-edge highlight. Opposing corner washes were removed because
@@ -205,37 +188,32 @@
       linear-gradient(180deg, rgb(255 255 255 / 2.2%), transparent 24%);
   }
 
-  :root[data-system-backdrop="active"] .app-foundation {
-    background-color: color-mix(in srgb, var(--background) 82%, transparent);
-  }
-
   /*
-   * Docked chrome is a flat tint, never its own gradient. The title bar and the
-   * rail share one density; the toolbar uses a denser one so scrolling cover art
-   * still cannot read as if it overlaps the controls.
+   * Docked chrome is an opaque flat tint, never its own gradient and never
+   * translucent. The title bar and the rail share one step; the toolbar uses a
+   * slightly raised one so scrolling cover art cannot read as if it overlaps
+   * the controls.
    */
-  .glass-navigation,
-  .glass-toolbar,
-  .glass-transient {
+  .shell-nav,
+  .shell-toolbar {
     color: var(--foreground);
-    border: 1px solid var(--glass-border);
-    background-color: var(--surface-glass-solid);
+    border: 1px solid var(--border);
+    background-color: var(--surface-nav);
   }
 
-  .glass-toolbar {
+  .shell-toolbar {
     border-width: 0 0 1px 0;
     border-radius: 0;
+    background-color: var(--surface-toolbar);
   }
 
   /*
    * The title bar continues the rail instead of floating as a fourth block:
-   * one rim on the window's top edge, one hairline underneath.
+   * one hairline underneath, no top rim.
    */
   .app-titlebar {
-    background-color: var(--surface-glass-solid);
-    box-shadow:
-      inset 0 1px 0 var(--glass-rim),
-      inset 0 -1px 0 var(--glass-border);
+    background-color: var(--surface-nav);
+    box-shadow: inset 0 -1px 0 var(--border);
   }
 
   .surface-panel {
@@ -250,7 +228,7 @@
 
   .surface-control {
     border: 1px solid color-mix(in srgb, var(--border) 92%, transparent);
-    background: color-mix(in srgb, var(--surface-raised) 72%, transparent);
+    background: color-mix(in srgb, var(--surface-raised) 72%, var(--popover));
     box-shadow: inset 0 1px 0 rgb(255 255 255 / 3%);
   }
 
@@ -270,59 +248,11 @@
     transform: translateY(0) scale(0.995);
   }
 
-  @supports (backdrop-filter: blur(1px)) {
-    @media (prefers-reduced-transparency: no-preference) {
-      .glass-navigation,
-      .glass-toolbar,
-      .glass-transient,
-      .app-titlebar {
-        background-color: var(--glass-tint);
-        backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-        -webkit-backdrop-filter: blur(var(--glass-blur))
-          saturate(var(--glass-saturate));
-      }
-
-      /* Only floating overlays carry a top highlight. */
-      .glass-transient {
-        background-image: var(--glass-highlight);
-      }
-
-      .glass-toolbar {
-        background-color: var(--glass-tint-strong);
-      }
-    }
-  }
-
   /* Dense reading surfaces stay solid. */
   .surface-content {
     color: var(--foreground);
     border: 1px solid var(--border);
     background-color: var(--surface-content);
-  }
-}
-
-@media (prefers-reduced-transparency: reduce) {
-  .glass-navigation,
-  .glass-toolbar,
-  .glass-transient,
-  .app-titlebar {
-    background-color: var(--surface-glass-solid);
-    background-image: none;
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-  }
-
-  .glass-toolbar {
-    background-color: var(--surface-glass-strong);
-  }
-
-  [data-slot="dialog-overlay"],
-  [data-slot="sheet-overlay"],
-  [data-slot="dialog-content"],
-  [data-slot="sheet-content"] {
-    background-color: var(--surface-glass-solid);
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
   }
 }
 
@@ -332,17 +262,14 @@
   #root,
   .app-foundation,
   .app-titlebar,
-  .glass-navigation,
-  .glass-toolbar,
-  .glass-transient,
+  .shell-nav,
+  .shell-toolbar,
   .surface-content {
     color: CanvasText;
     background: Canvas;
     background-image: none;
     border-color: CanvasText;
     box-shadow: none;
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
   }
 }
 

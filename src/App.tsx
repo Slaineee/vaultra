@@ -64,62 +64,6 @@ function uniqueValues(values: Array<string | null>): string[] {
   return [...set].sort((a, b) => a.localeCompare(b, "zh-Hans-CN"));
 }
 
-function useWindowBackdrop() {
-  const [ready, setReady] = useState(isDemoMode);
-
-  useEffect(() => {
-    if (isDemoMode) {
-      return;
-    }
-
-    let disposed = false;
-
-    async function activate() {
-      const userAgentData = (
-        navigator as Navigator & {
-          userAgentData?: {
-            getHighEntropyValues?: (
-              hints: string[],
-            ) => Promise<{ platformVersion?: string }>;
-          };
-        }
-      ).userAgentData;
-
-      let windows11 = false;
-      try {
-        const values = await userAgentData?.getHighEntropyValues?.(["platformVersion"]);
-        const major = Number((values?.platformVersion ?? "0").split(".")[0]);
-        // Windows 11 reports platform version 13.0.0 and newer.
-        windows11 = Number.isFinite(major) && major >= 13;
-      } catch {
-        windows11 = false;
-      }
-
-      try {
-        if (!windows11) {
-          return;
-        }
-
-        const applied = await api.enableWindowBackdrop().catch(() => false);
-        if (!disposed && applied) {
-          document.documentElement.dataset.systemBackdrop = "active";
-        }
-      } finally {
-        if (!disposed) {
-          setReady(true);
-        }
-      }
-    }
-
-    void activate();
-    return () => {
-      disposed = true;
-    };
-  }, []);
-
-  return ready;
-}
-
 function App() {
   const {
     libraries,
@@ -200,7 +144,6 @@ function App() {
     Partial<Record<CoverMode, number>>
   >({});
 
-  const backdropReady = useWindowBackdrop();
   const refreshCoverImages = useCallback(() => {
     setCoverRevision((revision) => revision + 1);
   }, []);
@@ -231,7 +174,6 @@ function App() {
   }, [selectedId]);
 
   const bootstrapReady =
-    backdropReady &&
     settingsReady &&
     !librariesLoading &&
     dbReady !== null &&

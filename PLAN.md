@@ -93,12 +93,12 @@
 
 ### 4.5 界面（核心重点，投入最大）
 
-**设计语言**：暗色为主、冷调中性底 + 单一冰青蓝强调色（`#5fc0dd`），自定义应用标题栏 + Mica 系统底层 + 受控 DOM 玻璃（仅侧栏/工具栏/浮层），内容面保持实心。详见 `AGENTS.md` 的 UI 指南。
+**设计语言**：暗色为主、冷调中性底 + 单一冰青蓝强调色（`#5fc0dd`），自定义应用标题栏 + 完全不透明的表面分层（侧栏、标题栏、工具栏各自是实心表面台阶，浮层是实心卡片），内容面保持实心。不使用系统级窗口背景（Mica / Acrylic），也不使用任何 `backdrop-filter` 模糊。详见 `AGENTS.md` 的 UI 指南。
 
-**设计与交付流程（2026-09-13 起，2026-09-17 更新）**：UI 工作固定使用两个通用 skill —— `design-taste-frontend`（先定方向、改版前先审计现状）与 `impeccable`（操作性界面的工艺底线：层级、间距节奏、状态齐备、对比度、动效预算）；使用或设计 shadcn/ui 相关内容时，还必须先阅读并遵循 [$shadcn](<C:\Users\Jiawei Lee\.codex\skills\shadcn\SKILL.md>)。`windows-liquid-glass-ui` **已退役**，不再作为设计规范（Mica / DOM 玻璃作为既有实现保留，约束只剩"不得牺牲可读性、不得为此新增 `core:window:*` 权限"）。每轮开发完成后产出便携版到 `dist-portable\Vaultra.exe` 供实机测试：**只放 exe**，不再生成 zip 与 `使用说明.txt`。
+**设计与交付流程（2026-09-13 起，2026-10-04 更新）**：UI 工作固定使用两个通用 skill —— `design-taste-frontend`（先定方向、改版前先审计现状）与 `impeccable`（操作性界面的工艺底线：层级、间距节奏、状态齐备、对比度、动效预算）；使用或设计 shadcn/ui 相关内容时，还必须先阅读并遵循 [$shadcn](<C:\Users\Jiawei Lee\.codex\skills\shadcn\SKILL.md>)。`windows-liquid-glass-ui` 已退役。**项目已彻底移除 Mica 与玻璃效果**：窗口不再透明、没有 `enable_window_backdrop` 命令、CSS 里没有 `backdrop-filter`，外壳（侧栏 / 标题栏 / 工具栏）与浮层全部是不透明表面。每轮开发完成后产出便携版到 `dist-portable\Vaultra.exe` 供实机测试：**只放 exe**，不再生成 zip 与 `使用说明.txt`。
 
 **已确认的 UI 结构（2026-09 封面墙重构后）**：
-- 应用默认且始终保持横向高清比例：默认窗口 1440×900，最小 960×540。窗口尺寸（宽/高）会记住上一次关闭时的值并在下次启动时恢复；**窗口位置固定为显示器居中，坐标不落库**（隐藏创建再显示的窗口会被 Windows 随机级联摆放，所以显式居中）。窗口先以隐藏状态创建、应用尺寸并居中，等前端读完设置、影片库、首个影片列表、数据库状态与 Mica 状态后由 `show_main_window` 显示，避免启动闪屏与位置漂移；前端异常时 Rust 5 秒后兜底显示。
+- 应用默认且始终保持横向高清比例：默认窗口 1440×900，最小 960×540。窗口不透明（`transparent` 关闭 + 不透明 `backgroundColor`），自绘标题栏。窗口尺寸（宽/高）会记住上一次关闭时的值并在下次启动时恢复；**窗口位置固定为显示器居中，坐标不落库**（隐藏创建再显示的窗口会被 Windows 随机级联摆放，所以显式居中）。窗口先以隐藏状态创建、应用尺寸并居中，等前端读完设置、影片库、首个影片列表与数据库状态后由 `show_main_window` 显示，避免启动闪屏与位置漂移；前端异常时 Rust 5 秒后兜底显示。
 - 不提供收藏、评分、已看状态：播放不改变任何数据，封面也不再出现「已看」标签。
 - 右键菜单只属于影片（封面卡与列表行），窗口内其它区域的右键菜单被屏蔽，批量选择模式下影片也不再弹出右键菜单。
 - 左侧边栏只承担“新建和切换不同影片库”的职责，不放置传统功能导航；条目显示库名、路径与影片数。
@@ -183,7 +183,7 @@ vaultra/
 │  ├─ components/app/       # 侧栏 / 库工具栏 / 封面墙 / 封面卡 / 列表 / 详情 Sheet / 设置 / 候选选择 / 空状态
 │  ├─ hooks/                # libraries / movies / uiSettings / dragDrop / scanProgress / elementHeight
 │  ├─ lib/                  # Tauri command 封装、封面路径规则、格式化、dev 演示数据
-│  └─ styles/globals.css    # 设计 token（冷调暗色 + 冰青蓝 + 玻璃语义 token）
+│  └─ styles/globals.css    # 设计 token（冷调暗色 + 冰青蓝 + 不透明表面台阶）
 ├─ design/vaultra-icon/      # 图标交付目录（app-icon-gen 产出：SVG/PNG 源 + layers/ + tmp/ 报告）
 └─ public/
 ```

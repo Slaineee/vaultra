@@ -21,7 +21,6 @@
         "resizable": true,
         "maximized": false,
         "decorations": false,
-        "transparent": true,
         "visible": false,
         "backgroundColor": [12, 15, 20, 255]
       }

@@ -22,10 +22,8 @@ colors:
   surface-raised: "#18212d"
   primary-soft: "color-mix(in srgb, #5fc0dd 12%, transparent)"
   input-surface: "color-mix(in srgb, #303c4c 20%, transparent)"
-  glass-border: "color-mix(in srgb, #ffffff 11%, transparent)"
-  glass-rim: "color-mix(in srgb, #ffffff 14%, transparent)"
-  glass-tint: "color-mix(in srgb, #101720 82%, transparent)"
-  glass-tint-strong: "color-mix(in srgb, #111821 91%, transparent)"
+  surface-nav: "#121a24"
+  surface-toolbar: "#151e29"
 typography:
   display:
     fontFamily: "'Segoe UI Variable Display', 'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif"
@@ -117,7 +115,7 @@ components:
   navigation-item-active:
     backgroundColor: "{colors.primary-soft}"
   toolbar:
-    backgroundColor: "{colors.glass-tint-strong}"
+    backgroundColor: "{colors.surface-toolbar}"
     textColor: "{colors.foreground}"
     typography: "{typography.body}"
     padding: "16px 24px 10px"
@@ -153,16 +151,17 @@ room. The shell is dark, cool, and cinematic, but the work remains operational:
 scanning, sorting, reading, editing, and playing. Expression comes from
 precision, layered surfaces, and stable geometry rather than ornament.
 
-Depth is selective. Navigation, the library toolbar, dialogs, sheets, and
-transient menus may use translucent glass; content walls, metadata sheets, and
-dense reading surfaces remain solid. Glacier Cyan behaves like a signal light
-rather than a wash of color, so the interface keeps its calm while the user's
-cover art carries most of the visual energy.
+Depth is tonal and fully opaque. The shell separates navigation, the library
+toolbar, dialogs, sheets, and transient menus from the content with surface
+steps and hairline borders. Nothing is translucent and nothing samples what is
+behind the window. Glacier Cyan behaves like a signal light rather than a wash
+of color, so the interface keeps its calm while the user's cover art carries
+most of the visual energy.
 
 **Key Characteristics:**
 
 - Dark-only cool neutrals with one restrained Glacier Cyan accent.
-- Glass used as a shell, not as the default material for every surface.
+- Opaque surface steps instead of translucency or blur.
 - Dense, scan-first layouts with generous separation between major regions.
 - Solid content surfaces and stable card geometry while browsing.
 - Windows-native typography, controls, shortcuts, and window behavior.
@@ -189,6 +188,8 @@ mint are status colors only.
 ### Neutral
 
 - **Midnight Slate:** The application foundation and darkest neutral.
+- **Rail Ink:** The navigation rail and title bar surface.
+- **Toolbar Ink:** The library toolbar surface, one step above the rail.
 - **Screening Charcoal:** Solid content surfaces and cover-wall backplates.
 - **Cabinet Navy:** Panels, settings sections, and raised containers.
 - **Raised Slate:** Controls and small raised surfaces.
@@ -260,10 +261,10 @@ at the minimum window size without falling back to a mobile composition.
 
 ## Elevation & Depth
 
-Vaultra uses a hybrid system: translucent glass for the shell and overlays,
-tonal layering for solid content, and restrained shadows for state. Cards at
-rest rely on border and surface contrast; shadows strengthen on hover,
-selection, drag, or overlay.
+Vaultra is opaque end to end. The shell, overlays, and content are separated by
+tonal layering and hairline borders, and restrained shadows are reserved for
+state. Cards at rest rely on border and surface contrast; shadows strengthen on
+hover, selection, drag, or overlay.
 
 ### Shadow Vocabulary
 
@@ -274,17 +275,15 @@ selection, drag, or overlay.
   when lifted by state.
 - **Brand shadow** (`0 10px 28px rgb(95 192 221 / 18%)`): Primary action and
   navigation emphasis.
-- **Glass shadow** (`0 18px 44px rgb(0 0 0 / 34%)`): Translucent shells and
-  transient surfaces.
-
 ### Named Rules
 
-**The Glass Is a Shell Rule.** Glass belongs to navigation, toolbar, menus,
-dialogs, sheets, and transient overlays. Do not turn every panel into glass.
+**The No-Translucency Rule.** No shell or overlay surface is translucent, and
+nothing uses `backdrop-filter`. The rail, title bar, and toolbar are opaque
+surface steps; dialogs, sheets, and menus sit on solid Popover Navy.
 
 **The Solid Reading Surface Rule.** Dense content, metadata, settings cards,
-and repeated library items stay solid or nearly opaque. Readability outranks
-translucency.
+and repeated library items stay solid, so readability never has to fight a
+background.
 
 **The State-Only Shadow Rule.** Shadows explain hover, selection, layering, or
 motion. They are not static decoration for every card.
@@ -327,7 +326,7 @@ radius or produce an incompatible silhouette.
 ### Inputs / Fields
 
 - **Style:** 8px radius, 32px compact toolbar height, Field Steel outline,
-  translucent raised fill, and a quiet inset highlight.
+  raised fill, and a quiet inset highlight.
 - **Focus:** Glacier Cyan border, translucent cyan ring, and a restrained
   shadow.
 - **Placeholder / Disabled:** Type Mist for placeholders; reduced opacity and
@@ -338,7 +337,7 @@ radius or produce an incompatible silhouette.
 
 ### Navigation
 
-- **Sidebar:** 264px glass-navigation rail with a narrow right border and a
+- **Sidebar:** 264px opaque `.shell-nav` rail with a narrow right border and a
   single-column library list.
 - **Item:** 12px radius, icon tile, library name, path, movie count, and a
   drag/loading slot. Default rows are transparent; hover uses Archive Ink.
@@ -352,8 +351,8 @@ radius or produce an incompatible silhouette.
 ### Library Toolbar
 
 - **Character:** The signature control surface of the collection.
-- **Surface:** A stronger glass tint than navigation so cover art scrolling
-  underneath never reads as if it overlaps the controls.
+- **Surface:** Its own opaque step (`.shell-toolbar`) above the rail, so cover
+  art scrolling underneath never reads as if it overlaps the controls.
 - **Row 1:** Library title and path, search, scan, add-video menu, scrape menu,
   and optional stop control.
 - **Row 2:** Cover ratio, size slider, grid/list view, sorting, filters, count,
@@ -391,8 +390,8 @@ radius or produce an incompatible silhouette.
 
 ### Dialogs and Sheets
 
-- **Dialog:** 16px radius, Popover Navy surface, 24px padding, 58% black
-  shadow, and a blurred background overlay.
+- **Dialog:** 16px radius, solid Popover Navy surface, 24px padding, 58% black
+  shadow, and a plain dimmed scrim with no blur.
 - **Sheet:** Right-side detail surface with a solid header, scrollable body,
   and 560px maximum width. Metadata fields and files use quiet separated
   sections rather than nested cards.
@@ -416,24 +415,22 @@ radius or produce an incompatible silhouette.
 
 - **Do** keep Glacier Cyan rare and let neutral surfaces carry most of the
   screen.
-- **Do** use glass only for navigation, toolbar, overlays, and transient
-  surfaces.
-- **Do** keep dense content, metadata, and repeated library items solid or
-  nearly opaque.
+- **Do** keep the rail, title bar, toolbar, dialogs, sheets, and menus opaque,
+  separated by surface steps and hairline borders.
+- **Do** keep dense content, metadata, and repeated library items solid.
 - **Do** keep controls at 8px, panels at 12px, and overlays at 16px radius.
 - **Do** preserve stable card and row geometry through hover, selection, and
   drag.
 - **Do** use Lucide icons with a consistent 1.5 stroke width.
-- **Do** expose visible keyboard focus and respect reduced-motion and
-  reduced-transparency preferences.
+- **Do** expose visible keyboard focus and respect reduced-motion preferences.
 - **Do** let real cover art carry visual energy; the interface should recede.
 
 ### Don't:
 
 - **Don't** use AI-purple gradients, neon glow buttons, gradient text, or
   scattered accent colors.
-- **Don't** apply glass to every surface or trade text contrast for
-  translucency.
+- **Don't** add window transparency, Mica/Acrylic, `backdrop-filter` blur, or
+  translucent shell panels.
 - **Don't** place cards inside cards or turn page sections into floating card
   compositions.
 - **Don't** add decorative light orbs, bokeh blobs, or similar ornamental

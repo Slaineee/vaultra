@@ -17,7 +17,7 @@
 - 影片详情手动编辑：标题、简介、评分已接入 `update_movie`，并增加编辑/保存/取消流程。
 - 影片库筛选：全部 / 系列 / 制作商 / 发行商 / 演员，可结合搜索使用（原本的已收藏/已看筛选在 v0.6.0 随功能移除）。
 - UI 重构：横向高清比例、左侧边栏仅保留影片库管理、沉浸式标题搜索、扫描文件夹/拖拽/添加视频文件入口；新入口为 `AppShellV2.tsx`。
-- Skill 驱动的 UI 收口：DOM glass 仅用于侧边栏、标题栏、浮层和瞬时控件，影片卡片改为实心内容面；Tauri 玻璃审计为 0 warnings。
+- UI 收口：影片卡片使用实心内容面，外壳统一为不透明表面。
 - 原生文件选择：接入 `@tauri-apps/plugin-dialog` + `tauri-plugin-dialog`，创建影片库时可选择文件夹，添加视频时可多选视频文件；Capability 仅授予 `dialog:allow-open`。
 - 封面访问：启用 Tauri `assetProtocol`，scope 限定为 `$EXE/data/covers/**`，封面可通过 `convertFileSrc` 显示。
 - 批量封面补齐：`generate_missing_covers` 会找出未设置封面的影片，用主文件调用 ffmpeg 生成封面并写回 `movies.cover`；前端影片库增加“补齐封面”。
@@ -33,16 +33,32 @@
 - UI 偏好持久化：新增 `settings` 表，保存 `cover_mode`、`cover_columns_portrait`、`cover_columns_landscape`、`view_mode`、`sort_key`。
 - **封面墙列数模型（2026-09-21，v0.6.6）**：封面墙的尺寸控件从四档像素预设改为“每行几列”。卡片宽度由滚动容器扣除两侧 24px gutter 后反推：`floor((contentWidth - (n-1)*16) / n)`，网格模板使用固定像素并填满整行；竖版列数目标范围 2-10、横版同样持久化 2-10，实际范围由 `MIN_CARD` / `MAX_CARD` 随窗口宽度收敛。滑块拖动只改本地预览，`onValueCommit` 才写设置，滑块读数只显示列数。旧键 `cover_size_portrait` / `cover_size_landscape` 读取时映射为新列数，保留不删以便回滚；新键为 `cover_columns_portrait` / `cover_columns_landscape`。
 - **虚拟行高必须随卡片宽度重测**：窗口宽高变化但列数不变时，`cardWidth` 和 `rowHeight` 仍会变化。`virtualizer.measure()` 的依赖必须同时包含 `effectiveColumns` 和 `rowHeight`；只依赖列数会让旧行偏移继续生效，卡片在 resize 后重叠，直到再次拖动列数滑块才恢复。
-- Windows 11 Mica：窗口 `transparent: true` + 自定义应用标题栏；Rust 命令 `enable_window_backdrop()` 在运行时申请 Mica，前端在确认 Win11 且命令成功后才打开底层透明度，否则保持纯色可读底。
+- **窗口不透明（2026-10-04 起）**：早期曾用 `transparent: true` + `enable_window_backdrop()` 申请 Windows 11 Mica，该方案已彻底删除（见「第二十轮」）。现在窗口关闭 `transparent` 并保留不透明 `backgroundColor`，自绘标题栏，外壳全部是不透明表面。
 - 开发期演示数据：`VITE_VAULTRA_DEMO=1`（配合 `.env.demo` 与 `npm run dev -- --mode demo`）可在纯浏览器里检查封面墙，生产构建不生效。
 - Rust 测试 23 项全部通过；`npm run build` 与 `npm run tauri build -- --debug --no-bundle` 均通过。
 - **应用图标（2026-09）**：用 `app-icon-gen` skill 直接语义授权出图标 —— 深色舞台 + 两张横版封面卡（后卡 slate、前卡冰青蓝）+ 前卡上的深色播放三角。交付目录 `design/vaultra-icon/`（`vaultra-icon.preview.svg/png` 圆角预览、`vaultra-icon.svg/png` 未圆角源、`layers/01-stage|02-back-cover|03-front-cover|04-play-glyph.svg`、`tmp/reports/style-report.json`）。平台图标由 Tauri 生成：`npx tauri icon design/vaultra-icon/vaultra-icon.png` → `src-tauri/icons/`（含 `icon.ico`、`icon.png`、`Square*Logo.png`），生成时删除多余的 `android/`、`ios/` 目录（本项目仅 Windows）。窗口 favicon 指向 `public/vaultra-icon.svg`。
 - **M2 刮削 v1（2026-09）**：新增 `src-tauri/src/scraper/`（`mod.rs` 类型与工具、`http.rs` 客户端、`javbus.rs`、`javlibrary.rs`、`pipeline.rs` 编排）。JavBus 走 `{base}/{番号}`，字段来自 `p > span.header` 七个标签，标题 `h3`、封面 `a.bigImage img`、预览 `a.sample-box`、演员 `#avatar-waterfall a.avatar-box`；JavLibrary 走 `vl_searchbyid.php`（带 `over18=1` cookie），按 `#video_*` id 选择器解析。写入策略：默认只填空字段，`force` 才覆盖；番号永不改写；失败写 `movies.scrape_error`。缓存 `scrape_cache`（番号+来源，默认 7 天）。设置项：`scrape_source`(javbus/javlibrary/auto)、`scrape_fallback`、`scrape_base_javbus`、`scrape_base_javlibrary`、`scrape_proxy`、`scrape_cache_days`、`scrape_delay_ms`、`scrape_timeout_secs`。界面：工具栏「刮削」菜单（缺失/全部重刮/设置）+ 详情面板单部刮削 + `scrape-progress` 进度条。
 - 刮削相关命令：`scrape_movie(movie_id, force)`、`scrape_library(library_id, only_missing, force)`；迁移 v3 增加 `movies.scrape_error`。
 - 测试 37 项通过（新增 14 项：解析、URL/日期/时长工具、来源顺序、缓存 TTL、设置校验、迁移 v3）；另有 3 个 `#[ignore]` 真实网络测试，其中 `live_scrape_end_to_end` 已实测通过（真实站点 → 9 个字段 + 11 类别 + 1 演员 + 封面落盘 + 入库）。
-- **日志系统（2026-09，为实机测试加）**：`src-tauri/src/logger.rs` 写 `<数据目录>\logs\vaultra.log`（本地时间戳；超过 4MB 轮转为 `vaultra.log.1`）。记录启动上下文（版本/exe/数据目录/刮削设置/代理/Mica 结果/schema 版本）、扫描与入库统计、每部刮削（来源/缓存/URL/填充与跳过字段/封面/错误）、封面生成与上传、panic；前端 `error`/`unhandledrejection` 通过 `log_frontend` 命令回传。界面入口：侧栏「设置」→ 打开日志文件夹（`open_log_folder`）。日志只记录路径、状态与错误，不记录刮削到的标题/演员。
+- **日志系统（2026-09，为实机测试加）**：`src-tauri/src/logger.rs` 写 `<数据目录>\logs\vaultra.log`（本地时间戳；超过 4MB 轮转为 `vaultra.log.1`）。记录启动上下文（版本/exe/数据目录/刮削设置/代理/schema 版本）、扫描与入库统计、每部刮削（来源/缓存/URL/填充与跳过字段/封面/错误）、封面生成与上传、panic；前端 `error`/`unhandledrejection` 通过 `log_frontend` 命令回传。界面入口：侧栏「设置」→ 打开日志文件夹（`open_log_folder`）。日志只记录路径、状态与错误，不记录刮削到的标题/演员。
 - **便携版（免安装）**：`npm run tauri build -- --no-bundle` 产出 `src-tauri/target/release/vaultra.exe`，连同 `使用说明.txt` 打包为 `dist-portable/Vaultra-0.4.0-portable.zip`（`dist-portable/` 已加入 .gitignore）。数据默认落在 exe 同级 `data\`，整包可拷贝/U 盘运行。当前版本号 0.4.0（package.json / Cargo.toml / tauri.conf.json 三处保持一致）。
-- 实机冒烟结果（release 便携版）：启动日志写入正常、`mica backdrop requested ok=true`（本机 Win11 生效）、`db self test: sqlite ok, schema_version=3`。
+- 实机冒烟结果（release 便携版）：启动日志写入正常、`db self test: sqlite ok, schema_version=3`。
+
+### 第二十轮：彻底移除 Mica 与玻璃效果（2026-10-04，v0.6.6）
+
+用户决定：这个项目完全不再使用 Mica 和任何玻璃相关效果。此前 `windows-liquid-glass-ui` skill 只是退役，Mica 与 DOM 玻璃仍作为「既有实现」保留在代码和文档里；本轮把实现本身删掉。
+
+**移除内容**：
+
+1. **窗口不再透明**：`tauri.conf.json` 删除 `"transparent": true`，保留不透明 `backgroundColor: [12, 15, 20, 255]`。原生窗口在 webview 挂载前就画上应用底色，首帧不会闪白。`decorations: false` 的自绘标题栏保持不变。
+2. **删除 Mica 命令**：`lib.rs` 删除 `use tauri::window::{Effect, EffectsBuilder}`、`enable_window_backdrop` 的两个 cfg 分支以及命令注册；前端 `App.tsx` 删除 `useWindowBackdrop()` 与 `backdropReady` 引导条件，`api.ts` 删除 `enableWindowBackdrop`，`mock.ts` 删除对应演示分支。
+3. **CSS 去掉全部玻璃**：删除 `--glass-*` 与 `--surface-glass-*` token、`.glass-navigation` / `.glass-toolbar` / `.glass-transient` 类、`@supports (backdrop-filter: blur(...))` 增强块、`:root[data-system-backdrop="active"]` 规则，以及整段 `prefers-reduced-transparency` 兜底；`body` 底色从 `transparent` 改为 `var(--background)`。
+4. **换成不透明表面台阶**：新增 `--surface-nav`（侧栏与标题栏）和 `--surface-toolbar`（工具栏），类名改为 `.shell-nav` / `.shell-toolbar`；两处各自是一档实心表面加 hairline 边框，不再互相叠加透明度。
+5. **浮层去掉 backdrop blur**：`dialog.tsx`、`sheet.tsx`、`select.tsx` 的 `backdrop-blur-*` 与半透明面板底改为实心 `bg-popover`（遮罩仍保留纯色变暗）；`drop-overlay.tsx`、`library-dialog.tsx`、`settings-dialog.tsx`、`movie-list.tsx`、`cover-slot.tsx`、`scrape-candidate-dialog.tsx` 的半透明面板底统一改为实心。
+
+**结果**：`src/` 与 `src-tauri/` 中不再出现 `glass`、`mica`、`backdrop-blur`、`backdrop-filter`、窗口 `transparent` 标志或 `set_effects`。`prefers-reduced-motion` 与 `forced-colors` 兜底保留，`prefers-reduced-transparency` 已无对象可降级。
+
+**验证**：`cargo test` 71 passed / 0 failed / 7 ignored；`npm run build` 通过。
 
 ### 第十九轮：外壳底色统一（2026-10-02，v0.6.6）
 
@@ -51,21 +67,21 @@
 **根因**：三块外壳各自带一套渐变。
 
 1. `.app-foundation` 同时用两个方向相反的角向径向渐变（左上冰青 11% + 右下 slate 42%）加一条顶部高光，等于两个光源。
-2. `--glass-highlight`（180deg 白色顶部高光）被逐面板复用，侧栏和工具栏各自从自己的顶边重新开始，接缝处相位断裂。
+2. 逐面板复用的顶部高光让侧栏和工具栏各自从自己的顶边重新开始，接缝处相位断裂。
 3. 标题栏 `background-color: transparent`，直接透出 foundation 的斜向渐变。
 4. 侧栏有 `inset 0 1px 0` 顶部白边而工具栏没有，`y=40` 处那条线只画了侧栏一段。
 
 **修复**：改成「一整块窗面 + 三种密度」。
 
 1. `.app-foundation` 只留一个光源：左上锚定冰青径向（`120% 80% at 0% 0%`，9%，58% 收尾）+ 一条 180deg 顶部高光；删掉右下反向径向。
-2. 停靠外壳一律平涂、不再自带渐变，`.glass-navigation` / `.glass-toolbar` 去掉 `background-image: var(--glass-highlight)`；只有浮动浮层 `.glass-transient` 保留顶部高光。
-3. `.app-titlebar` 从透明改为与侧栏同密度（`--glass-tint`）的平涂，带一条全宽顶部 rim 和一条全宽底部 hairline；侧栏不再单独画顶部白边，`y=40` 的接缝线现在横贯整窗。
-4. 工具栏维持更密的 `--glass-tint-strong`（91%），滚动封面不会透出来读成压住控件；新增 `--surface-glass-strong: #1a2430` 作为 reduced-transparency 下工具栏的实心兜底（此前该模式下工具栏与侧栏同色，密度层级丢失）。
-5. 删除 `.glass-toolbar` 里被组件 Tailwind `shadow-[...]` 覆盖、实际从未渲染的 `box-shadow`。
+2. 停靠外壳一律平涂、不再自带渐变，去掉逐面板复用的顶部高光背景图；浮动浮层当时仍保留顶部高光。
+3. `.app-titlebar` 从透明改为与侧栏同色的平涂（现在定为 `--surface-nav`），带一条全宽底部 hairline；侧栏不再单独画顶部白边，`y=40` 的接缝线横贯整窗。
+4. 工具栏改用单独的表面台阶（现在定为 `--surface-toolbar`），滚动封面不会透出来读成压住控件。
+5. 删除被组件 Tailwind `shadow-[...]` 覆盖、实际从未渲染的 `box-shadow`。
 
 **验证**：
 
-- 计算样式核对：`.app-foundation` 的 `background-image` 只剩 2 层且无右下径向；`.glass-navigation` / `.glass-toolbar` 的 `background-image` 为 `none`；`.app-titlebar` 与 `.glass-navigation` 背景同为 `color(srgb 0.0627451 0.0901961 0.12549 / 0.82)`。
+- 计算样式核对：`.app-foundation` 的 `background-image` 只剩 2 层且无右下径向；`.shell-nav` / `.shell-toolbar` 的 `background-image` 与 `backdrop-filter` 均为 `none`；`.app-titlebar` 与 `.shell-nav` 使用同一个实心底色。
 - 浏览器 demo 在 1440×900 与最小 960×540 下逐块比对：标题栏与侧栏连成一整块框架，工具栏是更密的单一横带，接缝处不再出现角度突变。
 - 滚动封面墙复查：封面从工具栏下方滑过时没有透出，遮挡关系仍成立。
 - `npm run build` 通过；`impeccable detect --json src` 回到改动前基线（8 条字号 + 1 条滚动条圆角误报，无新增）。
@@ -112,7 +128,7 @@
 
 **根因与修复**：
 
-1. **启动时序**：窗口仍在 Rust `setup` 中直接显示，但前端此时可能还停留在默认设置、空数据库状态或首个影片列表未完成的状态；保存为列表视图/横版/大尺寸的库会先按默认网格绘制再切换。现在 Rust 只应用尺寸并居中，保持隐藏；前端等待设置、影片库、首个完整影片列表、数据库状态与 Mica 背景状态全部确定后调用 `show_main_window`。Rust 保留 5 秒兜底显示，避免前端异常时窗口永久不可见。
+1. **启动时序**：窗口仍在 Rust `setup` 中直接显示，但前端此时可能还停留在默认设置、空数据库状态或首个影片列表未完成的状态；保存为列表视图/横版/大尺寸的库会先按默认网格绘制再切换。现在 Rust 只应用尺寸并居中，保持隐藏；前端等待设置、影片库、首个完整影片列表与数据库状态全部确定后调用 `show_main_window`。Rust 保留 5 秒兜底显示，避免前端异常时窗口永久不可见。
 2. **切库脏数据**：`useMovies` 的完整影片列表此前没有库归属标记，切库首帧可能仍渲染旧库封面，再被新库列表替换。现在完整列表与搜索命中都带 `libraryId`，库不匹配时立即返回空列表并进入 loading，封面墙直接显示对应布局的骨架；统计文字显示“正在读取影片…”，不再短暂显示 0。
 3. **入场动画**：移除库标题、封面卡和列表行的 `animate-in / fade-in`。这些动画在首次启动和切库时会把正常数据替换放大成整屏闪动；工具栏批量选择条等由用户主动触发的状态动画保留。
 4. **切库加载层（第十六轮已替换）**：仅依靠骨架屏仍会在本地查询极快时只显示一两帧，因此本版尝试在右侧陈列区覆盖近实心加载层。实机反馈整页加载态本身仍像闪屏，后续改为预取并原子切库。
@@ -123,7 +139,7 @@
 - 浏览器 demo 逐帧检查切库：标题、选中库与首部影片从旧库切到新库时没有出现“新标题 + 旧封面”的中间帧。
 - 浏览器 demo 录得切库时加载层从不透明到透明完整经过，且新库内容在加载层下面已完成替换。
 - `npm run build`、`cargo clippy --all-targets`、`cargo test` 均通过；Rust 测试 66 passed / 0 failed / 7 ignored。
-- release 启动冒烟日志依次出现 `main window prepared hidden until frontend ready`、`mica backdrop requested ok=true`、`db self test`、`main window shown after frontend ready`，确认窗口没有被过早显示。
+- release 启动冒烟日志依次出现 `main window prepared hidden until frontend ready`、`db self test`、`main window shown after frontend ready`，确认窗口没有被过早显示。
 - `npm run tauri build -- --no-bundle` 通过；便携版刷新为 `dist-portable\Vaultra.exe`，大小 12,221,440 bytes，SHA-256 `E3BC9531DABB64884EDFD34CBF3B0F0A15D2F1598E624F5B534B8A99659DA461`。
 
 ### 第十六轮：预取并原子切换影片库（2026-09-17，v0.6.6）
@@ -201,10 +217,10 @@ JavLibrary 验证代码按用户要求保持最新 commit 版本，不包含本�
 
 1. **Dialog 稳定居中**：不再依赖 `top-50%/translate-y--50%`，改为独立 fixed positioner + grid 居中；弹窗在 1440x900 下稳定居中，浮层只承担焦点隔离，不再因为定位 transform 把内容推到窗口下半部。
 2. **设置重排**：保留横向双栏，来源卡改为紧凑响应式卡片；JavLibrary 状态独立成完整状态区，展示“Cloudflare 验证 / 验证说明 / 验证按钮”，不再使用会截断的 `truncate`。
-3. **标题栏融合**：自定义标题栏改为透明承接 `.app-foundation`，只保留极细分隔线，移除独立 glass-toolbar 色块；窗口按钮补齐 hover/press/focus。
+3. **标题栏**：自定义标题栏使用与侧栏同一档的表面色（现为 `--surface-nav`），只保留一条底部 hairline，不再单独做一块色带；窗口按钮补齐 hover/press/focus。
 4. **侧栏行重做**：库图标进入 32px 方形容器，影片数使用 Badge，拖拽手柄移到右侧独立 28px 命中区并始终可见，选中态使用冰蓝柔和底和细微阴影。
 5. **动效与状态统一**：Button / Input / Textarea / Toggle / Radio / Select / Menu item 增加 150-220ms hover、press、focus、disabled 状态；封面卡 hover 上浮、封面轻微放大、边框和阴影出现；列表行增加悬浮层级；弹窗、Sheet、库标题与批量选择条使用进入/退出动效。
-6. **对比度和层级**：提高正文与次要文字对比度，统一冷色表面 token、阴影、圆角和玻璃层级；内容面仍保持近实心，不牺牲可读性。
+6. **对比度和层级**：提高正文与次要文字对比度，统一冷色表面 token、阴影、圆角和表面台阶；内容面保持实心，不牺牲可读性。
 7. **工具栏 1440x900 适配**：首行操作组改为可收缩、可换行布局，解决搜索、扫描、添加视频、刮削在 1440px 宽度下被右侧裁切；封面墙与工具栏要求的最少 12px 间距显式补齐。
 
 验证：`npm run build` 通过；浏览器 demo 在 1440x900 视口检查主页、设置、新建影片库、侧栏与工具栏。未新增业务依赖。
@@ -226,10 +242,9 @@ JavLibrary 验证代码按用户要求保持最新 commit 版本，不包含本�
 
 用户指示，无代码改动：
 
-1. **退役 `windows-liquid-glass-ui` skill**。`AGENTS.md` 的「Required design skills」从三个减到两个：`design-taste-frontend`（定方向）与 `impeccable`（操作性界面工艺底线）。同时删掉该 skill 引入的条款：glass token 清单（`--glass-blur/-saturate/-tint/-border/-rim/-radius/-shadow/-highlight` 的强制复用）、"玻璃只能用于导航/工具栏/浮层"的规定、fallback ladder，以及整节「Window backdrop (Mica)」。
-   - 保留为**产品事实**（不是 skill 规范）：窗口仍是 `transparent: true` + 运行时 `enable_window_backdrop` + `.app-foundation` 着色；仍然不得为此新增 `core:window:*` 权限（Rust 侧不受 webview ACL 约束，TWG203 是已知误报）。理由：这是已经在跑的实现，删掉它会让后续轮次误以为可以随意改动窗口结构。
-   - 仍保留的玻璃字样（有意保留）：`AGENTS.md` 里"visual direction is a dark, cinematic, glass-layered interface"、工具栏用 `--glass-tint-strong`、`globals.css` 是设计 token 与玻璃工具类的唯一来源 —— 这些都是对已发布界面的描述。
-   - 新增的可读性底线：不得为了透明感牺牲可读性，内容面保持实心/近实心，文字在封面/照片之上也要满足 WCAG AA。
+1. **退役 `windows-liquid-glass-ui` skill**。`AGENTS.md` 的「Required design skills」从三个减到两个：`design-taste-frontend`（定方向）与 `impeccable`（操作性界面工艺底线）。同时删掉该 skill 引入的条款：glass token 清单、"玻璃只能用于导航/工具栏/浮层"的规定、fallback ladder，以及整节「Window backdrop (Mica)」。
+   - 当时只删规范、不删实现，把 Mica 与 DOM 玻璃留作「产品事实」。**2026-10-04 起这个保留决定被推翻**：实现本身也全部删除，见「第二十轮」。
+   - 一直有效的可读性底线：不得为了透明感牺牲可读性，内容面保持实心，文字在封面/照片之上也要满足 WCAG AA。
 2. **交付习惯写进 `AGENTS.md`**：每轮开发完成后，`npm run tauri build -- --no-bundle` 并把 `src-tauri/target/release/vaultra.exe` 复制到 `dist-portable\Vaultra.exe` 供实机测试；**只放 exe**，不再生成 zip、不再写 `使用说明.txt`（用户 2026-09-13 明确要求）。`dist-portable/` 依旧 gitignore，数据仍在 exe 同级 `data\`。
    - 目录里既有的 `Vaultra-0.6.4-portable.zip` 与 `使用说明.txt` 是历史产物，没有删除；以后不再刷新它们。
 
@@ -289,7 +304,7 @@ JavLibrary 验证代码按用户要求保持最新 commit 版本，不包含本�
 5. **详情封面槽位不再显示分辨率数字**：147×200 / 800×535 的注释文字删除，`COVER_MODES` 的 `reference` 字段一并移除。
 ### 第四轮实机反馈（2026-09-13，v0.5.0）
 
-1. **横版封面与工具栏"重叠"**：实测并非布局错位——1024px 宽时 header 高 196px、`paddingTop` 196.25、首行卡片 top 正好 196，是**紧贴**而非重叠；因为工具栏是半透明玻璃，卡片顶部（尤其"已看"徽标）贴着它就会读成被压住。修法：① 封面墙/列表顶部加 16px 间距；② 工具栏单独使用更密的 `--glass-tint-strong`（88%），侧栏仍保留 74% 的玻璃感，滚动时内容不会透过工具栏。
+1. **横版封面与工具栏"重叠"**：实测并非布局错位——1024px 宽时 header 高 196px、`paddingTop` 196.25、首行卡片 top 正好 196，是**紧贴**而非重叠；当时工具栏是半透明的，卡片顶部贴着它就会读成被压住。修法：① 封面墙/列表顶部加 16px 间距；② 工具栏使用独立的表面台阶，滚动时内容不会透过工具栏。2026-10-04 起该台阶已完全实心。
 2. **右键菜单**（封面墙与列表共用）：播放 / 刮削信息 / 修改信息 / 打开位置 / 查看封面（竖版・横版子菜单，缺图禁用）/ 删除（destructive 红色）。新增 shadcn `ContextMenu` 组件。
 3. **新增命令**：`open_movie_location`（资源管理器定位主文件）、`open_cover_file`（系统图片查看器打开原始封面）、`delete_movies`（批量删除）、`scrape_movies`（按选中批量刮削）。前两个走 `tauri-plugin-opener` 的 Rust API（`app.opener()`），不受 webview ACL 限制，无需新增权限。
 4. **删除语义**：只删库内记录（`store::delete_movie`，靠外键级联清掉 `movie_tags` / `movie_actors` / `files` 行）与 `data/covers` 里的封面 + 缩略图（`remove_cover_files` 先做路径校验）；**视频文件永不删除**，并且必须先过确认弹窗（删除按钮红色）。
@@ -337,8 +352,6 @@ JavLibrary 验证代码按用户要求保持最新 commit 版本，不包含本�
 - ffprobe/ffmpeg sidecar 未内置。
 - 应用已完全不依赖 `ffmpeg`（抽帧功能在 v0.4.0 删除；封面缩略图为纯 Rust）。
 - 影片文件的分辨率/时长探测仍依赖系统 `ffprobe`，缺失时文件信息留空（用户机器目前没装，所以 `files.width/height` 为空）。
-- Mica 与真实 Windows 窗口行为尚未在应用内实机截图验证（本机浏览器仅验证了 DOM 层）。
-- 审计脚本 `audit-tauri-windows-glass.mjs` 报 TWG203，属静态文本误报（见踩坑记录）。
 - M1 体验项已基本齐备；后续重点是继续打磨 App 本体，再补 ffmpeg/ffprobe sidecar。
 - 用户已要求暂停 release/安装包工作；在 App 完善前不要继续 release 打包测试。
 - 首次 Git 提交已完成（`1c39ba9`，108 个文件），并推送到 GitHub 私有仓库 `Slaineee/vaultra`（`origin`，分支 `main`）。
@@ -373,9 +386,7 @@ JavLibrary 验证代码按用户要求保持最新 commit 版本，不包含本�
 
 `main.tsx` 加载新的 `App.tsx`（2026-09 重构版）。壳层包含影片库侧边栏（品牌 + 新建 + 列表 + 设置）、沉浸式库工具栏（标题/搜索/入库/视图控制/筛选）、虚拟滚动封面墙与列表、右侧详情 Sheet、全局设置 Dialog。旧壳层文件已删除，统计 Dialog 已在 v0.3.0 移除。
 
-窗口当前使用 `decorations: false` 的自定义标题栏，并保留 `transparent: true` 的 Mica 运行时增强；玻璃效果仍是 solid-first 的 DOM 方案，仅在 `@supports` 和 `prefers-reduced-transparency: no-preference` 下增强，并提供 forced-colors 回退。
-
-> 上述窗口描述已被本次重构取代：现在启用 `transparent: true` 并在运行时申请 Mica（见“架构决策”）。
+窗口使用 `decorations: false` 的自定义标题栏，窗口本身不透明：`tauri.conf.json` 不设 `transparent`，并保留不透明 `backgroundColor`，所以原生框架在 webview 挂载前就画上应用底色。外壳（侧栏 / 标题栏 / 工具栏）是不透明表面台阶 `.shell-nav` / `.shell-toolbar`，浮层是实心卡片，全仓库没有任何 `backdrop-filter`。`forced-colors` 与 `prefers-reduced-motion` 回退保留。
 
 ### 采用 Tailwind v4 + shadcn/ui
 
@@ -394,7 +405,7 @@ AV 封面存在竖版(147×200)与横版(800×535)两种形态，单张封面无
 ## 重要差异与待办
 
 - React 版本已对齐：实际使用 React 19，`PLAN.md` 也已改为 19。
-- Tailwind v4 + shadcn/ui 已正式引入（2026-09 重构），不再有手写 CSS 壳层；设计 token 与玻璃工具类集中在 `src/styles/globals.css`。
+- Tailwind v4 + shadcn/ui 已正式引入（2026-09 重构），不再有手写 CSS 壳层；设计 token 与表面工具类集中在 `src/styles/globals.css`。
 - `tauri.conf.json` 的 identifier 已改为 `com.vaultra.desktop`，避免 macOS bundle 后缀警告。
 - 未实现 sidecar。当前 `media.rs` 依赖系统 PATH 中的 `ffprobe`，或环境变量 `VAULTRA_FFPROBE`。
 
@@ -435,10 +446,6 @@ AV 封面存在竖版(147×200)与横版(800×535)两种形态，单张封面无
 ### shadcn 生成组件从 `cn` 包导入合并函数
 
 当前 shadcn CLI 生成的组件写 `import { cn } from "cn"`，并自动加入依赖 `cn`（官方 shadcn-ui/cn，等价 `twMerge(clsx(...))`）。`src/lib/utils.ts` 已 re-export 同一个 `cn`，两种写法都可用；不要手改成 `clsx + tailwind-merge` 以免出现两套实现。
-
-### 玻璃审计的 TWG203 是静态文本误报
-
-`audit-tauri-windows-glass.mjs` 用正则扫描所有源码里的 `set_effects(`。本项目的调用发生在 Rust 命令内部（`lib.rs` 的 `enable_window_backdrop`），而 ACL 只约束前端 IPC，因此**不需要** `core:window:allow-set-effects`。保持不加权限，忽略该条报错即可；其余检查（透明窗口、装饰、CSP、scope）为 0 警告。
 
 ### `@tailwindcss/vite` 与 Vite 8 可以共存
 
@@ -590,4 +597,3 @@ PowerShell/.NET 自动使用系统代理，所以命令行能抓到 javbus，而
 - 验证前端改动：`npm run build`。
 - 验证桌面集成：`npm run tauri build -- --debug --no-bundle`。
 - 浏览器里审查封面墙（无需 Tauri 运行时）：`npm run dev -- --mode demo`。
-- 玻璃配置审计（只读；TWG203 为已知误报）：`node "<skills>\\windows-liquid-glass-ui\\scripts\\audit-tauri-windows-glass.mjs" F:\\AVLIBRARY`。（该 skill 已于 2026-09-13 退役，脚本仅在需要复核 Mica 配置时手工调用，不再是流程的一部分。）

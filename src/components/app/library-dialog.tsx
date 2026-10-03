@@ -113,7 +113,7 @@ export function LibraryDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="relative overflow-hidden sm:max-w-[520px]">
         {dragActive ? (
-          <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center rounded-lg bg-background/92 backdrop-blur-sm">
+          <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center rounded-lg bg-background/94">
             <div className="flex flex-col items-center gap-2 text-center">
               <span className="grid size-10 place-items-center rounded-full bg-primary/15 text-primary">
                 <FolderOpen className="size-5" aria-hidden />

@@ -362,8 +362,6 @@ export async function invokeMock<T>(command: string, args: MockArgs): Promise<T>
         writeSettings(settings);
         return null;
       }
-      case "enable_window_backdrop":
-        return false;
       case "open_scrape_verification":
         // The demo runs in a plain browser: there is no window to open.
         throw new Error("演示模式没有人机验证窗口");
