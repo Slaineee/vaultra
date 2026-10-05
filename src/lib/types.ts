@@ -64,12 +64,22 @@ export type ImportStats = {
   unmatched: number;
   movies_created: number;
   files_inserted: number;
+  identified_movies: number;
+};
+
+export type ScanOutcome = ImportStats & {
+  complete: boolean;
+  skipped_entries: number;
+  pruned_files: number;
+  prune_skipped: boolean;
+  prune_error: string | null;
 };
 
 export type ScanProgress = {
   phase: string;
   current: number;
   total: number;
+  message: string;
 };
 
 /** A movie keeps one cover per aspect ratio; the wall switches between them. */

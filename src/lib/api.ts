@@ -14,6 +14,7 @@ import type {
   ScrapeOutcome,
   ScrapeResetSummary,
   ScrapeSource,
+  ScanOutcome,
   UiSettings,
 } from "./types";
 
@@ -102,7 +103,7 @@ export const api = {
   deleteMovies: (movieIds: number[]) => call<number>("delete_movies", { movieIds }),
 
   scanLibrary: (libraryId: number) =>
-    call<ImportStats>("scan_library", { libraryId }),
+    call<ScanOutcome>("scan_library", { libraryId }),
   addVideoFiles: (libraryId: number, paths: string[]) =>
     call<ImportStats>("add_video_files", { libraryId, paths }),
 

@@ -5,6 +5,7 @@ mod scanner;
 mod scraper;
 mod store;
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -230,6 +231,18 @@ struct ScanProgress {
     phase: String,
     current: usize,
     total: usize,
+    message: String,
+}
+
+#[derive(serde::Serialize)]
+struct ScanOutcome {
+    #[serde(flatten)]
+    stats: store::ImportStats,
+    complete: bool,
+    skipped_entries: usize,
+    pruned_files: usize,
+    prune_skipped: bool,
+    prune_error: Option<String>,
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -412,21 +425,26 @@ async fn validate_library_folder(path: String) -> Result<String, String> {
 /// Scanning walks the folder tree, spawns ffprobe for changed files and writes
 /// to SQLite, so it runs on the blocking pool: as a synchronous command it would
 /// freeze the window for the whole walk.
+fn should_prune_missing_files(complete: bool, seen: &HashSet<String>) -> bool {
+    complete && !seen.is_empty()
+}
+
+fn classify_prune_result(result: Result<usize, String>) -> (usize, bool, Option<String>) {
+    match result {
+        Ok(removed) => (removed, false, None),
+        Err(error) => (0, false, Some(error)),
+    }
+}
+
 #[tauri::command]
-async fn scan_library(
-    app: tauri::AppHandle,
-    library_id: i64,
-) -> Result<store::ImportStats, String> {
+async fn scan_library(app: tauri::AppHandle, library_id: i64) -> Result<ScanOutcome, String> {
     let handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || scan_library_blocking(&handle, library_id))
         .await
         .map_err(|error| format!("扫描任务异常结束：{error}"))?
 }
 
-fn scan_library_blocking(
-    app: &tauri::AppHandle,
-    library_id: i64,
-) -> Result<store::ImportStats, String> {
+fn scan_library_blocking(app: &tauri::AppHandle, library_id: i64) -> Result<ScanOutcome, String> {
     let conn = store::open_app()?;
     let library = store::get_library(&conn, library_id)?;
     logger::info(&format!(
@@ -439,18 +457,20 @@ fn scan_library_blocking(
             phase: "scanning".to_string(),
             current: 0,
             total: 0,
+            message: "正在扫描".to_string(),
         },
     );
-    let files = scanner::scan_directory(&library.path)?;
+    let report = scanner::scan_directory(&library.path)?;
+    let files = report.files;
     let total = files.len();
-    let seen: std::collections::HashSet<String> =
-        files.iter().map(|file| file.path.clone()).collect();
+    let seen: HashSet<String> = files.iter().map(|file| file.path.clone()).collect();
     let _ = app.emit(
         "scan-progress",
         ScanProgress {
             phase: "importing".to_string(),
             current: 0,
             total,
+            message: "正在导入".to_string(),
         },
     );
     let stats =
@@ -461,36 +481,93 @@ fn scan_library_blocking(
                     phase: "importing".to_string(),
                     current,
                     total,
+                    message: "正在导入".to_string(),
                 },
             );
         })?;
 
-    // A full walk is the one place that knows which paths disappeared;
-    // prune_missing_files only drops rows whose file is really gone and does
-    // nothing at all when the walk found no files (unmounted drive).
-    match store::prune_missing_files(&conn, library_id, &seen) {
-        Ok(0) => {}
-        Ok(removed) => logger::info(&format!(
-            "scan pruned missing files library={library_id} removed={removed}"
-        )),
-        Err(error) => logger::warn(&format!(
-            "scan could not prune missing files library={library_id}: {error}"
-        )),
+    for reason in &report.skipped_reasons {
+        logger::warn(&format!(
+            "scan skipped unreadable entry library={library_id} {reason}"
+        ));
+    }
+    if report.skipped_entries > report.skipped_reasons.len() {
+        logger::warn(&format!(
+            "scan skipped additional unreadable entries library={library_id} count={}",
+            report.skipped_entries - report.skipped_reasons.len()
+        ));
     }
 
+    // A full walk is the one place that knows which paths disappeared.
+    // prune_missing_files only runs after a complete walk with at least one
+    // discovered file, so one unreadable directory cannot remove live rows.
+    let (pruned_files, prune_skipped, prune_error) =
+        if should_prune_missing_files(report.complete, &seen) {
+            let result =
+                classify_prune_result(store::prune_missing_files(&conn, library_id, &seen));
+            if let Some(error) = result.2.as_deref() {
+                logger::warn(&format!(
+                    "scan could not prune missing files library={library_id}: {error}"
+                ));
+            } else if result.0 > 0 {
+                logger::info(&format!(
+                    "scan pruned missing files library={library_id} removed={}",
+                    result.0
+                ));
+            }
+            result
+        } else {
+            let reason = if report.complete {
+                "empty result"
+            } else {
+                "incomplete walk"
+            };
+            logger::warn(&format!(
+                "scan skipped missing-file prune library={library_id} reason={reason}"
+            ));
+            (0, true, None)
+        };
+
+    let final_phase = if report.complete {
+        "complete"
+    } else {
+        "partial"
+    };
+    let final_message = if report.complete {
+        "扫描完成"
+    } else {
+        "扫描未完整完成"
+    };
     let _ = app.emit(
         "scan-progress",
         ScanProgress {
-            phase: "done".to_string(),
+            phase: final_phase.to_string(),
             current: total,
             total,
+            message: final_message.to_string(),
         },
     );
     logger::info(&format!(
-        "scan done library={library_id} matched={} unmatched={} movies_created={} files_inserted={}",
-        stats.matched, stats.unmatched, stats.movies_created, stats.files_inserted
+        "scan done library={library_id} complete={} skipped={} matched={} unmatched={} identified_movies={} movies_created={} files_inserted={} pruned={} prune_skipped={} prune_error={}",
+        report.complete,
+        report.skipped_entries,
+        stats.matched,
+        stats.unmatched,
+        stats.identified_movies,
+        stats.movies_created,
+        stats.files_inserted,
+        pruned_files,
+        prune_skipped,
+        prune_error.is_some()
     ));
-    Ok(stats)
+    Ok(ScanOutcome {
+        stats,
+        complete: report.complete,
+        skipped_entries: report.skipped_entries,
+        pruned_files,
+        prune_skipped,
+        prune_error,
+    })
 }
 
 #[tauri::command]
@@ -2177,5 +2254,54 @@ mod tests {
 
         let javbus = scraper::pipeline::ScrapeSettings::default();
         assert!(!batch_aborts_after_failure(&javbus));
+    }
+
+    #[test]
+    fn only_prunes_after_a_complete_nonempty_scan() {
+        let seen = HashSet::from(["E:\\Movies\\ABC-123.mp4".to_string()]);
+        assert!(should_prune_missing_files(true, &seen));
+        assert!(!should_prune_missing_files(false, &seen));
+        assert!(!should_prune_missing_files(true, &HashSet::new()));
+        assert!(!should_prune_missing_files(false, &HashSet::new()));
+    }
+
+    #[test]
+    fn keeps_prune_failures_as_warnings() {
+        let (removed, skipped, error) =
+            classify_prune_result(Err("database is locked".to_string()));
+        assert_eq!(removed, 0);
+        assert!(!skipped);
+        assert_eq!(error.as_deref(), Some("database is locked"));
+
+        let (removed, skipped, error) = classify_prune_result(Ok(3));
+        assert_eq!(removed, 3);
+        assert!(!skipped);
+        assert!(error.is_none());
+    }
+
+    #[test]
+    fn serializes_scan_outcome_with_flat_import_stats() {
+        let outcome = ScanOutcome {
+            stats: store::ImportStats {
+                matched: 2,
+                unmatched: 1,
+                movies_created: 1,
+                files_inserted: 2,
+                identified_movies: 1,
+            },
+            complete: false,
+            skipped_entries: 3,
+            pruned_files: 0,
+            prune_skipped: true,
+            prune_error: None,
+        };
+        let json = serde_json::to_value(outcome).unwrap();
+
+        assert_eq!(json["identified_movies"], 1);
+        assert_eq!(json["matched"], 2);
+        assert_eq!(json["complete"], false);
+        assert_eq!(json["skipped_entries"], 3);
+        assert_eq!(json["prune_skipped"], true);
+        assert!(json["prune_error"].is_null());
     }
 }

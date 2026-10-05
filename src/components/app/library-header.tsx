@@ -130,7 +130,9 @@ export const LibraryHeader = forwardRef<HTMLElement, LibraryHeaderProps>(
     );
     const columnsKey =
       mode === "portrait" ? "cover_columns_portrait" : "cover_columns_landscape";
-    const scanning = progress !== null && progress.phase !== "done";
+    const scanFinished =
+      progress?.phase === "complete" || progress?.phase === "partial";
+    const scanning = progress !== null && !scanFinished;
     const percent =
       progress && progress.total > 0
         ? Math.round((progress.current / progress.total) * 100)
@@ -456,11 +458,10 @@ export const LibraryHeader = forwardRef<HTMLElement, LibraryHeaderProps>(
           <div className="flex items-center gap-3 border-t border-border/35 px-6 py-3">
             <Progress className="h-1.5 flex-1" value={percent} />
             <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-              {progress.phase === "done"
-                ? "扫描完成"
-                : progress.phase === "importing"
+              {progress.message ||
+                (progress.phase === "importing"
                   ? "正在导入"
-                  : "正在扫描"}
+                  : "正在扫描")}
               {progress.total > 0 ? ` ${progress.current}/${progress.total}` : ""}
             </span>
           </div>

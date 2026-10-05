@@ -7,6 +7,7 @@ import type {
   ScrapeBatchStats,
   ScrapeOutcome,
   ScanProgress,
+  ScanOutcome,
   UiSettings,
 } from "./types";
 
@@ -208,6 +209,18 @@ function importStats(paths: number): ImportStats {
     unmatched: 0,
     movies_created: paths,
     files_inserted: paths,
+    identified_movies: paths,
+  };
+}
+
+function scanOutcome(paths: number): ScanOutcome {
+  return {
+    ...importStats(paths),
+    complete: true,
+    skipped_entries: 0,
+    pruned_files: 0,
+    prune_skipped: false,
+    prune_error: null,
   };
 }
 
@@ -295,8 +308,9 @@ export async function invokeMock<T>(command: string, args: MockArgs): Promise<T>
         return before - movies.length;
       }
       case "scan_library":
+        return scanOutcome(12);
       case "add_video_files":
-        return importStats(command === "scan_library" ? 12 : (args?.paths as string[]).length);
+        return importStats((args?.paths as string[]).length);
       case "set_movie_cover": {
         const kind = args?.kind as "portrait" | "landscape";
         const source = args?.sourcePath as string | null;
@@ -477,8 +491,8 @@ export async function invokeMock<T>(command: string, args: MockArgs): Promise<T>
 
 export function demoScanProgress(): ScanProgress[] {
   return [
-    { phase: "scanning", current: 0, total: 0 },
-    { phase: "importing", current: 12, total: 64 },
-    { phase: "done", current: 64, total: 64 },
+    { phase: "scanning", current: 0, total: 0, message: "正在扫描" },
+    { phase: "importing", current: 12, total: 64, message: "正在导入" },
+    { phase: "complete", current: 64, total: 64, message: "扫描完成" },
   ];
 }

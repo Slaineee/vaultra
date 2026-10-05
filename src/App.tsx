@@ -37,6 +37,10 @@ import { useUiSettings } from "@/hooks/use-ui-settings";
 import { api, isDemoMode, scrapeFailure } from "@/lib/api";
 import { clampCoverColumns } from "@/lib/covers";
 import { pickCoverImage, pickVideoFiles } from "@/lib/pickers";
+import {
+  formatScanFailure,
+  formatScanFeedback,
+} from "@/lib/scan-feedback";
 import { cn } from "@/lib/utils";
 import type {
   CoverKind,
@@ -47,6 +51,7 @@ import type {
   MovieFile,
   MovieMetaInput,
   MovieSummary,
+  ScanOutcome,
   ScrapeCandidate,
   ScrapeSource,
   ScrapeVerificationEvent,
@@ -94,6 +99,7 @@ function App() {
   const [pendingLibraryId, setPendingLibraryId] = useState<number | null>(null);
   const windowShownRef = useRef(false);
   const librarySelectionRequestRef = useRef(0);
+  const scanRunRef = useRef(0);
   const [query, setQuery] = useState("");
 
   // The search box stays responsive while the query itself is debounced: the
@@ -380,6 +386,13 @@ function App() {
     [],
   );
 
+  const openLogFolder = useCallback(() => {
+    void api
+      .openLogFolder()
+      .then((path) => toast.success(`已打开日志目录：${path}`))
+      .catch((error) => toast.error(`打开日志目录失败：${error}`));
+  }, []);
+
   const reportImport = useCallback(
     async (
       runner: () => Promise<{
@@ -410,23 +423,84 @@ function App() {
     [clearProgress, refreshLibraries, refreshMovies],
   );
 
+  const reportScan = useCallback(
+    async (runner: () => Promise<ScanOutcome>) => {
+      const run = async () => {
+        const request = scanRunRef.current + 1;
+        scanRunRef.current = request;
+        setBusyAction("scan");
+        setProgress({
+          phase: "scanning",
+          current: 0,
+          total: 0,
+          message: "正在扫描",
+        });
+        let keepProgress = false;
+
+        try {
+          const outcome = await runner();
+          keepProgress = true;
+          const processed = outcome.matched + outcome.unmatched;
+          setProgress({
+            phase: outcome.complete ? "complete" : "partial",
+            current: processed,
+            total: processed,
+            message: outcome.complete ? "扫描完成" : "扫描未完整完成",
+          });
+          const feedback = formatScanFeedback(outcome);
+          const options =
+            feedback.showLogAction
+              ? {
+                  description: feedback.description,
+                  action: { label: "打开日志", onClick: openLogFolder },
+                }
+              : undefined;
+
+          if (feedback.tone === "success") {
+            toast.success(feedback.message);
+          } else if (feedback.tone === "warning") {
+            toast.warning(feedback.message, options);
+          } else {
+            toast.info(feedback.message, options);
+          }
+          await Promise.all([refreshMovies(), refreshLibraries()]);
+        } catch (error) {
+          const feedback = formatScanFailure(error);
+          toast.error(feedback.message, {
+            description: feedback.description,
+            action: {
+              label: "重试",
+              onClick: () => {
+                void run();
+              },
+            },
+          });
+        } finally {
+          setBusyAction(null);
+          const clearIfCurrent = () => {
+            if (scanRunRef.current === request) {
+              clearProgress();
+            }
+          };
+          if (keepProgress) {
+            window.setTimeout(clearIfCurrent, 1200);
+          } else {
+            clearIfCurrent();
+          }
+        }
+      };
+
+      await run();
+    },
+    [clearProgress, openLogFolder, refreshLibraries, refreshMovies, setProgress],
+  );
+
   const scanLibrary = useCallback(async () => {
     if (selectedId === null) {
       return;
     }
-    setBusyAction("scan");
-    setProgress({ phase: "scanning", current: 0, total: 0 });
-
-    if (isDemoMode) {
-      setProgress({ phase: "importing", current: 24, total: 64 });
-    }
-
-    await reportImport(
-      () => api.scanLibrary(selectedId),
-      "这个文件夹里没有找到视频文件。",
-    );
-    setBusyAction(null);
-  }, [reportImport, selectedId, setProgress]);
+    await reportScan(() => api.scanLibrary(selectedId));
+  }, [reportScan, selectedId]);
 
   const addPaths = useCallback(
     async (paths: string[]) => {
@@ -1218,12 +1292,7 @@ function App() {
           open={settingsOpen}
           settings={settings}
           onOpenChange={setSettingsOpen}
-          onOpenLogFolder={() => {
-            void api
-              .openLogFolder()
-              .then((path) => toast.success(`已打开日志目录：${path}`))
-              .catch((error) => toast.error(`打开日志目录失败：${error}`));
-          }}
+          onOpenLogFolder={openLogFolder}
           onSave={saveScrapeSettings}
           onVerify={verifyJavLibrary}
           onRequestReset={() => {

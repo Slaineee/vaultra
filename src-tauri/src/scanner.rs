@@ -1,10 +1,13 @@
 use regex::Regex;
 use serde::Serialize;
+use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::UNIX_EPOCH;
 use walkdir::WalkDir;
+
+const MAX_SKIP_REASONS: usize = 20;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct VideoCode {
@@ -20,6 +23,34 @@ pub struct ScannedFile {
     pub size: u64,
     pub modified: Option<u64>,
     pub code: Option<VideoCode>,
+}
+
+#[derive(Debug)]
+pub struct ScanReport {
+    pub files: Vec<ScannedFile>,
+    pub complete: bool,
+    pub skipped_entries: usize,
+    pub skipped_reasons: Vec<String>,
+}
+
+impl ScanReport {
+    fn new() -> Self {
+        Self {
+            files: Vec::new(),
+            complete: true,
+            skipped_entries: 0,
+            skipped_reasons: Vec::new(),
+        }
+    }
+
+    fn record_skip(&mut self, path: &Path, error: impl fmt::Display) {
+        self.complete = false;
+        self.skipped_entries += 1;
+        if self.skipped_reasons.len() < MAX_SKIP_REASONS {
+            self.skipped_reasons
+                .push(format!("{}: {error}", path.display()));
+        }
+    }
 }
 
 const VIDEO_EXTENSIONS: &[&str] = &[
@@ -149,62 +180,47 @@ fn is_ignored_prefix(prefix: &str) -> bool {
 ///
 /// This is the first half of the M1 local workflow. The second half (ffprobe,
 /// cover extraction, and persisted `movies`/`files` rows) is layered on top.
-pub fn scan_directory(root: &str) -> Result<Vec<ScannedFile>, String> {
+pub fn scan_directory(root: &str) -> Result<ScanReport, String> {
     let root_path = PathBuf::from(root);
     if !root_path.is_dir() {
         return Err(format!("目录不存在或不可访问：{root}"));
     }
 
-    let mut files = Vec::new();
-    for entry in WalkDir::new(&root_path)
-        .follow_links(false)
-        .into_iter()
-        .filter_map(Result::ok)
-    {
-        let path = entry.path();
-        if !path.is_file() || !is_video_path(path) {
+    let mut report = ScanReport::new();
+    for entry in WalkDir::new(&root_path).follow_links(false) {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                // A root-level walk failure means no trustworthy result exists,
+                // so the command fails instead of reporting an empty partial scan.
+                if error.depth() == 0 {
+                    return Err(format!("目录不存在或不可访问：{root}（{error}）"));
+                }
+                let path = error.path().unwrap_or(root_path.as_path());
+                report.record_skip(path, &error);
+                continue;
+            }
+        };
+
+        if !entry.file_type().is_file() || !is_video_path(entry.path()) {
             continue;
         }
 
         // A single unreadable entry (a permission error, a link that broke, a
-        // race with the user deleting the file) must not abort the whole scan:
-        // log it and keep walking.
-        let metadata = match fs::metadata(path) {
-            Ok(metadata) => metadata,
-            Err(error) => {
-                crate::logger::warn(&format!(
-                    "scan skipped unreadable file {}: {error}",
-                    path.display()
-                ));
-                continue;
-            }
-        };
-        let file_name = path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
-        let code = parse_video_code(&file_name);
-
-        files.push(ScannedFile {
-            path: path.to_string_lossy().into_owned(),
-            file_name,
-            size: metadata.len(),
-            modified: metadata
-                .modified()
-                .ok()
-                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-                .map(|duration| duration.as_secs()),
-            code,
-        });
+        // race with the user deleting the file) must not abort the whole scan,
+        // but it does make the result unsafe for missing-file pruning.
+        match scan_file_entry(entry.path()) {
+            Ok(file) => report.files.push(file),
+            Err(error) => report.record_skip(entry.path(), error),
+        }
     }
 
-    files.sort_by(|left, right| {
+    report.files.sort_by(|left, right| {
         left.file_name
             .to_ascii_lowercase()
             .cmp(&right.file_name.to_ascii_lowercase())
     });
-    Ok(files)
+    Ok(report)
 }
 
 pub fn scan_file(path: &str) -> Result<ScannedFile, String> {
@@ -213,8 +229,12 @@ pub fn scan_file(path: &str) -> Result<ScannedFile, String> {
         return Err(format!("视频文件不存在：{path}"));
     }
 
-    let metadata = fs::metadata(&file_path).map_err(|error| error.to_string())?;
-    let file_name = file_path
+    scan_file_entry(&file_path)
+}
+
+fn scan_file_entry(path: &Path) -> Result<ScannedFile, String> {
+    let metadata = fs::metadata(path).map_err(|error| format!("无法读取文件信息：{error}"))?;
+    let file_name = path
         .file_name()
         .unwrap_or_default()
         .to_string_lossy()
@@ -222,7 +242,7 @@ pub fn scan_file(path: &str) -> Result<ScannedFile, String> {
     let code = parse_video_code(&file_name);
 
     Ok(ScannedFile {
-        path: file_path.to_string_lossy().into_owned(),
+        path: path.to_string_lossy().into_owned(),
         file_name,
         size: metadata.len(),
         modified: metadata
@@ -347,10 +367,49 @@ mod tests {
         fs::write(root.join("no_code.mp4"), b"video").unwrap();
 
         let result = scan_directory(root.to_str().unwrap()).unwrap();
-        assert_eq!(result.len(), 2);
-        assert_eq!(result[0].code.as_ref().unwrap().code, "ABC-123");
-        assert_eq!(result[1].code, None);
+        assert!(result.complete);
+        assert_eq!(result.skipped_entries, 0);
+        assert_eq!(result.files.len(), 2);
+        assert_eq!(result.files[0].code.as_ref().unwrap().code, "ABC-123");
+        assert_eq!(result.files[1].code, None);
 
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn reports_empty_directories_as_complete() {
+        let root = std::env::temp_dir().join(format!("vaultra_scan_empty_{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+
+        let result = scan_directory(root.to_str().unwrap()).unwrap();
+        assert!(result.complete);
+        assert!(result.files.is_empty());
+        assert_eq!(result.skipped_entries, 0);
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rejects_a_missing_or_unreadable_root() {
+        let root =
+            std::env::temp_dir().join(format!("vaultra_scan_missing_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        assert!(scan_directory(root.to_str().unwrap()).is_err());
+    }
+
+    #[test]
+    fn records_metadata_errors_as_an_incomplete_scan() {
+        let missing =
+            std::env::temp_dir().join(format!("vaultra_scan_metadata_{}.mp4", std::process::id()));
+        let _ = fs::remove_file(&missing);
+        let error = scan_file_entry(&missing).unwrap_err();
+
+        let mut report = ScanReport::new();
+        report.record_skip(&missing, error);
+
+        assert!(!report.complete);
+        assert_eq!(report.skipped_entries, 1);
+        assert_eq!(report.skipped_reasons.len(), 1);
+        assert!(report.skipped_reasons[0].contains("无法读取文件信息"));
     }
 }

@@ -483,6 +483,7 @@ pub struct ImportStats {
     pub unmatched: usize,
     pub movies_created: usize,
     pub files_inserted: usize,
+    pub identified_movies: usize,
 }
 
 pub fn app_data_dir() -> std::result::Result<PathBuf, String> {
@@ -766,7 +767,9 @@ where
         unmatched: 0,
         movies_created: 0,
         files_inserted: 0,
+        identified_movies: 0,
     };
+    let mut identified_movie_ids = HashSet::new();
 
     for (index, file) in files.iter().enumerate() {
         // A path that is already indexed keeps the movie it belongs to: an
@@ -783,6 +786,7 @@ where
             if created {
                 stats.movies_created += 1;
             }
+            identified_movie_ids.insert(movie_id);
 
             // Probing spawns ffprobe, so it runs before the transaction and only
             // for a file that actually changed; an unchanged file keeps the
@@ -824,6 +828,7 @@ where
         on_progress(index + 1, files.len());
     }
 
+    stats.identified_movies = identified_movie_ids.len();
     Ok(stats)
 }
 
@@ -2178,17 +2183,24 @@ mod tests {
 
         let folder = r"F:\测试影片库";
         match crate::scanner::scan_directory(folder) {
-            Ok(files) => {
+            Ok(report) => {
+                let files = report.files;
                 println!(
-                    "scan_dir ok: files={} with_code={}",
+                    "scan_dir ok: files={} with_code={} complete={} skipped={}",
                     files.len(),
-                    files.iter().filter(|file| file.code.is_some()).count()
+                    files.iter().filter(|file| file.code.is_some()).count(),
+                    report.complete,
+                    report.skipped_entries
                 );
                 if let Some(library) = libraries.first() {
                     match import_scan(&conn, library.id, &files, true) {
                         Ok(stats) => println!(
-                            "import ok: matched={} unmatched={} movies_created={} files_inserted={}",
-                            stats.matched, stats.unmatched, stats.movies_created, stats.files_inserted
+                            "import ok: matched={} unmatched={} movies_created={} files_inserted={} identified_movies={}",
+                            stats.matched,
+                            stats.unmatched,
+                            stats.movies_created,
+                            stats.files_inserted,
+                            stats.identified_movies
                         ),
                         Err(error) => println!("import FAILED: {error}"),
                     }
@@ -2263,11 +2275,57 @@ mod tests {
         assert_eq!(stats.unmatched, 1);
         assert_eq!(stats.movies_created, 1);
         assert_eq!(stats.files_inserted, 1);
+        assert_eq!(stats.identified_movies, 1);
 
         let movies = list_movies(&conn, None, None).unwrap();
         assert_eq!(movies.len(), 1);
         assert_eq!(movies[0].code, "ABC-123");
         assert_eq!(movies[0].file_count, 1);
+    }
+
+    #[test]
+    fn counts_multipart_files_as_one_identified_movie() {
+        use crate::scanner::VideoCode;
+
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        let library_id = add_library(&conn, "Main", r"E:\Movies").unwrap();
+
+        let files = vec![
+            ScannedFile {
+                path: r"E:\Movies\ABC-123-CD1.mp4".to_string(),
+                file_name: "ABC-123-CD1.mp4".to_string(),
+                size: 1,
+                modified: None,
+                code: Some(VideoCode {
+                    code: "ABC-123".to_string(),
+                    confidence: 0.85,
+                    part: Some(1),
+                }),
+            },
+            ScannedFile {
+                path: r"E:\Movies\ABC-123-CD2.mp4".to_string(),
+                file_name: "ABC-123-CD2.mp4".to_string(),
+                size: 1,
+                modified: None,
+                code: Some(VideoCode {
+                    code: "ABC-123".to_string(),
+                    confidence: 0.85,
+                    part: Some(2),
+                }),
+            },
+        ];
+
+        let stats = import_scan(&conn, library_id, &files, false).unwrap();
+        assert_eq!(stats.matched, 2);
+        assert_eq!(stats.unmatched, 0);
+        assert_eq!(stats.movies_created, 1);
+        assert_eq!(stats.files_inserted, 2);
+        assert_eq!(stats.identified_movies, 1);
+
+        let movies = list_movies(&conn, None, None).unwrap();
+        assert_eq!(movies.len(), 1);
+        assert_eq!(movies[0].file_count, 2);
     }
 
     #[test]
