@@ -1009,6 +1009,12 @@ function App() {
     [settings.cover_mode],
   );
 
+  // The previous movie's detail lingers in state while the next one loads, so
+  // only hand the sheet a detail that matches the current selection. Otherwise
+  // the stale panel stays on screen and its buttons act on the wrong movie.
+  const visibleDetail =
+    selectedMovieId !== null && detail?.id === selectedMovieId ? detail : null;
+
   return (
     <TooltipProvider>
       <div
@@ -1158,8 +1164,8 @@ function App() {
         <MovieDetailSheet
           busyAction={busyAction ?? (scrapeBusy ? "scrape" : null)}
           coverRevision={coverRevision}
-          detail={detail}
-          files={files}
+          detail={visibleDetail}
+          files={visibleDetail ? files : []}
           loading={detailLoading}
           open={selectedMovieId !== null}
           onClearCover={(kind) => void clearCover(kind)}
