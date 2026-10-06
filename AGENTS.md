@@ -61,18 +61,29 @@ Recommended dials:
 - `MOTION_INTENSITY: 4`
 - `VISUAL_DENSITY: 5`
 
-### Required design skills
+### Design-skill triggers
 
-Any UI work — a new screen, a redesign, a layout or visual fix — must start by
-reading these two general skills and following them, in this order:
+Choose design skills by the kind of change, not by the directory being edited.
 
 1. **design-taste-frontend** — `C:\Users\Jiawei Lee\.codex\skills\taste-skill\SKILL.md`
-   Pick the design direction before writing markup; on redesigns audit the
-   incumbent UI first instead of repainting it.
+   Read before creating a screen or major UI surface, redesigning an existing
+   surface, or changing layout, visual hierarchy, typography, color, imagery, or
+   motion. Pick the design direction before writing markup; on redesigns audit
+   the incumbent UI first instead of repainting it.
 2. **impeccable** — `C:\Users\Jiawei Lee\.codex\skills\impeccable\SKILL.md`
-   Operate-mode craft floor: hierarchy, spacing rhythm, states (hover /
-   focus-visible / disabled / loading / empty), contrast, motion budget, and the
-   anti-slop bans. Run its checks as one batched pass, not a polish loop.
+   Read before any user-visible UI, interaction, responsive, or accessibility
+   change, including fixes to hover, focus-visible, disabled, loading, empty, or
+   error states and changes to spacing or contrast. Operate-mode craft floor:
+   hierarchy, spacing rhythm, states, contrast, motion budget, and the anti-slop
+   bans. Run its checks as one batched pass, not a polish loop.
+
+When both skills apply, read `design-taste-frontend` first, then `impeccable`.
+
+Do not load either design skill for Rust-only, parser, storage, scraper, logger,
+or build-configuration work, or for frontend data, state, caching, and IPC bug
+fixes that do not change visible output or interaction. For cross-layer bugs,
+inspect the code first and load a design skill only when editing a UI layer that
+matches a trigger above.
 
 **shadcn/ui work:** When using or designing anything related to shadcn/ui, also
 read and follow [$shadcn](<C:\Users\Jiawei Lee\.codex\skills\shadcn\SKILL.md>)
