@@ -24,8 +24,9 @@ type MovieDetailSheetProps = {
   files: MovieFile[];
   loading: boolean;
   coverRevision: string | number;
-  /** Open directly in edit mode (context menu → 修改信息). */
+  /** One-shot request to open directly in edit mode (context menu → 修改信息). */
   startEditing: boolean;
+  onStartEditingConsumed: () => void;
   onOpenChange: (open: boolean) => void;
   onPlay: (detail: MovieDetail) => void;
   onSaveMeta: (input: Omit<MovieMetaInput, "movie_id">) => Promise<boolean>;
@@ -93,6 +94,7 @@ export function MovieDetailSheet({
   loading,
   coverRevision,
   startEditing,
+  onStartEditingConsumed,
   onOpenChange,
   onPlay,
   onSaveMeta,
@@ -109,11 +111,13 @@ export function MovieDetailSheet({
   }, [detail]);
 
   useEffect(() => {
-    if (startEditing && detail) {
+    // A retained detail for the same movie may still be on screen during reload.
+    if (startEditing && detail && !loading) {
       setForm(formFrom(detail));
       setEditing(true);
+      onStartEditingConsumed();
     }
-  }, [startEditing, detail]);
+  }, [startEditing, detail, loading, onStartEditingConsumed]);
 
   const busy = busyAction !== null;
 

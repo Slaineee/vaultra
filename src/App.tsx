@@ -150,6 +150,11 @@ function App() {
     Partial<Record<CoverMode, number>>
   >({});
 
+  /** Clear the one-shot edit request after the sheet enters edit mode. */
+  const consumeEditIntent = useCallback(() => {
+    setEditIntent(false);
+  }, []);
+
   const refreshCoverImages = useCallback(() => {
     setCoverRevision((revision) => revision + 1);
   }, []);
@@ -1253,6 +1258,7 @@ function App() {
           onScrape={(movie, force) => void scrapeOne(movie.id, movie.code, force)}
           onSaveMeta={saveMeta}
           startEditing={editIntent}
+          onStartEditingConsumed={consumeEditIntent}
           onUploadCover={(kind) => void uploadCover(kind)}
         />
 
