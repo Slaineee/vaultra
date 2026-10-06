@@ -5,7 +5,9 @@
 //! so a source that changes its markup or blocks scripts can be repaired in
 //! one file without touching the pipeline.
 
+use regex::Regex;
 use serde::{Deserialize, Serialize};
+use std::sync::LazyLock;
 
 pub mod http;
 pub mod javbus;
@@ -184,18 +186,58 @@ pub fn normalize_date(value: &str) -> Option<String> {
     Some(format!("{year}-{month:02}-{day:02}"))
 }
 
-/// `120分鐘` / `120 分` / `2時間` -> seconds.
+/// Parse Japanese/Chinese duration labels into seconds.
+///
+/// Supported units:
+/// - hours: `時間`, `小時`, `小时`
+/// - minutes: `分鐘`, `分钟`, `分`
+///
+/// A number without a recognised unit is interpreted as minutes for backwards
+/// compatibility. Decimal values, seconds and `h`/`m` suffixes are not
+/// supported.
 pub fn parse_duration_secs(value: &str) -> Option<i64> {
-    let number: String = value
-        .chars()
-        .skip_while(|c| !c.is_ascii_digit())
-        .take_while(|c| c.is_ascii_digit())
-        .collect();
-    let minutes: i64 = number.parse().ok()?;
-    if minutes <= 0 {
+    static DURATION_HOURS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(\d+)\s*(?:時間|小時|小时)").expect("valid duration-hours regex")
+    });
+    static DURATION_MINUTES: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(\d+)\s*(?:分鐘|分钟|分)").expect("valid duration-minutes regex")
+    });
+
+    let hours = if let Some(captures) = DURATION_HOURS.captures(value) {
+        Some(captures[1].parse::<i64>().ok()?)
+    } else {
+        None
+    };
+    let minutes = if let Some(captures) = DURATION_MINUTES.captures(value) {
+        Some(captures[1].parse::<i64>().ok()?)
+    } else {
+        None
+    };
+
+    if hours.is_none() && minutes.is_none() {
+        let number: String = value
+            .chars()
+            .skip_while(|c| !c.is_ascii_digit())
+            .take_while(|c| c.is_ascii_digit())
+            .collect();
+        let minutes = number.parse::<i64>().ok()?;
+        if minutes <= 0 {
+            return None;
+        }
+        return minutes.checked_mul(60);
+    }
+
+    let mut total = 0i64;
+    if let Some(hours) = hours {
+        total = total.checked_add(hours.checked_mul(3600)?)?;
+    }
+    if let Some(minutes) = minutes {
+        total = total.checked_add(minutes.checked_mul(60)?)?;
+    }
+    if total <= 0 {
         return None;
     }
-    Some(minutes * 60)
+    Some(total)
 }
 
 /// `LABEL: value` -> (`LABEL`, `value`), tolerant of full-width colons.
@@ -295,9 +337,19 @@ mod tests {
         assert_eq!(normalize_date("day one"), None);
         assert_eq!(normalize_date("2024-13-01"), None);
 
+        assert_eq!(parse_duration_secs("2時間"), Some(7200));
+        assert_eq!(parse_duration_secs("2 時間"), Some(7200));
+        assert_eq!(parse_duration_secs("2小時"), Some(7200));
+        assert_eq!(parse_duration_secs("2小时"), Some(7200));
+        assert_eq!(parse_duration_secs("1時間30分"), Some(5400));
         assert_eq!(parse_duration_secs("120分鐘"), Some(7200));
         assert_eq!(parse_duration_secs(" 90 分"), Some(5400));
+        assert_eq!(parse_duration_secs("120"), Some(7200));
+        assert_eq!(parse_duration_secs("0分"), None);
         assert_eq!(parse_duration_secs("未知"), None);
+        assert_eq!(parse_duration_secs(""), None);
+        assert_eq!(parse_duration_secs("9223372036854775807分鐘"), None);
+        assert_eq!(parse_duration_secs("999999999999999999999時間30分"), None);
     }
 
     #[test]
