@@ -208,7 +208,7 @@ pub async fn download_cover(
     fs::write(&path, &bytes).map_err(|error| format!("写入封面失败：{error}"))?;
 
     // A source that answers with an absurd image must not end up in the
-    // library: the thumbnail is best effort, this check is not.
+    // library: this check is not best effort.
     if let Err(error) = media::check_cover_size(&path) {
         let _ = fs::remove_file(&path);
         return Err(error);
@@ -218,11 +218,6 @@ pub async fn download_cover(
         .to_str()
         .ok_or_else(|| "封面路径不是有效文本".to_string())?
         .to_string();
-
-    // Thumbnails are best effort; the full-size cover still renders without one.
-    if let Some(thumbs_dir) = covers_dir.join("thumbs").to_str() {
-        let _ = media::write_thumbnail(&path_text, thumbs_dir, &stem, kind.thumb_width());
-    }
 
     Ok(path_text)
 }

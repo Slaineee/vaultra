@@ -446,14 +446,6 @@ impl CoverKind {
             Self::Landscape => "landscape",
         }
     }
-
-    /// Wall thumbnails keep the cover aspect ratio, at a width that suits it.
-    pub fn thumb_width(&self) -> u32 {
-        match self {
-            Self::Portrait => 180,
-            Self::Landscape => 480,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

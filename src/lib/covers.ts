@@ -45,24 +45,6 @@ export function coverPathFor(
 }
 
 /**
- * Thumbnails live next to covers in `thumbs/` and always use a `.jpg` name.
- * The backend writes the same name, including for legacy `<code>.jpg` covers.
- */
-export function thumbPathFor(coverPath: string): string {
-  const normalized = coverPath.replace(/\//g, "\\");
-  const separator = normalized.lastIndexOf("\\");
-  if (separator === -1) {
-    return coverPath;
-  }
-  const directory = normalized.slice(0, separator);
-  const fileName = normalized.slice(separator + 1);
-  const stem = fileName.includes(".")
-    ? fileName.slice(0, fileName.lastIndexOf("."))
-    : fileName;
-  return `${directory}\\thumbs\\${stem}.jpg`;
-}
-
-/**
  * Demo covers use data URIs; everything else goes through the asset protocol.
  * A revision is appended to local asset URLs after a cover is replaced so the
  * webview reloads an image whose on-disk path did not change.

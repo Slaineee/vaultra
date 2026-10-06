@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ImageOff } from "lucide-react";
 import { api } from "@/lib/api";
-import { imageSrc, thumbPathFor } from "@/lib/covers";
+import { imageSrc } from "@/lib/covers";
 import { cn } from "@/lib/utils";
 
 type CoverImageProps = {
@@ -17,31 +17,26 @@ function isExternal(path: string) {
   return path.startsWith("data:") || path.startsWith("http");
 }
 
-type Stage = "thumb" | "original" | "inline";
+type Stage = "original" | "inline";
 
-function stageUrl(path: string, stage: Stage, revision?: string | number): string {
-  if (isExternal(path)) {
-    return imageSrc(path);
-  }
-  return stage === "thumb"
-    ? imageSrc(thumbPathFor(path), revision)
-    : imageSrc(path, revision);
+function originalUrl(path: string, revision?: string | number): string {
+  return isExternal(path) ? imageSrc(path) : imageSrc(path, revision);
 }
 
 /**
- * Cover with a graceful chain: wall thumbnail → original file → inline data
- * URL served by the backend. The last step exists so a cover still renders
- * when the asset protocol cannot serve the file; every step is logged.
+ * Cover with a graceful chain: original file → inline data URL served by the
+ * backend. The last step exists so a cover still renders when the asset
+ * protocol cannot serve the file; every step is logged.
  *
  * A missing cover never borrows the other aspect ratio.
  */
 export function CoverImage({ path, code, className, revision }: CoverImageProps) {
   const [source, setSource] = useState<string | null>(null);
-  const [stage, setStage] = useState<Stage>("thumb");
+  const [stage, setStage] = useState<Stage>("original");
 
   useEffect(() => {
-    setStage("thumb");
-    setSource(path ? stageUrl(path, "thumb", revision) : null);
+    setStage("original");
+    setSource(path ? originalUrl(path, revision) : null);
   }, [path, revision]);
 
   if (!path || !source) {
@@ -71,11 +66,6 @@ export function CoverImage({ path, code, className, revision }: CoverImageProps)
       onError={() => {
         if (isExternal(path)) {
           setSource(null);
-          return;
-        }
-        if (stage === "thumb") {
-          setStage("original");
-          setSource(stageUrl(path, "original", revision));
           return;
         }
         if (stage === "original") {

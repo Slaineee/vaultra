@@ -250,7 +250,7 @@ The library toolbar spans the top of the main surface and may wrap into two
 rows: title and primary actions first, display controls and filters second.
 Content begins at least 12px below the toolbar. Collection gutters are 24px,
 the top/bottom content rhythm is 16px/32px, and cover-wall rows use 16px gaps.
-List rows use 8px separation and grow with the selected thumbnail size.
+List rows use 8px separation and grow with the selected cover display size.
 
 The wall is virtualized. Portrait and landscape modes each persist a target
 number of covers per row; the effective range is clamped by the available
@@ -385,8 +385,8 @@ radius or produce an incompatible silhouette.
   cyan-tinted border on hover.
 - **Selected / Checked:** Cyan ring and stronger shadow without changing row
   height.
-- **Virtualization:** Row height is calculated from the selected thumbnail
-  height; larger thumbnails increase row height instead of overlapping.
+- **Virtualization:** Row height is calculated from the selected cover display
+  height; larger covers increase row height instead of overlapping.
 
 ### Dialogs and Sheets
 

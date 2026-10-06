@@ -42,9 +42,9 @@ and a React WebView frontend. It is distributed primarily as a portable
 executable for real-machine testing and use.
 
 Application data lives under `data\` next to the executable by default, or in
-the directory selected by `VAULTRA_DATA_DIR`. The database, cover files,
-thumbnails, logs, and settings belong to the application data area. Media
-folders are read-only inputs.
+the directory selected by `VAULTRA_DATA_DIR`. The database, cover files, logs,
+and settings belong to the application data area. Media folders are read-only
+inputs.
 
 The product works with local folders and files, the system default media
 player, and a single SQLite database. Scraping is optional and runs through

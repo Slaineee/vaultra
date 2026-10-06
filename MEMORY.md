@@ -22,13 +22,13 @@
 - 封面访问：启用 Tauri `assetProtocol`，scope 限定为 `$EXE/data/covers/**`，封面可通过 `convertFileSrc` 显示。
 - 批量封面补齐：`generate_missing_covers` 会找出未设置封面的影片，用主文件调用 ffmpeg 生成封面并写回 `movies.cover`；前端影片库增加“补齐封面”。
 - 虚拟滚动海报墙：接入 `@tanstack/react-virtual`，按列数计算行数并只渲染可视行；列数通过 ResizeObserver 随窗口宽度调整。
-- 缩略图缓存：封面下方生成 `covers/thumbs/<番号>.jpg` 的 180px 墙用缩略图；前端优先加载缩略图，失败时回退原封面。
+- 封面加载：本地不再生成或加载 `covers/thumbs/`；asset protocol 原图失败时回退到 `read_cover_data_url` 内联 data URL。
 - 扫描进度：`scan_library` 通过 Tauri 事件发送 `scan-progress`（scanning/importing/done），前端用进度条展示当前进度。
 - 海报墙/列表双视图：两种视图都使用虚拟滚动；列表行显示缩略图、番号、标题、时长、文件数与操作按钮。
 - 统计面板（v0.3.0 已按用户要求从界面移除）：`get_library_stats` 现在只聚合影片总数、文件数、封面覆盖率和总时长（v0.6.0 删除了收藏/已看计数），暂无前端入口。
 - UI 打磨第一轮：影片库标题改为库名本身，路径作为副标题；操作区分为主操作和次级工具；卡片改为“标题优先、番号次之”；详情面板增加遮罩和封面区；通知自动消失。
 - **封面墙 UI 重构（2026-09）**：整壳层迁移到 Tailwind CSS v4 + shadcn/ui，侧栏只做影片库切换（v0.3.0 起底部加「设置」），主区为虚拟滚动封面墙；竖版(147×200)/横版(800×535) 双封面比例切换 + 每行列数偏好并持久化；详情改为右侧 Sheet，入库入口改为「扫描文件夹 + 添加视频菜单 + 全屏拖拽浮层」；旧壳层 `App.tsx`/`AppShell.tsx`/`AppShellV2.tsx` 及其 CSS 与 `assets/react.svg` 已删除。
-- 双封面数据模型：`movies.cover_portrait` / `movies.cover_landscape`（v1 的 `cover` 已迁移到横版槽位并删除该列），缩略图 `covers/thumbs/<封面文件名>.jpg`（竖版 180px、横版 480px）。
+- 双封面数据模型：`movies.cover_portrait` / `movies.cover_landscape`（v1 的 `cover` 已迁移到横版槽位并删除该列），封面只保留单一原图文件。
 - 影片库作用域：`files.library_id` 让切换影片库真正过滤封面墙与统计，库列表显示每个库的影片数。
 - UI 偏好持久化：新增 `settings` 表，保存 `cover_mode`、`cover_columns_portrait`、`cover_columns_landscape`、`view_mode`、`sort_key`。
 - **封面墙列数模型（2026-09-21，v0.6.6）**：封面墙的尺寸控件从四档像素预设改为“每行几列”。卡片宽度由滚动容器扣除两侧 24px gutter 后反推：`floor((contentWidth - (n-1)*16) / n)`，网格模板使用固定像素并填满整行；竖版列数目标范围 2-10、横版同样持久化 2-10，实际范围由 `MIN_CARD` / `MAX_CARD` 随窗口宽度收敛。滑块拖动只改本地预览，`onValueCommit` 才写设置，滑块读数只显示列数。旧键 `cover_size_portrait` / `cover_size_landscape` 读取时映射为新列数，保留不删以便回滚；新键为 `cover_columns_portrait` / `cover_columns_landscape`。
@@ -40,7 +40,7 @@
 - **M2 刮削 v1（2026-09）**：新增 `src-tauri/src/scraper/`（`mod.rs` 类型与工具、`http.rs` 客户端、`javbus.rs`、`javlibrary.rs`、`pipeline.rs` 编排）。JavBus 走 `{base}/{番号}`，字段来自 `p > span.header` 七个标签，标题 `h3`、封面 `a.bigImage img`、预览 `a.sample-box`、演员 `#avatar-waterfall a.avatar-box`；JavLibrary 走 `vl_searchbyid.php`（带 `over18=1` cookie），按 `#video_*` id 选择器解析。写入策略：默认只填空字段，`force` 才覆盖；番号永不改写；失败写 `movies.scrape_error`。缓存 `scrape_cache`（番号+来源，默认 7 天）。设置项：`scrape_source`(javbus/javlibrary/auto)、`scrape_fallback`、`scrape_base_javbus`、`scrape_base_javlibrary`、`scrape_proxy`、`scrape_cache_days`、`scrape_delay_ms`、`scrape_timeout_secs`。界面：工具栏「刮削」菜单（缺失/全部重刮/设置）+ 详情面板单部刮削 + `scrape-progress` 进度条。
 - 刮削相关命令：`scrape_movie(movie_id, force)`、`scrape_library(library_id, only_missing, force)`；迁移 v3 增加 `movies.scrape_error`。
 - 测试 37 项通过（新增 14 项：解析、URL/日期/时长工具、来源顺序、缓存 TTL、设置校验、迁移 v3）；另有 3 个 `#[ignore]` 真实网络测试，其中 `live_scrape_end_to_end` 已实测通过（真实站点 → 9 个字段 + 11 类别 + 1 演员 + 封面落盘 + 入库）。
-- **日志系统（2026-09，为实机测试加）**：`src-tauri/src/logger.rs` 写 `<数据目录>\logs\vaultra.log`（本地时间戳；超过 4MB 轮转为 `vaultra.log.1`）。记录启动上下文（版本/exe/数据目录/刮削设置/代理/schema 版本）、扫描与入库统计、每部刮削（来源/缓存/URL/填充与跳过字段/封面/错误）、封面生成与上传、panic；前端 `error`/`unhandledrejection` 通过 `log_frontend` 命令回传。界面入口：侧栏「设置」→ 打开日志文件夹（`open_log_folder`）。日志只记录路径、状态与错误，不记录刮削到的标题/演员。
+- **日志系统（2026-09，为实机测试加）**：`src-tauri/src/logger.rs` 写 `<数据目录>\logs\vaultra.log`（本地时间戳；超过 4MB 轮转为 `vaultra.log.1`）。记录启动上下文（版本/exe/数据目录/刮削设置/代理/schema 版本）、扫描与入库统计、每部刮削（来源/缓存/URL/填充与跳过字段/封面/错误）、封面下载与上传、panic；前端 `error`/`unhandledrejection` 通过 `log_frontend` 命令回传。界面入口：侧栏「设置」→ 打开日志文件夹（`open_log_folder`）。日志只记录路径、状态与错误，不记录刮削到的标题/演员。
 - **便携版（免安装）**：`npm run tauri build -- --no-bundle` 产出 `src-tauri/target/release/vaultra.exe`，连同 `使用说明.txt` 打包为 `dist-portable/Vaultra-0.4.0-portable.zip`（`dist-portable/` 已加入 .gitignore）。数据默认落在 exe 同级 `data\`，整包可拷贝/U 盘运行。当前版本号 0.4.0（package.json / Cargo.toml / tauri.conf.json 三处保持一致）。
 - 实机冒烟结果（release 便携版）：启动日志写入正常、`db self test: sqlite ok, schema_version=3`。
 
@@ -397,6 +397,11 @@ JavLibrary 验证代码按用户要求保持最新 commit 版本，不包含本�
 ### 封面比例与列数交给用户
 
 AV 封面存在竖版(147×200)与横版(800×535)两种形态，单张封面无法兼顾。因此每部影片保存两个槽位，陈列区由用户切换比例，并用每行列数控制密度（比例独立记忆）。卡片宽度由内容宽度反推，避免旧四档像素方案在 1080P 下留下大块右侧空白。缺图统一走占位块，不做跨比例回退，避免误导。
+
+### 封面只保留单一文件（2026-10-07）
+
+1. 封面只保留站点下载或手动上传的原图，不再生成、加载 `covers/thumbs/`。原因是竖版 147×200 已是源站小图，本地再缩到 180px 没有收益；横版 480px 缩略图在高分屏上会被放大拉伸；而真实封面尺寸不足以构成内存问题。
+2. 本次不做旧 `thumbs/` 目录清理，也不新增导入时归一化：新版本停止创建和引用即可，旧目录由用户手动删除。`MAX_COVER_PIXELS` 保持 40M，只作为读取文件头、拒绝畸形尺寸的防线；`read_cover_data_url`、`revision` 刷新、来源侧 `SearchHit.thumb_url` 与 JavBus `pics/thumb` 推导逻辑继续保留。
 
 ### 影片库必须真正过滤影片
 

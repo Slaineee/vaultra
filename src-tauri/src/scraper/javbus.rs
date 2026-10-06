@@ -123,8 +123,8 @@ pub fn parse_detail(html: &str, base: &str, code: &str) -> Option<ScrapedMovie> 
 
     let cover_img_selector = selector("a.bigImage img");
     let cover_link_selector = selector("a.bigImage");
-    // JavBus only publishes the wide cover; the portrait slot is derived from
-    // it locally (see `media::write_portrait_crop`).
+    // JavBus publishes the wide cover; the portrait slot is derived from that
+    // URL's `pics/thumb` sibling (see `portrait_url_from_cover`).
     scraped.cover_url_landscape = document
         .select(&cover_img_selector)
         .next()

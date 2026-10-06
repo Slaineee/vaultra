@@ -68,34 +68,11 @@ fn canonical_library_path(path: &str) -> Result<String, String> {
         .ok_or_else(|| "文件夹路径不是有效文本".to_string())
 }
 
-/// `covers/thumbs/<stem>.jpg` mirrors how the frontend resolves thumbnails:
-/// the cover file name with its extension replaced by `.jpg`.
-fn thumbnail_file_name(cover_path: &str) -> Option<String> {
-    let file_name = Path::new(cover_path).file_name()?.to_str()?;
-    let stem = file_name
-        .rsplit_once('.')
-        .map(|(stem, _)| stem)
-        .unwrap_or(file_name);
-    Some(format!("{stem}.jpg"))
-}
-
-/// Every file a cover owns: the cover itself plus its wall thumbnail.
-fn cover_files(cover_path: &str) -> Vec<PathBuf> {
-    let mut files = vec![PathBuf::from(cover_path)];
-    if let (Some(name), Some(directory)) = (
-        thumbnail_file_name(cover_path),
-        Path::new(cover_path).parent(),
-    ) {
-        files.push(directory.join("thumbs").join(name));
-    }
-    files
-}
-
-/// Delete a cover and its thumbnail.
+/// Delete a cover file.
 ///
 /// Removal must not leave orphans behind in `data/covers`, but it must also
-/// never touch anything outside that folder: every candidate path is resolved
-/// and checked against the covers directory first.
+/// never touch anything outside that folder: the path is resolved and checked
+/// against the covers directory first.
 fn remove_cover_files(cover_path: &str) -> usize {
     let Ok(data_dir) = store::app_data_dir() else {
         return 0;
@@ -105,23 +82,21 @@ fn remove_cover_files(cover_path: &str) -> usize {
         return 0;
     };
 
-    let mut removed = 0;
-    for file in cover_files(cover_path) {
-        let Ok(resolved) = fs::canonicalize(&file) else {
-            continue;
-        };
-        if !resolved.starts_with(&covers_root) {
-            logger::warn(&format!(
-                "refusing to delete cover outside the covers folder: {}",
-                resolved.display()
-            ));
-            continue;
-        }
-        if fs::remove_file(&resolved).is_ok() {
-            removed += 1;
-        }
+    let Ok(resolved) = fs::canonicalize(cover_path) else {
+        return 0;
+    };
+    if !resolved.starts_with(&covers_root) {
+        logger::warn(&format!(
+            "refusing to delete cover outside the covers folder: {}",
+            resolved.display()
+        ));
+        return 0;
     }
-    removed
+    if fs::remove_file(&resolved).is_ok() {
+        1
+    } else {
+        0
+    }
 }
 
 /// Stored cover path, or None when the slot is empty.
@@ -654,8 +629,7 @@ fn open_movie_location(app: tauri::AppHandle, movie_id: i64) -> Result<String, S
     Ok(file.path.clone())
 }
 
-/// Open one stored cover with the system image viewer (the original file, not
-/// the wall thumbnail).
+/// Open one stored cover with the system image viewer.
 #[tauri::command]
 fn open_cover_file(app: tauri::AppHandle, movie_id: i64, kind: String) -> Result<String, String> {
     let conn = store::open_app()?;
@@ -762,8 +736,8 @@ async fn set_movie_cover(
     kind: String,
     source_path: Option<String>,
 ) -> Result<Option<String>, String> {
-    // Copying the file and rebuilding the wall thumbnail decodes a full image,
-    // so this belongs on the blocking pool rather than the main thread.
+    // Copying the cover and checking its dimensions touches the disk, so this
+    // belongs on the blocking pool rather than the main thread.
     tauri::async_runtime::spawn_blocking(move || {
         set_movie_cover_blocking(movie_id, kind, source_path)
     })
@@ -806,8 +780,7 @@ fn set_movie_cover_blocking(
         .map(|value| value.to_ascii_lowercase())
         .filter(|value| matches!(value.as_str(), "jpg" | "jpeg" | "png" | "webp" | "bmp"))
         .ok_or_else(|| "封面只支持 jpg / jpeg / png / webp / bmp 图片".to_string())?;
-    // The wall would have to decode this file, so refuse an oversized upload
-    // before it is copied into the library.
+    // Reject absurd dimensions before the cover enters `data/covers`.
     media::check_cover_size(source)?;
 
     let covers_dir = store::app_data_dir()?.join("covers");
@@ -834,16 +807,6 @@ fn set_movie_cover_blocking(
         if previous_path != destination_text {
             remove_cover_files(previous_path);
         }
-    }
-
-    // The thumbnail is best effort: the full-size cover still shows without it.
-    if let Some(thumbs_dir_text) = covers_dir.join("thumbs").to_str() {
-        let _ = media::write_thumbnail(
-            &destination_text,
-            thumbs_dir_text,
-            &file_stem,
-            cover_kind.thumb_width(),
-        );
     }
 
     Ok(Some(destination_text))
@@ -2077,18 +2040,6 @@ mod tests {
         assert_eq!(cover_mime(Path::new("a.PNG")), "image/png");
         assert_eq!(cover_mime(Path::new("a.webp")), "image/webp");
         assert_eq!(cover_mime(Path::new("a.bmp")), "image/bmp");
-    }
-
-    #[test]
-    fn resolves_thumbnail_names() {
-        assert_eq!(
-            thumbnail_file_name(r"F:\data\covers\abc-123_landscape.jpg").as_deref(),
-            Some("abc-123_landscape.jpg")
-        );
-        assert_eq!(
-            thumbnail_file_name(r"F:\data\covers\abc-123_portrait.png").as_deref(),
-            Some("abc-123_portrait.jpg")
-        );
     }
 
     #[test]
