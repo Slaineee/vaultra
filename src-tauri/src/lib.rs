@@ -992,8 +992,12 @@ fn show_main_window(window: tauri::Window) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn db_self_test() -> Result<String, String> {
-    match store::self_test() {
+async fn db_self_test() -> Result<String, String> {
+    let result = tauri::async_runtime::spawn_blocking(store::self_test)
+        .await
+        .map_err(|error| format!("数据库自检任务异常结束：{error}"))?;
+
+    match result {
         Ok(report) => {
             logger::info(&format!("db self test: {report}"));
             Ok(report)

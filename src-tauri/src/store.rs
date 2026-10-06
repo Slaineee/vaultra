@@ -2118,25 +2118,127 @@ fn insert_unmatched_file(
     Ok(())
 }
 
-pub fn self_test() -> std::result::Result<String, String> {
-    let conn = Connection::open_in_memory().map_err(|error| error.to_string())?;
-    migrate(&conn).map_err(|error| error.to_string())?;
+/// Key used by the health check's write probe. It is reserved for this purpose
+/// so the check can never collide with a real setting.
+const HEALTHCHECK_KEY: &str = "__vaultra_healthcheck__";
 
-    conn.execute(
-        "INSERT INTO libraries (name, path, enabled) VALUES (?1, ?2, 1)",
-        params!["Test Library", r"D:\Videos"],
-    )
-    .map_err(|error| error.to_string())?;
+/// Check the real application database: open and migrate it first (so a
+/// first-run database is usable), then verify the schema, integrity, foreign
+/// keys and a real committed write cycle.
+pub fn self_test() -> std::result::Result<String, String> {
+    let conn = open_app()?;
+    database_health_check(&conn)
+}
+
+/// Run the health checks against an already configured connection.
+///
+/// Keeping this separate from [`self_test`] lets tests point it at temporary
+/// files and exercise failure modes without touching the real data directory.
+fn database_health_check(conn: &Connection) -> std::result::Result<String, String> {
+    let schema_version: i64 = conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .map_err(|error| format!("读取 schema 版本失败：{error}"))?;
+    if schema_version != SCHEMA_VERSION {
+        return Err(format!(
+            "schema 版本不匹配：期望 {SCHEMA_VERSION}，实际 {schema_version}"
+        ));
+    }
+
+    // `quick_check(1)` caps the number of reported problems, not the amount of
+    // data it inspects. A healthy database yields one row containing "ok".
+    let mut quick_check = conn
+        .prepare("PRAGMA quick_check(1)")
+        .map_err(|error| format!("数据库完整性检查失败：{error}"))?;
+    let quick_rows = quick_check
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(|error| format!("数据库完整性检查失败：{error}"))?
+        .collect::<Result<Vec<_>>>()
+        .map_err(|error| format!("数据库完整性检查失败：{error}"))?;
+    drop(quick_check);
+    if quick_rows.len() != 1 || quick_rows[0] != "ok" {
+        return Err(format!(
+            "数据库完整性检查未通过：{}",
+            if quick_rows.is_empty() {
+                "没有返回结果".to_string()
+            } else {
+                quick_rows.join("; ")
+            }
+        ));
+    }
 
     let library_count: i64 = conn
         .query_row("SELECT COUNT(*) FROM libraries", [], |row| row.get(0))
-        .map_err(|error| error.to_string())?;
-    let schema_version: i64 = conn
-        .query_row("PRAGMA user_version", [], |row| row.get(0))
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| format!("基础读取失败：{error}"))?;
+
+    let foreign_key_problem = conn
+        .query_row("PRAGMA foreign_key_check", [], |row| {
+            row.get::<_, String>(0)
+        })
+        .optional()
+        .map_err(|error| format!("外键检查失败：{error}"))?;
+    if let Some(problem) = foreign_key_problem {
+        return Err(format!("外键检查未通过：{problem}"));
+    }
+
+    // A real write transaction proves the database accepts writes (not
+    // read-only), can take a write lock, and can commit through WAL to disk.
+    // The probe is removed before commit, so a healthy database is left
+    // unchanged.
+    let transaction = conn
+        .unchecked_transaction()
+        .map_err(|error| format!("开启写入测试事务失败：{error}"))?;
+    transaction
+        .execute(
+            "INSERT INTO settings (key, value) VALUES (?1, '1')",
+            params![HEALTHCHECK_KEY],
+        )
+        .map_err(|error| format!("写入测试失败：{error}"))?;
+    let read_back: Option<String> = transaction
+        .query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            params![HEALTHCHECK_KEY],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|error| format!("写入测试读取失败：{error}"))?;
+    if read_back.as_deref() != Some("1") {
+        return Err("写入测试读取值不一致".to_string());
+    }
+    transaction
+        .execute(
+            "DELETE FROM settings WHERE key = ?1",
+            params![HEALTHCHECK_KEY],
+        )
+        .map_err(|error| format!("写入测试清理失败：{error}"))?;
+    let leftover: Option<String> = transaction
+        .query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            params![HEALTHCHECK_KEY],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|error| format!("写入测试清理校验失败：{error}"))?;
+    if leftover.is_some() {
+        return Err("写入测试清理后仍有残留".to_string());
+    }
+    transaction
+        .commit()
+        .map_err(|error| format!("写入测试提交失败：{error}"))?;
+
+    let committed_leftover: Option<String> = conn
+        .query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            params![HEALTHCHECK_KEY],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|error| format!("写入测试提交校验失败：{error}"))?;
+    if committed_leftover.is_some() {
+        return Err("写入测试提交后仍有残留".to_string());
+    }
 
     Ok(format!(
-        "sqlite ok, schema_version={schema_version}, libraries={library_count}"
+        "database ok, schema_version={schema_version}, libraries={library_count}, quick_check=ok, writable=true"
     ))
 }
 
@@ -2239,6 +2341,101 @@ mod tests {
             )
             .unwrap();
         assert_eq!(path, r"E:\Movies");
+    }
+
+    fn temporary_database_path(name: &str) -> PathBuf {
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        std::env::temp_dir().join(format!("vaultra-health-{name}-{}-{id}", std::process::id()))
+    }
+
+    fn count_settings(conn: &Connection) -> i64 {
+        conn.query_row("SELECT COUNT(*) FROM settings", [], |row| row.get(0))
+            .unwrap()
+    }
+
+    #[test]
+    fn health_check_passes_on_migrated_database_without_residue() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        let before = count_settings(&conn);
+
+        let report = database_health_check(&conn).unwrap();
+
+        assert!(report.contains(&format!("schema_version={SCHEMA_VERSION}")));
+        assert!(report.contains("libraries=0"));
+        assert!(report.contains("quick_check=ok"));
+        assert!(report.contains("writable=true"));
+        assert_eq!(count_settings(&conn), before, "health check left a setting");
+    }
+
+    #[test]
+    fn health_check_fails_when_connection_is_read_only() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        conn.pragma_update(None, "query_only", true).unwrap();
+
+        let error = database_health_check(&conn).unwrap_err();
+
+        assert!(
+            error.contains("写入测试") || error.contains("readonly"),
+            "unexpected error: {error}"
+        );
+        assert!(
+            conn.query_row(
+                "SELECT COUNT(*) FROM settings WHERE key = ?1",
+                params![HEALTHCHECK_KEY],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap()
+                == 0,
+            "read-only probe left residue"
+        );
+    }
+
+    #[test]
+    fn health_check_fails_when_schema_version_is_wrong() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        conn.execute_batch("PRAGMA user_version = 0;").unwrap();
+
+        let error = database_health_check(&conn).unwrap_err();
+
+        assert!(
+            error.contains("schema 版本不匹配"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn health_check_fails_on_corrupt_database_file() {
+        let path = temporary_database_path("corrupt.db");
+        fs::write(&path, b"this is not a sqlite database").unwrap();
+
+        let error = match Connection::open(&path) {
+            Ok(conn) => {
+                // A mislabelled corrupted file may carry a bogus user_version;
+                // pin it so this test reaches the integrity check itself.
+                if let Err(error) =
+                    conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))
+                {
+                    error.to_string()
+                } else {
+                    database_health_check(&conn).unwrap_err()
+                }
+            }
+            Err(error) => error.to_string(),
+        };
+
+        assert!(
+            error.contains("完整性检查")
+                || error.contains("not a database")
+                || error.contains("malformed"),
+            "corruption went unreported: {error}"
+        );
+        let _ = fs::remove_file(&path);
     }
 
     #[test]
