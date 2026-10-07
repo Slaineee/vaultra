@@ -2,6 +2,7 @@ use regex::Regex;
 use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use std::time::UNIX_EPOCH;
 use walkdir::WalkDir;
 
@@ -25,6 +26,52 @@ const VIDEO_EXTENSIONS: &[&str] = &[
     "mp4", "mkv", "avi", "wmv", "ts", "mov", "flv", "webm", "m2ts",
 ];
 
+/// The special-prefix patterns, compiled once per process.
+///
+/// Regex::new is not cheap - a case-insensitive pattern costs roughly 0.1 ms -
+/// and the scanner used to build every pattern again for every file name. On a
+/// 3000-file rescan that was ~3.1 s of compilation alone, which the matching
+/// itself (microseconds) never justified. Lazy compilation keeps the
+/// static-pattern invariant while paying for it once.
+static KNOWN_PREFIXES: LazyLock<[(Regex, &'static str); 6]> = LazyLock::new(|| {
+    [
+        (r"(?i)\bFC2[\s-]*PPV[\s-]*(\d+)", "FC2-PPV"),
+        (r"(?i)\bHEYZO[\s-]*(\d+)", "HEYZO"),
+        (r"(?i)\b1PONDO[\s-]*(\d+)", "1PONDO"),
+        (r"(?i)\bCARIB(?:BEAN)?[\s-]*(\d+)", "CARIB"),
+        (r"(?i)\bXXX[\s-]*AV[\s-]*(\d+)", "XXX-AV"),
+        (r"(?i)\bMGS[\s-]*(\d+)", "MGS"),
+    ]
+    .map(|(pattern, prefix)| {
+        (
+            Regex::new(pattern).expect("static scanner regex should compile"),
+            prefix,
+        )
+    })
+});
+
+static GENERIC_CODE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b([A-Z]{2,6})[\s-]*(\d{2,6})(?:[^A-Za-z0-9_]|$|(?:CD|DISC|PART)\d{1,2})")
+        .expect("static scanner regex should compile")
+});
+
+static PART_MARKER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(?:CD|DISC|PART)[-_.\s]*(\d{1,2})")
+        .expect("static scanner regex should compile")
+});
+
+/// True when the extension is one of the video containers the library accepts.
+pub fn is_video_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .map(|extension| {
+            VIDEO_EXTENSIONS
+                .iter()
+                .any(|candidate| candidate.eq_ignore_ascii_case(extension))
+        })
+        .unwrap_or(false)
+}
+
 /// Extract a video code (番号) from a file name or path.
 ///
 /// The parser intentionally returns `None` for files that do not contain a
@@ -44,18 +91,8 @@ pub fn parse_video_code(input: &str) -> Option<VideoCode> {
 }
 
 fn parse_known_prefix(stem: &str) -> Option<(String, f32)> {
-    // Each entry is (regex, canonical prefix). The first matching pattern wins.
-    let patterns: &[(&str, &str)] = &[
-        (r"(?i)\bFC2[\s-]*PPV[\s-]*(\d+)", "FC2-PPV"),
-        (r"(?i)\bHEYZO[\s-]*(\d+)", "HEYZO"),
-        (r"(?i)\b1PONDO[\s-]*(\d+)", "1PONDO"),
-        (r"(?i)\bCARIB(?:BEAN)?[\s-]*(\d+)", "CARIB"),
-        (r"(?i)\bXXX[\s-]*AV[\s-]*(\d+)", "XXX-AV"),
-        (r"(?i)\bMGS[\s-]*(\d+)", "MGS"),
-    ];
-
-    for (pattern, prefix) in patterns {
-        let re = Regex::new(pattern).expect("static scanner regex should compile");
+    // The first matching pattern wins.
+    for (re, prefix) in KNOWN_PREFIXES.iter() {
         if let Some(captures) = re.captures(stem) {
             let digits = &captures[1];
             return Some((format!("{prefix}-{digits}"), 1.0));
@@ -66,11 +103,7 @@ fn parse_known_prefix(stem: &str) -> Option<(String, f32)> {
 }
 
 fn parse_generic_code(stem: &str) -> Option<VideoCode> {
-    let re =
-        Regex::new(r"(?i)\b([A-Z]{2,6})[\s-]*(\d{2,6})(?:[^A-Za-z0-9_]|$|(?:CD|DISC|PART)\d{1,2})")
-            .expect("static scanner regex should compile");
-
-    let captures = re.captures(stem)?;
+    let captures = GENERIC_CODE.captures(stem)?;
     let prefix = captures[1].to_ascii_uppercase();
     let digits = captures[2].to_string();
 
@@ -88,13 +121,20 @@ fn parse_generic_code(stem: &str) -> Option<VideoCode> {
     })
 }
 
+/// ABC-123-CD1 -> Some(1).
+///
+/// The search runs on an ASCII-uppercased copy of the stem, because
+/// parse_video_code returns a canonical upper-case code: looking for "ABC-123"
+/// inside "abc-123-cd1" found nothing, so every part lost its marker and all of
+/// them were stored as the primary file. to_ascii_uppercase preserves the byte
+/// length, so the slice stays on a char boundary.
 fn detect_part(stem: &str, code: &str) -> Option<u8> {
-    let code_start = stem.find(code)?;
-    let remainder = &stem[code_start + code.len()..];
-    let re = Regex::new(r"(?i)\b(?:CD|DISC|PART)[-_.\s]*(\d{1,2})")
-        .expect("static scanner regex should compile");
+    let upper = stem.to_ascii_uppercase();
+    let code_start = upper.find(code)?;
+    let remainder = &upper[code_start + code.len()..];
 
-    re.captures(remainder)
+    PART_MARKER
+        .captures(remainder)
         .and_then(|captures| captures[1].parse::<u8>().ok())
 }
 
@@ -122,11 +162,23 @@ pub fn scan_directory(root: &str) -> Result<Vec<ScannedFile>, String> {
         .filter_map(Result::ok)
     {
         let path = entry.path();
-        if !path.is_file() || !is_video_file(path) {
+        if !path.is_file() || !is_video_path(path) {
             continue;
         }
 
-        let metadata = fs::metadata(path).map_err(|error| error.to_string())?;
+        // A single unreadable entry (a permission error, a link that broke, a
+        // race with the user deleting the file) must not abort the whole scan:
+        // log it and keep walking.
+        let metadata = match fs::metadata(path) {
+            Ok(metadata) => metadata,
+            Err(error) => {
+                crate::logger::warn(&format!(
+                    "scan skipped unreadable file {}: {error}",
+                    path.display()
+                ));
+                continue;
+            }
+        };
         let file_name = path
             .file_name()
             .unwrap_or_default()
@@ -180,17 +232,6 @@ pub fn scan_file(path: &str) -> Result<ScannedFile, String> {
             .map(|duration| duration.as_secs()),
         code,
     })
-}
-
-fn is_video_file(path: &Path) -> bool {
-    path.extension()
-        .and_then(|extension| extension.to_str())
-        .map(|extension| {
-            VIDEO_EXTENSIONS
-                .iter()
-                .any(|candidate| candidate.eq_ignore_ascii_case(extension))
-        })
-        .unwrap_or(false)
 }
 
 #[cfg(test)]
@@ -265,6 +306,36 @@ mod tests {
     fn returns_none_without_code() {
         assert_eq!(code("no_code.mp4"), None);
         assert_eq!(code("480p.mp4"), None);
+    }
+
+    #[test]
+    fn parses_parts_from_lowercase_names() {
+        // Regression: the code is canonical upper-case, so searching for it in
+        // the original lower-case stem found nothing and both parts of
+        // "abc-123-cd1.mp4" / "abc-123-cd2.mp4" lost their marker.
+        let parsed = parse_video_code("abc-123-cd1.mp4").unwrap();
+        assert_eq!(parsed.code, "ABC-123");
+        assert_eq!(parsed.part, Some(1));
+
+        let parsed = parse_video_code("abc-123-cd2.mp4").unwrap();
+        assert_eq!(parsed.code, "ABC-123");
+        assert_eq!(parsed.part, Some(2));
+
+        // The special prefixes go through the same path.
+        let parsed = parse_video_code("heyzo-1234-part2.mp4").unwrap();
+        assert_eq!(parsed.code, "HEYZO-1234");
+        assert_eq!(parsed.part, Some(2));
+
+        // And a name with no marker still reports none.
+        assert_eq!(parse_video_code("ABC-123.mp4").unwrap().part, None);
+    }
+
+    #[test]
+    fn recognises_video_containers_case_insensitively() {
+        assert!(is_video_path(Path::new("ABC-123.MKV")));
+        assert!(is_video_path(Path::new("ABC-123.mp4")));
+        assert!(!is_video_path(Path::new("ABC-123.jpg")));
+        assert!(!is_video_path(Path::new("ABC-123")));
     }
 
     #[test]

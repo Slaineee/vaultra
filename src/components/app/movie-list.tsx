@@ -27,7 +27,10 @@ import { formatDuration } from "@/lib/format";
 import type { CoverMode, MovieActions, MovieSummary } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-const ROW_HEIGHT = 92;
+const MIN_ROW_CONTENT_HEIGHT = 84;
+const ROW_GAP = 8;
+const ROW_VERTICAL_PADDING = 16;
+const ROW_FRAME_HEIGHT = 2;
 
 type MovieListProps = {
   movies: MovieSummary[];
@@ -106,23 +109,32 @@ export function MovieList({
   const cardWidth = spec.presets[clampCoverSize(sizeIndex)];
   const thumbWidth = Math.round(cardWidth * 0.42);
   const thumbHeight = Math.round(thumbWidth / spec.aspect);
+  const rowContentHeight = Math.max(
+    MIN_ROW_CONTENT_HEIGHT,
+    thumbHeight + ROW_VERTICAL_PADDING,
+  );
+  const rowHeight = rowContentHeight + ROW_FRAME_HEIGHT + ROW_GAP;
 
   const virtualizer = useVirtualizer({
     count: movies.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => ROW_HEIGHT,
+    estimateSize: () => rowHeight,
     overscan: 8,
   });
 
   useEffect(() => {
     virtualizer.measure();
-  }, [virtualizer, thumbWidth]);
+  }, [virtualizer, rowHeight]);
 
   if (loading && movies.length === 0) {
     return (
       <div className="space-y-2 px-6 pt-4 pb-8">
         {Array.from({ length: 8 }).map((_, index) => (
-          <Skeleton className="h-[84px] rounded-lg" key={index} />
+          <Skeleton
+            className="rounded-lg"
+            key={index}
+            style={{ height: rowContentHeight }}
+          />
         ))}
       </div>
     );
@@ -138,12 +150,12 @@ export function MovieList({
           const row = (
             <div
               className={cn(
-                "flex items-center gap-3 rounded-lg border bg-card py-2 pr-2 pl-3 transition-colors duration-150",
+                "group/row flex items-center gap-3 rounded-lg border bg-card/92 py-2 pr-2 pl-3 shadow-[inset_0_1px_0_rgb(255_255_255_/_2%)] transition-[background-color,border-color,box-shadow] duration-200 ease-out",
                 checked
-                  ? "border-primary ring-1 ring-primary/50"
+                  ? "border-primary ring-1 ring-primary/50 shadow-[0_12px_28px_rgb(0_0_0_/_24%)]"
                   : movie.id === selectedId
-                    ? "border-primary/60 ring-1 ring-primary/40"
-                    : "border-border hover:bg-accent/50",
+                    ? "border-primary/60 ring-1 ring-primary/40 shadow-[0_12px_28px_rgb(0_0_0_/_24%)]"
+                    : "border-border hover:border-primary/25 hover:bg-accent/50 hover:shadow-[0_10px_26px_rgb(0_0_0_/_20%)]",
               )}
             >
               {selectionMode ? (
@@ -174,7 +186,11 @@ export function MovieList({
                   className="relative shrink-0 overflow-hidden rounded-md border border-border bg-muted/50"
                   style={{ width: thumbWidth, height: thumbHeight }}
                 >
-                  <CoverImage path={coverPathFor(movie, mode)} code={movie.code} />
+                  <CoverImage
+                    className="transition-transform duration-300 ease-out group-hover/row:scale-[1.04]"
+                    path={coverPathFor(movie, mode)}
+                    code={movie.code}
+                  />
                 </span>
                 <span className="min-w-0">
                   <span className="truncate text-sm font-medium">
@@ -208,7 +224,7 @@ export function MovieList({
             <div
               className="absolute inset-x-0"
               key={item.key}
-              style={{ transform: `translateY(${item.start}px)`, height: ROW_HEIGHT }}
+              style={{ transform: `translateY(${item.start}px)`, height: rowHeight }}
             >
               {selectionMode ? (
                 row

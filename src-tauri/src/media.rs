@@ -3,6 +3,7 @@ use image::imageops::FilterType;
 use image::{DynamicImage, ExtendedColorType, ImageReader};
 use serde::Serialize;
 use serde_json::Value;
+use std::borrow::Cow;
 use std::fs;
 use std::fs::File;
 use std::io::BufWriter;
@@ -49,9 +50,32 @@ pub fn probe_file(path: &str) -> Result<MediaInfo, String> {
         .ok_or_else(|| "ffprobe 输出无法解析".to_string())
 }
 
+/// Pixel budget for a cover image.
+///
+/// Covers arrive from the network or from a user file, so the dimensions are
+/// checked before decoding: a small, highly compressed image can otherwise
+/// expand into gigabytes of pixels and take the whole process down.
+const MAX_COVER_PIXELS: u64 = 40_000_000;
+
+/// True when an image is bigger than the cover budget.
+fn pixel_budget_exceeded(width: u32, height: u32) -> bool {
+    u64::from(width) * u64::from(height) > MAX_COVER_PIXELS
+}
+
+/// Reject an image the app should not decode into memory.
+pub fn check_cover_size(path: &Path) -> Result<(), String> {
+    let (width, height) =
+        image::image_dimensions(path).map_err(|error| format!("无法读取图片尺寸：{error}"))?;
+    if pixel_budget_exceeded(width, height) {
+        return Err(format!("封面图片过大（{width}×{height}），请压缩后再使用"));
+    }
+    Ok(())
+}
+
 /// Decode a cover image. Covers are the only images this app reads, and the
 /// supported set matches what `set_movie_cover` accepts.
 fn decode_cover(path: &str) -> Result<DynamicImage, String> {
+    check_cover_size(Path::new(path))?;
     ImageReader::open(path)
         .map_err(|error| format!("无法读取图片：{error}"))?
         .with_guessed_format()
@@ -72,13 +96,14 @@ fn write_jpeg(image: &DynamicImage, path: &Path) -> Result<(), String> {
         .map_err(|error| format!("图片编码失败：{error}"))
 }
 
-fn scaled_to_width(image: &DynamicImage, width: u32) -> DynamicImage {
+fn scaled_to_width(image: &DynamicImage, width: u32) -> Cow<'_, DynamicImage> {
     if image.width() <= width || image.width() == 0 {
-        return image.clone();
+        // Borrow instead of copying the whole decoded image just to encode it.
+        return Cow::Borrowed(image);
     }
     let ratio = width as f32 / image.width() as f32;
     let height = ((image.height() as f32) * ratio).round().max(1.0) as u32;
-    image.resize_exact(width, height, FilterType::Lanczos3)
+    Cow::Owned(image.resize_exact(width, height, FilterType::Lanczos3))
 }
 
 /// Build a wall thumbnail in pure Rust.
@@ -196,6 +221,10 @@ mod tests {
         wide.save(&source).unwrap();
         let source_text = source.to_str().unwrap();
         let dir_text = dir.to_str().unwrap();
+
+        assert!(!pixel_budget_exceeded(1920, 1080));
+        assert!(!pixel_budget_exceeded(6_000, 6_000));
+        assert!(pixel_budget_exceeded(10_000, 10_000));
 
         let thumb = write_thumbnail(source_text, dir_text, "thumb", 180).unwrap();
         let thumb_image = decode_cover(&thumb).unwrap();

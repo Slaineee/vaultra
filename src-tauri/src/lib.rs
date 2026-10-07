@@ -7,6 +7,7 @@ mod store;
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[cfg(target_os = "windows")]
 use tauri::window::{Effect, EffectsBuilder};
@@ -84,6 +85,68 @@ fn remove_cover_files(cover_path: &str) -> usize {
         }
     }
     removed
+}
+
+/// Stored cover path, or None when the slot is empty.
+fn stored_cover_path(value: &Option<String>) -> Option<String> {
+    value
+        .as_deref()
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .map(str::to_string)
+}
+
+/// True when the slot points at a file that is not on disk any more.
+fn dead_cover_path(value: &Option<String>) -> bool {
+    match stored_cover_path(value) {
+        Some(path) => !Path::new(&path).exists(),
+        None => false,
+    }
+}
+
+/// A slot needs a download when it is empty or its file disappeared.
+fn cover_slot_needs_download(value: &Option<String>) -> bool {
+    match stored_cover_path(value) {
+        Some(path) => !Path::new(&path).exists(),
+        None => true,
+    }
+}
+
+/// The previous cover file a successful scrape has to delete.
+///
+/// Only a slot that produced a *different* file may lose its old one: a scrape
+/// that found the cover already filled, or that failed to download a
+/// replacement, must never delete the file the database still points at.
+fn replaced_cover_file<'a>(
+    previous: Option<&'a str>,
+    produced: Option<&'a str>,
+) -> Option<&'a str> {
+    match (previous, produced) {
+        (Some(previous), Some(produced)) if previous != produced => Some(previous),
+        _ => None,
+    }
+}
+
+/// Proxy setting for the startup log, without the credentials it may carry.
+fn masked_proxy(proxy: &str) -> String {
+    let trimmed = proxy.trim();
+    if trimmed.is_empty() {
+        return "system".to_string();
+    }
+    let Some((scheme, rest)) = trimmed.split_once("://") else {
+        return trimmed.to_string();
+    };
+    match rest.rsplit_once('@') {
+        Some((credentials, host)) => {
+            let user = credentials.split(':').next().unwrap_or_default();
+            if user.is_empty() {
+                format!("{scheme}://***@{host}")
+            } else {
+                format!("{scheme}://{user}:***@{host}")
+            }
+        }
+        None => trimmed.to_string(),
+    }
 }
 
 /// Minimal base64 encoder: the inline cover fallback needs one data URL and
@@ -164,6 +227,8 @@ struct ScrapeBatchStats {
     succeeded: usize,
     failed: usize,
     stopped: bool,
+    /// True when a source-level failure stopped the run after the first error.
+    aborted: bool,
     errors: Vec<String>,
     /// True when a failure was a source asking for a browser check, so the UI
     /// can offer the verification window instead of just showing an error.
@@ -192,6 +257,30 @@ impl From<String> for ScrapeFailure {
     }
 }
 
+fn batch_preflight_failure(
+    settings: &scraper::pipeline::ScrapeSettings,
+    target_count: usize,
+) -> Option<ScrapeFailure> {
+    if target_count > 0
+        && settings.source == scraper::Source::Javlibrary.id()
+        && settings.clearance().is_none()
+    {
+        return Some(ScrapeFailure {
+            message: "JavLibrary 尚未验证，请先完成人机验证后再批量刮削".to_string(),
+            needs_verification: true,
+        });
+    }
+    None
+}
+
+/// JavLibrary sits behind a browser challenge. Once a verified run starts to
+/// fail, continuing every remaining movie only repeats the same rejected
+/// request. Batch runs therefore stop on the first failure instead of walking
+/// the whole library.
+fn batch_aborts_after_failure(settings: &scraper::pipeline::ScrapeSettings) -> bool {
+    settings.source == scraper::Source::Javlibrary.id()
+}
+
 /// Payload of the `scrape-verification` event.
 #[derive(Clone, serde::Serialize)]
 struct ScrapeVerificationEvent {
@@ -207,31 +296,29 @@ struct ScrapeResetSummary {
     browsing_data_cleared: bool,
 }
 
-// Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-#[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
+#[derive(serde::Serialize)]
+struct LibraryDeleteSummary {
+    name: String,
+    movies_deleted: usize,
+    files_deleted: usize,
 }
 
-#[tauri::command]
-fn parse_video_code(file_name: String) -> Option<scanner::VideoCode> {
-    scanner::parse_video_code(&file_name)
-}
-
-#[tauri::command]
-fn scan_directory(path: String) -> Result<Vec<scanner::ScannedFile>, String> {
-    scanner::scan_directory(&path)
-}
-
-#[tauri::command]
-fn probe_media_file(path: String) -> Result<media::MediaInfo, String> {
-    media::probe_file(&path)
-}
-
+// Only the commands the webview actually calls are registered: any other
+// handler is reachable from the renderer and adds attack surface for nothing.
+// `scan_directory` and `probe_media_file` in particular returned file-system
+// information for an arbitrary path.
 #[tauri::command]
 fn add_library(name: String, path: String) -> Result<i64, String> {
+    let name = name.trim();
+    let path = path.trim();
+    if name.is_empty() {
+        return Err("影片库名称不能为空".to_string());
+    }
+    if !Path::new(path).is_dir() {
+        return Err(format!("文件夹不存在：{path}"));
+    }
     let conn = store::open_app()?;
-    let id = store::add_library(&conn, &name, &path)?;
+    let id = store::add_library(&conn, name, path)?;
     logger::info(&format!("add_library id={id} path={path}"));
     Ok(id)
 }
@@ -243,7 +330,79 @@ fn list_libraries() -> Result<Vec<store::Library>, String> {
 }
 
 #[tauri::command]
-fn scan_library(app: tauri::AppHandle, library_id: i64) -> Result<store::ImportStats, String> {
+fn rename_library(library_id: i64, name: String) -> Result<(), String> {
+    let conn = store::open_app()?;
+    store::rename_library(&conn, library_id, &name)?;
+    logger::info(&format!("rename_library id={library_id}"));
+    Ok(())
+}
+
+#[tauri::command]
+fn reorder_libraries(library_ids: Vec<i64>) -> Result<(), String> {
+    let conn = store::open_app()?;
+    store::reorder_libraries(&conn, &library_ids)?;
+    logger::info(&format!("reorder_libraries count={}", library_ids.len()));
+    Ok(())
+}
+
+#[tauri::command]
+async fn delete_library(library_id: i64) -> Result<LibraryDeleteSummary, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = store::open_app()?;
+        let deleted = store::delete_library(&conn, library_id)?;
+        let mut covers_removed = 0usize;
+        for cover in &deleted.cover_paths {
+            covers_removed += remove_cover_files(cover);
+        }
+        logger::info(&format!(
+            "delete_library id={library_id} name={} movies_deleted={} files_deleted={} covers_removed={covers_removed}",
+            deleted.name, deleted.movies_deleted, deleted.files_deleted
+        ));
+        Ok(LibraryDeleteSummary {
+            name: deleted.name,
+            movies_deleted: deleted.movies_deleted,
+            files_deleted: deleted.files_deleted,
+        })
+    })
+    .await
+    .map_err(|error| format!("删除影片库任务异常结束：{error}"))?
+}
+
+/// Validate a folder dropped onto the New Library dialog before it is stored.
+#[tauri::command]
+async fn validate_library_folder(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = path.trim();
+        if path.is_empty() {
+            return Err("没有收到文件夹路径".to_string());
+        }
+        if !Path::new(path).is_dir() {
+            return Err(format!("拖入的不是文件夹：{path}"));
+        }
+        Ok(path.to_string())
+    })
+    .await
+    .map_err(|error| format!("检查文件夹任务异常结束：{error}"))?
+}
+
+/// Scanning walks the folder tree, spawns ffprobe for changed files and writes
+/// to SQLite, so it runs on the blocking pool: as a synchronous command it would
+/// freeze the window for the whole walk.
+#[tauri::command]
+async fn scan_library(
+    app: tauri::AppHandle,
+    library_id: i64,
+) -> Result<store::ImportStats, String> {
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || scan_library_blocking(&handle, library_id))
+        .await
+        .map_err(|error| format!("扫描任务异常结束：{error}"))?
+}
+
+fn scan_library_blocking(
+    app: &tauri::AppHandle,
+    library_id: i64,
+) -> Result<store::ImportStats, String> {
     let conn = store::open_app()?;
     let library = store::get_library(&conn, library_id)?;
     logger::info(&format!(
@@ -260,6 +419,8 @@ fn scan_library(app: tauri::AppHandle, library_id: i64) -> Result<store::ImportS
     );
     let files = scanner::scan_directory(&library.path)?;
     let total = files.len();
+    let seen: std::collections::HashSet<String> =
+        files.iter().map(|file| file.path.clone()).collect();
     let _ = app.emit(
         "scan-progress",
         ScanProgress {
@@ -279,6 +440,20 @@ fn scan_library(app: tauri::AppHandle, library_id: i64) -> Result<store::ImportS
                 },
             );
         })?;
+
+    // A full walk is the one place that knows which paths disappeared;
+    // prune_missing_files only drops rows whose file is really gone and does
+    // nothing at all when the walk found no files (unmounted drive).
+    match store::prune_missing_files(&conn, library_id, &seen) {
+        Ok(0) => {}
+        Ok(removed) => logger::info(&format!(
+            "scan pruned missing files library={library_id} removed={removed}"
+        )),
+        Err(error) => logger::warn(&format!(
+            "scan could not prune missing files library={library_id}: {error}"
+        )),
+    }
+
     let _ = app.emit(
         "scan-progress",
         ScanProgress {
@@ -295,7 +470,19 @@ fn scan_library(app: tauri::AppHandle, library_id: i64) -> Result<store::ImportS
 }
 
 #[tauri::command]
-fn add_video_files(library_id: i64, paths: Vec<String>) -> Result<store::ImportStats, String> {
+async fn add_video_files(
+    library_id: i64,
+    paths: Vec<String>,
+) -> Result<store::ImportStats, String> {
+    tauri::async_runtime::spawn_blocking(move || add_video_files_blocking(library_id, &paths))
+        .await
+        .map_err(|error| format!("添加视频任务异常结束：{error}"))?
+}
+
+fn add_video_files_blocking(
+    library_id: i64,
+    paths: &[String],
+) -> Result<store::ImportStats, String> {
     let conn = store::open_app()?;
     logger::info(&format!(
         "add_video_files library={library_id} count={} first={:?}",
@@ -315,15 +502,12 @@ fn add_video_files(library_id: i64, paths: Vec<String>) -> Result<store::ImportS
 }
 
 #[tauri::command]
-fn list_movies(library_id: Option<i64>) -> Result<Vec<store::MovieSummary>, String> {
+fn list_movies(
+    library_id: Option<i64>,
+    search: Option<String>,
+) -> Result<Vec<store::MovieSummary>, String> {
     let conn = store::open_app()?;
-    store::list_movies(&conn, library_id)
-}
-
-#[tauri::command]
-fn get_library_stats(library_id: Option<i64>) -> Result<store::LibraryStats, String> {
-    let conn = store::open_app()?;
-    store::library_stats(&conn, library_id)
+    store::list_movies(&conn, library_id, search.as_deref())
 }
 
 #[tauri::command]
@@ -339,8 +523,8 @@ fn get_movie(movie_id: i64) -> Result<store::MovieDetail, String> {
 }
 
 #[tauri::command]
-fn open_movie(movie_id: i64) -> Result<String, String> {
-    player::open_movie(movie_id)
+fn open_movie(app: tauri::AppHandle, movie_id: i64) -> Result<String, String> {
+    player::open_movie(&app, movie_id)
 }
 
 /// Reveal the movie's primary file in the system file browser.
@@ -355,6 +539,11 @@ fn open_movie_location(app: tauri::AppHandle, movie_id: i64) -> Result<String, S
         .ok_or_else(|| "该影片没有已入库的文件".to_string())?;
     if !Path::new(&file.path).exists() {
         return Err(format!("文件不存在：{}", file.path));
+    }
+    // The stored files.path comes from the database, so it is untrusted: a
+    // row edited from outside the app must still point at a video container.
+    if !scanner::is_video_path(Path::new(&file.path)) {
+        return Err(format!("不是受支持的视频文件：{}", file.path));
     }
 
     app.opener()
@@ -385,6 +574,19 @@ fn open_cover_file(app: tauri::AppHandle, movie_id: i64, kind: String) -> Result
     if !Path::new(&path).exists() {
         return Err(format!("封面文件不存在：{path}"));
     }
+    // open_path hands the file to its default application, so the stored
+    // path is resolved and checked against the covers folder first: a tampered
+    // database must not turn "view cover" into "run any file".
+    let covers_root = fs::canonicalize(store::app_data_dir()?.join("covers"))
+        .map_err(|error| error.to_string())?;
+    let resolved = fs::canonicalize(&path).map_err(|error| error.to_string())?;
+    if !resolved.starts_with(&covers_root) {
+        logger::warn(&format!(
+            "refusing to open a cover outside the covers folder: {}",
+            resolved.display()
+        ));
+        return Err("封面路径不在 covers 目录内".to_string());
+    }
 
     app.opener()
         .open_path(path.clone(), None::<&str>)
@@ -399,38 +601,76 @@ fn open_cover_file(app: tauri::AppHandle, movie_id: i64, kind: String) -> Result
 /// Remove movies from the library: database rows, scraped metadata and the
 /// cover images in `data/covers`. Video files are never touched.
 #[tauri::command]
-fn delete_movies(movie_ids: Vec<i64>) -> Result<usize, String> {
+async fn delete_movies(movie_ids: Vec<i64>) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || delete_movies_blocking(&movie_ids))
+        .await
+        .map_err(|error| format!("删除影片任务异常结束：{error}"))?
+}
+
+fn delete_movies_blocking(movie_ids: &[i64]) -> Result<usize, String> {
     let conn = store::open_app()?;
     let mut deleted = 0usize;
+    let mut failures: Vec<String> = Vec::new();
 
     for movie_id in movie_ids {
-        let Ok(movie) = store::get_movie(&conn, movie_id) else {
+        let Ok(movie) = store::get_movie(&conn, *movie_id) else {
             continue;
         };
-        let mut covers_removed = 0usize;
-        for cover in [
-            movie.cover_portrait.as_deref(),
-            movie.cover_landscape.as_deref(),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            covers_removed += remove_cover_files(cover);
-        }
 
-        if let Some(code) = store::delete_movie(&conn, movie_id)? {
-            logger::info(&format!(
-                "movie deleted id={movie_id} code={code} covers_removed={covers_removed}"
-            ));
-            deleted += 1;
+        // The row goes first and the cover files only after it is gone: an error
+        // while deleting can therefore never leave a live movie pointing at
+        // images that were already removed from the disk.
+        match store::delete_movie(&conn, *movie_id) {
+            Ok(Some(code)) => {
+                let mut covers_removed = 0usize;
+                for cover in [
+                    movie.cover_portrait.as_deref(),
+                    movie.cover_landscape.as_deref(),
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    covers_removed += remove_cover_files(cover);
+                }
+                logger::info(&format!(
+                    "movie deleted id={movie_id} code={code} covers_removed={covers_removed}"
+                ));
+                deleted += 1;
+            }
+            Ok(None) => {}
+            Err(error) => {
+                logger::error(&format!("movie delete failed id={movie_id}: {error}"));
+                failures.push(format!("{movie_id}: {error}"));
+            }
         }
     }
 
+    if !failures.is_empty() {
+        return Err(format!(
+            "已删除 {deleted} 部，{} 部未删除：{}",
+            failures.len(),
+            failures.join("；")
+        ));
+    }
     Ok(deleted)
 }
 
 #[tauri::command]
-fn set_movie_cover(
+async fn set_movie_cover(
+    movie_id: i64,
+    kind: String,
+    source_path: Option<String>,
+) -> Result<Option<String>, String> {
+    // Copying the file and rebuilding the wall thumbnail decodes a full image,
+    // so this belongs on the blocking pool rather than the main thread.
+    tauri::async_runtime::spawn_blocking(move || {
+        set_movie_cover_blocking(movie_id, kind, source_path)
+    })
+    .await
+    .map_err(|error| format!("封面写入任务异常结束：{error}"))?
+}
+
+fn set_movie_cover_blocking(
     movie_id: i64,
     kind: String,
     source_path: Option<String>,
@@ -447,10 +687,7 @@ fn set_movie_cover(
         store::set_movie_cover(&conn, movie_id, cover_kind, None)?;
         // Clearing a cover also removes its files so `data/covers` cannot
         // accumulate images no movie points at any more.
-        let removed = previous
-            .as_deref()
-            .map(|path| remove_cover_files(path))
-            .unwrap_or(0);
+        let removed = previous.as_deref().map(remove_cover_files).unwrap_or(0);
         logger::info(&format!(
             "cover cleared kind={} movie={movie_id} files_removed={removed}",
             cover_kind.suffix()
@@ -468,6 +705,9 @@ fn set_movie_cover(
         .map(|value| value.to_ascii_lowercase())
         .filter(|value| matches!(value.as_str(), "jpg" | "jpeg" | "png" | "webp" | "bmp"))
         .ok_or_else(|| "封面只支持 jpg / jpeg / png / webp / bmp 图片".to_string())?;
+    // The wall would have to decode this file, so refuse an oversized upload
+    // before it is copied into the library.
+    media::check_cover_size(source)?;
 
     let covers_dir = store::app_data_dir()?.join("covers");
     std::fs::create_dir_all(&covers_dir).map_err(|error| error.to_string())?;
@@ -515,7 +755,13 @@ fn set_movie_cover(
 /// The path is validated against `data/covers`, so it can never be used to
 /// read arbitrary files.
 #[tauri::command]
-fn read_cover_data_url(app: tauri::AppHandle, path: String) -> Result<String, String> {
+async fn read_cover_data_url(app: tauri::AppHandle, path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || read_cover_data_url_blocking(&app, path))
+        .await
+        .map_err(|error| format!("读取封面任务异常结束：{error}"))?
+}
+
+fn read_cover_data_url_blocking(app: &tauri::AppHandle, path: String) -> Result<String, String> {
     let covers_dir = store::app_data_dir()?.join("covers");
     let covers_root = fs::canonicalize(&covers_dir).map_err(|error| error.to_string())?;
     let resolved = fs::canonicalize(&path).map_err(|error| format!("找不到封面文件：{error}"))?;
@@ -537,8 +783,44 @@ fn read_cover_data_url(app: tauri::AppHandle, path: String) -> Result<String, St
     ))
 }
 
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
-fn update_movie_meta(
+async fn update_movie_meta(
+    movie_id: i64,
+    title: Option<String>,
+    code: Option<String>,
+    description: Option<String>,
+    category: Option<String>,
+    series: Option<String>,
+    studio: Option<String>,
+    release_date: Option<String>,
+    duration: Option<i64>,
+    director: Option<String>,
+    maker: Option<String>,
+    actors: Option<String>,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        update_movie_meta_blocking(
+            movie_id,
+            title,
+            code,
+            description,
+            category,
+            series,
+            studio,
+            release_date,
+            duration,
+            director,
+            maker,
+            actors,
+        )
+    })
+    .await
+    .map_err(|error| format!("保存影片信息任务异常结束：{error}"))?
+}
+
+#[allow(clippy::too_many_arguments)]
+fn update_movie_meta_blocking(
     movie_id: i64,
     title: Option<String>,
     code: Option<String>,
@@ -608,6 +890,27 @@ fn enable_window_backdrop(window: tauri::Window) -> Result<bool, String> {
 #[tauri::command]
 fn enable_window_backdrop(_window: tauri::Window) -> Result<bool, String> {
     Ok(false)
+}
+
+/// Reveal the main window only after React has loaded the first library and
+/// the stored UI settings, so users never see the default grid flip into the
+/// saved view while the native frame is already visible.
+#[tauri::command]
+fn show_main_window(window: tauri::Window) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("only the main window can be revealed".to_string());
+    }
+    if window.is_visible().unwrap_or(false) {
+        return Ok(());
+    }
+    window
+        .show()
+        .map_err(|error| format!("show main window failed: {error}"))?;
+    window
+        .set_focus()
+        .map_err(|error| format!("focus main window failed: {error}"))?;
+    logger::info("main window shown after frontend ready");
+    Ok(())
 }
 
 #[tauri::command]
@@ -722,13 +1025,27 @@ async fn scrape_one(
     let (previous, missing) = {
         let conn = store::open_app().map_err(ScrapeFailure::plain)?;
         let movie = store::get_movie(&conn, movie_id)?;
-        let blank =
-            |value: &Option<String>| value.as_deref().map(str::trim).unwrap_or("").is_empty();
+
+        // A path whose file disappeared is cleared first: the storage policy
+        // below only fills empty slots, so a dead pointer would otherwise block
+        // the replacement that is about to be downloaded.
+        for (kind, value) in [
+            (store::CoverKind::Landscape, &movie.cover_landscape),
+            (store::CoverKind::Portrait, &movie.cover_portrait),
+        ] {
+            if dead_cover_path(value) {
+                store::set_movie_cover(&conn, movie_id, kind, None)?;
+            }
+        }
+
         (
-            (movie.cover_landscape.clone(), movie.cover_portrait.clone()),
             (
-                blank(&movie.cover_landscape) || force,
-                blank(&movie.cover_portrait) || force,
+                stored_cover_path(&movie.cover_landscape),
+                stored_cover_path(&movie.cover_portrait),
+            ),
+            (
+                cover_slot_needs_download(&movie.cover_landscape) || force,
+                cover_slot_needs_download(&movie.cover_portrait) || force,
             ),
         )
     };
@@ -773,23 +1090,40 @@ async fn scrape_one(
     }
     let (summary, source) = {
         let conn = store::open_app()?;
-        let summary = scraper::pipeline::persist(
+        let summary = match scraper::pipeline::persist(
             &conn,
             movie_id,
             &fetched.movie,
             landscape.as_deref(),
             portrait.as_deref(),
             force,
-        )?;
-        // Replacing a cover must not leave the previous file behind.
+        ) {
+            Ok(summary) => summary,
+            Err(error) => {
+                // The database was not updated, so nothing points at the files
+                // that were just downloaded: leaving them behind would slowly
+                // fill data/covers with images no movie owns.
+                for path in [landscape.as_deref(), portrait.as_deref()]
+                    .into_iter()
+                    .flatten()
+                {
+                    remove_cover_files(path);
+                }
+                logger::error(&format!(
+                    "scrape could not write metadata movie={movie_id}: {error}"
+                ));
+                return Err(ScrapeFailure::plain(error));
+            }
+        };
+        // Replacing a cover must not leave the previous file behind - but a
+        // scrape that produced no new file (the slot was already filled, or the
+        // download failed) has to keep what is on disk.
         for (old, new) in [
             (previous.0.as_deref(), landscape.as_deref()),
             (previous.1.as_deref(), portrait.as_deref()),
         ] {
-            if let Some(old_path) = old {
-                if new != Some(old_path) {
-                    remove_cover_files(old_path);
-                }
+            if let Some(old_path) = replaced_cover_file(old, new) {
+                remove_cover_files(old_path);
             }
         }
         logger::info(&format!(
@@ -851,7 +1185,7 @@ async fn scrape_library(
     library_id: Option<i64>,
     only_missing: bool,
     force: bool,
-) -> Result<ScrapeBatchStats, String> {
+) -> Result<ScrapeBatchStats, ScrapeFailure> {
     let (settings, targets) = {
         let conn = store::open_app()?;
         (
@@ -859,6 +1193,11 @@ async fn scrape_library(
             store::list_scrape_targets(&conn, library_id, only_missing)?,
         )
     };
+
+    if let Some(failure) = batch_preflight_failure(&settings, targets.len()) {
+        logger::warn("javlibrary batch blocked before the first request: source is not verified");
+        return Err(failure);
+    }
 
     let client = settings.client()?;
     logger::info(&format!(
@@ -875,6 +1214,35 @@ async fn scrape_library(
     Ok(stats)
 }
 
+/// Set while a batch runs; cancel_scrape_batch flips it to stop the run.
+static SCRAPE_CANCEL: AtomicBool = AtomicBool::new(false);
+
+/// Ask the running batch to stop after the movie it is working on.
+///
+/// A batch can target thousands of movies and is not bound to a single window,
+/// so without this the only way out of a long run was to kill the app.
+#[tauri::command]
+fn cancel_scrape_batch() {
+    SCRAPE_CANCEL.store(true, Ordering::SeqCst);
+}
+
+/// Wait out the politeness delay, unless a cancel request arrives first.
+///
+/// Returns true when the batch should stop. The wait is sliced so a stop request
+/// does not have to sit through a multi-second delay.
+async fn wait_or_cancel(delay_ms: u64) -> bool {
+    let mut remaining = delay_ms;
+    while remaining > 0 {
+        if SCRAPE_CANCEL.load(Ordering::SeqCst) {
+            return true;
+        }
+        let step = remaining.min(200);
+        tokio::time::sleep(std::time::Duration::from_millis(step)).await;
+        remaining -= step;
+    }
+    SCRAPE_CANCEL.load(Ordering::SeqCst)
+}
+
 /// Scrape a list of movies, reporting progress and collecting errors.
 ///
 /// Shared by the library-wide batch and the "scrape the selected movies"
@@ -886,6 +1254,9 @@ async fn run_scrape_batch(
     targets: &[store::ScrapeTarget],
     force: bool,
 ) -> ScrapeBatchStats {
+    // A request that arrived after the previous batch finished must not stop
+    // this one.
+    SCRAPE_CANCEL.store(false, Ordering::SeqCst);
     let total = targets.len();
     let mut stats = ScrapeBatchStats {
         total,
@@ -893,6 +1264,11 @@ async fn run_scrape_batch(
     };
 
     for (index, target) in targets.iter().enumerate() {
+        if SCRAPE_CANCEL.load(Ordering::SeqCst) {
+            stats.stopped = true;
+            break;
+        }
+
         let _ = app.emit(
             "scrape-progress",
             ScrapeProgress {
@@ -904,11 +1280,12 @@ async fn run_scrape_batch(
             },
         );
 
-        if index > 0 {
-            settings.pause().await;
+        if index > 0 && wait_or_cancel(settings.delay_ms).await {
+            stats.stopped = true;
+            break;
         }
 
-        let (phase_message, error) =
+        let (phase_message, error, abort_after_failure) =
             match scrape_one(client, settings, target.id, &target.code, force, None).await {
                 Ok(outcome) if !outcome.candidates.is_empty() => {
                     // A batch cannot ask which work is meant; report it and let
@@ -922,13 +1299,18 @@ async fn run_scrape_batch(
                     if stats.errors.len() < 8 {
                         stats.errors.push(message.clone());
                     }
-                    (message, Some(String::new()))
+                    (
+                        message,
+                        Some(String::new()),
+                        batch_aborts_after_failure(settings),
+                    )
                 }
                 Ok(outcome) => {
                     stats.succeeded += 1;
                     (
                         outcome.title.clone().unwrap_or_else(|| target.code.clone()),
                         None,
+                        false,
                     )
                 }
                 Err(error) => {
@@ -941,7 +1323,11 @@ async fn run_scrape_batch(
                             .errors
                             .push(format!("{}：{}", target.code, error.message));
                     }
-                    (error.message.clone(), Some(error.message))
+                    (
+                        error.message.clone(),
+                        Some(error.message),
+                        batch_aborts_after_failure(settings),
+                    )
                 }
             };
 
@@ -955,6 +1341,58 @@ async fn run_scrape_batch(
                 message: phase_message,
             },
         );
+
+        if abort_after_failure {
+            stats.aborted = true;
+            break;
+        }
+    }
+
+    if stats.stopped {
+        // Clear the flag so the next batch starts clean.
+        SCRAPE_CANCEL.store(false, Ordering::SeqCst);
+        logger::info(&format!(
+            "scrape batch stopped early succeeded={} failed={}",
+            stats.succeeded, stats.failed
+        ));
+        let _ = app.emit(
+            "scrape-progress",
+            ScrapeProgress {
+                phase: "stopped".to_string(),
+                current: stats.succeeded + stats.failed,
+                total,
+                code: String::new(),
+                message: "已停止刮削".to_string(),
+            },
+        );
+        return stats;
+    }
+
+    if stats.aborted {
+        // Clear the flag so the next batch starts clean. `aborted` is separate
+        // from `stopped`: the UI must report the source failure, not a user
+        // cancellation.
+        SCRAPE_CANCEL.store(false, Ordering::SeqCst);
+        let message = stats
+            .errors
+            .last()
+            .cloned()
+            .unwrap_or_else(|| "刮削失败".to_string());
+        logger::warn(&format!(
+            "scrape batch aborted after first failure succeeded={} failed={}",
+            stats.succeeded, stats.failed
+        ));
+        let _ = app.emit(
+            "scrape-progress",
+            ScrapeProgress {
+                phase: "aborted".to_string(),
+                current: stats.succeeded + stats.failed,
+                total,
+                code: String::new(),
+                message,
+            },
+        );
+        return stats;
     }
 
     let _ = app.emit(
@@ -977,7 +1415,7 @@ async fn scrape_movies(
     app: tauri::AppHandle,
     movie_ids: Vec<i64>,
     force: bool,
-) -> Result<ScrapeBatchStats, String> {
+) -> Result<ScrapeBatchStats, ScrapeFailure> {
     let (settings, targets) = {
         let conn = store::open_app()?;
         (
@@ -985,6 +1423,13 @@ async fn scrape_movies(
             store::list_scrape_targets_by_ids(&conn, &movie_ids)?,
         )
     };
+
+    if let Some(failure) = batch_preflight_failure(&settings, targets.len()) {
+        logger::warn(
+            "javlibrary selection blocked before the first request: source is not verified",
+        );
+        return Err(failure);
+    }
 
     let client = settings.client()?;
     logger::info(&format!(
@@ -1366,11 +1811,7 @@ pub fn run() {
                                     settings.scrape_source,
                                     settings.scrape_base_javbus,
                                     settings.scrape_base_javlibrary,
-                                    if settings.scrape_proxy.trim().is_empty() {
-                                        "system".to_string()
-                                    } else {
-                                        settings.scrape_proxy.clone()
-                                    },
+                                    masked_proxy(&settings.scrape_proxy),
                                     settings.scrape_cache_days,
                                     settings.scrape_delay_ms,
                                     settings.scrape_timeout_secs
@@ -1425,14 +1866,24 @@ pub fn run() {
             // dark background colour from the config.
             if let Some(window) = app.get_webview_window("main") {
                 apply_initial_window_geometry(&window);
-                let _ = window.show();
-                let _ = window.set_focus();
-                match window.outer_position() {
-                    Ok(position) => {
-                        logger::info(&format!("window shown at {},{}", position.x, position.y))
+                logger::info("main window prepared hidden until frontend ready");
+
+                // A broken frontend must not leave the process invisible
+                // forever. Normal startup reveals the window from the
+                // `show_main_window` command after the first usable render.
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(5));
+                    let Some(window) = handle.get_webview_window("main") else {
+                        return;
+                    };
+                    if window.is_visible().unwrap_or(true) {
+                        return;
                     }
-                    Err(error) => logger::warn(&format!("window position unreadable: {error}")),
-                }
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                    logger::warn("main window shown by startup fallback");
+                });
             }
             Ok(())
         })
@@ -1452,16 +1903,15 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            greet,
-            parse_video_code,
-            scan_directory,
-            probe_media_file,
             add_library,
             list_libraries,
+            rename_library,
+            reorder_libraries,
+            delete_library,
+            validate_library_folder,
             scan_library,
             add_video_files,
             list_movies,
-            get_library_stats,
             get_movie_files,
             get_movie,
             open_movie,
@@ -1474,11 +1924,13 @@ pub fn run() {
             get_ui_settings,
             set_ui_setting,
             enable_window_backdrop,
+            show_main_window,
             open_scrape_verification,
             reset_scrape_state,
             scrape_movie,
             scrape_library,
             scrape_movies,
+            cancel_scrape_batch,
             log_frontend,
             log_file_path,
             open_log_folder,
@@ -1545,5 +1997,111 @@ mod tests {
             verification_url("https://www.javlibrary.com/", 1789305000),
             "https://www.javlibrary.com/cn/?vaultra_verify=1789305000"
         );
+    }
+
+    #[test]
+    fn keeps_an_existing_cover_when_the_scrape_produced_none() {
+        // Regression: a non-force scrape of a movie that already had covers ran
+        // the replacement cleanup with "no new file" and deleted the images the
+        // database still pointed at.
+        assert_eq!(
+            replaced_cover_file(Some(r"F:\data\covers\a_landscape.jpg"), None),
+            None
+        );
+        assert_eq!(
+            replaced_cover_file(None, Some(r"F:\data\covers\a_landscape.jpg")),
+            None
+        );
+        assert_eq!(
+            replaced_cover_file(
+                Some(r"F:\data\covers\a_landscape.jpg"),
+                Some(r"F:\data\covers\a_landscape.jpg")
+            ),
+            None
+        );
+        assert_eq!(
+            replaced_cover_file(
+                Some(r"F:\data\covers\a_landscape.jpg"),
+                Some(r"F:\data\covers\a_landscape.png")
+            ),
+            Some(r"F:\data\covers\a_landscape.jpg")
+        );
+    }
+
+    #[test]
+    fn detects_empty_and_dead_cover_slots() {
+        let empty = None;
+        assert!(!dead_cover_path(&empty));
+        assert!(cover_slot_needs_download(&empty));
+
+        let blank = Some("   ".to_string());
+        assert!(!dead_cover_path(&blank));
+        assert!(cover_slot_needs_download(&blank));
+
+        let missing = Some(r"F:\definitely\missing\cover.jpg".to_string());
+        assert!(dead_cover_path(&missing));
+        assert!(cover_slot_needs_download(&missing));
+
+        let dir = std::env::temp_dir().join(format!("vaultra-cover-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("cover.jpg");
+        std::fs::write(&file, b"image").unwrap();
+        let present = Some(file.to_string_lossy().to_string());
+        assert!(!dead_cover_path(&present));
+        assert!(!cover_slot_needs_download(&present));
+        assert_eq!(stored_cover_path(&present), present);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn masks_proxy_credentials_for_the_log() {
+        assert_eq!(masked_proxy(""), "system");
+        assert_eq!(masked_proxy("   "), "system");
+        assert_eq!(
+            masked_proxy("  http://user:secret@127.0.0.1:8080  "),
+            "http://user:***@127.0.0.1:8080"
+        );
+        assert_eq!(
+            masked_proxy("http://127.0.0.1:8080"),
+            "http://127.0.0.1:8080"
+        );
+        assert_eq!(
+            masked_proxy("socks5://user:secret@127.0.0.1:1080"),
+            "socks5://user:***@127.0.0.1:1080"
+        );
+    }
+
+    #[test]
+    fn blocks_unverified_javlibrary_batches_before_the_first_request() {
+        let unverified = scraper::pipeline::ScrapeSettings {
+            source: "javlibrary".to_string(),
+            cookie_javlibrary: String::new(),
+            ..scraper::pipeline::ScrapeSettings::default()
+        };
+        let failure = batch_preflight_failure(&unverified, 12).expect("preflight should fail");
+        assert!(failure.needs_verification);
+
+        let verified = scraper::pipeline::ScrapeSettings {
+            cookie_javlibrary: "cf_clearance=token".to_string(),
+            ..unverified.clone()
+        };
+        assert!(batch_preflight_failure(&verified, 12).is_none());
+
+        let javbus = scraper::pipeline::ScrapeSettings::default();
+        assert!(batch_preflight_failure(&javbus, 12).is_none());
+        // Empty target lists do not need a verification prompt.
+        assert!(batch_preflight_failure(&unverified, 0).is_none());
+    }
+
+    #[test]
+    fn stops_javlibrary_batches_after_the_first_failure() {
+        let javlibrary = scraper::pipeline::ScrapeSettings {
+            source: "javlibrary".to_string(),
+            ..scraper::pipeline::ScrapeSettings::default()
+        };
+        assert!(batch_aborts_after_failure(&javlibrary));
+
+        let javbus = scraper::pipeline::ScrapeSettings::default();
+        assert!(!batch_aborts_after_failure(&javbus));
     }
 }

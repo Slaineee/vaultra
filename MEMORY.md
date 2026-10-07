@@ -17,7 +17,7 @@
 - 影片详情手动编辑：标题、简介、评分已接入 `update_movie`，并增加编辑/保存/取消流程。
 - 影片库筛选：全部 / 系列 / 制作商 / 发行商 / 演员，可结合搜索使用（原本的已收藏/已看筛选在 v0.6.0 随功能移除）。
 - UI 重构：横向高清比例、左侧边栏仅保留影片库管理、沉浸式标题搜索、扫描文件夹/拖拽/添加视频文件入口；新入口为 `AppShellV2.tsx`。
-- Skill 驱动的 UI 收口：保留 Windows 原生标题栏，DOM glass 仅用于侧边栏、浮层和瞬时控件，影片卡片改为实心内容面；Tauri 玻璃审计为 0 warnings。
+- Skill 驱动的 UI 收口：DOM glass 仅用于侧边栏、标题栏、浮层和瞬时控件，影片卡片改为实心内容面；Tauri 玻璃审计为 0 warnings。
 - 原生文件选择：接入 `@tauri-apps/plugin-dialog` + `tauri-plugin-dialog`，创建影片库时可选择文件夹，添加视频时可多选视频文件；Capability 仅授予 `dialog:allow-open`。
 - 封面访问：启用 Tauri `assetProtocol`，scope 限定为 `$EXE/data/covers/**`，封面可通过 `convertFileSrc` 显示。
 - 批量封面补齐：`generate_missing_covers` 会找出未设置封面的影片，用主文件调用 ffmpeg 生成封面并写回 `movies.cover`；前端影片库增加“补齐封面”。
@@ -31,7 +31,7 @@
 - 双封面数据模型：`movies.cover_portrait` / `movies.cover_landscape`（v1 的 `cover` 已迁移到横版槽位并删除该列），缩略图 `covers/thumbs/<封面文件名>.jpg`（竖版 180px、横版 480px）。
 - 影片库作用域：`files.library_id` 让切换影片库真正过滤封面墙与统计，库列表显示每个库的影片数。
 - UI 偏好持久化：新增 `settings` 表，保存 `cover_mode`、`cover_size_portrait`、`cover_size_landscape`、`view_mode`、`sort_key`。
-- Windows 11 Mica：窗口 `transparent: true` + 原生标题栏；Rust 命令 `enable_window_backdrop()` 在运行时申请 Mica，前端在确认 Win11 且命令成功后才打开底层透明度，否则保持纯色可读底。
+- Windows 11 Mica：窗口 `transparent: true` + 自定义应用标题栏；Rust 命令 `enable_window_backdrop()` 在运行时申请 Mica，前端在确认 Win11 且命令成功后才打开底层透明度，否则保持纯色可读底。
 - 开发期演示数据：`VITE_VAULTRA_DEMO=1`（配合 `.env.demo` 与 `npm run dev -- --mode demo`）可在纯浏览器里检查封面墙，生产构建不生效。
 - Rust 测试 23 项全部通过；`npm run build` 与 `npm run tauri build -- --debug --no-bundle` 均通过。
 - **应用图标（2026-09）**：用 `app-icon-gen` skill 直接语义授权出图标 —— 深色舞台 + 两张横版封面卡（后卡 slate、前卡冰青蓝）+ 前卡上的深色播放三角。交付目录 `design/vaultra-icon/`（`vaultra-icon.preview.svg/png` 圆角预览、`vaultra-icon.svg/png` 未圆角源、`layers/01-stage|02-back-cover|03-front-cover|04-play-glyph.svg`、`tmp/reports/style-report.json`）。平台图标由 Tauri 生成：`npx tauri icon design/vaultra-icon/vaultra-icon.png` → `src-tauri/icons/`（含 `icon.ico`、`icon.png`、`Square*Logo.png`），生成时删除多余的 `android/`、`ios/` 目录（本项目仅 Windows）。窗口 favicon 指向 `public/vaultra-icon.svg`。
@@ -41,6 +41,138 @@
 - **日志系统（2026-09，为实机测试加）**：`src-tauri/src/logger.rs` 写 `<数据目录>\logs\vaultra.log`（本地时间戳；超过 4MB 轮转为 `vaultra.log.1`）。记录启动上下文（版本/exe/数据目录/刮削设置/代理/Mica 结果/schema 版本）、扫描与入库统计、每部刮削（来源/缓存/URL/填充与跳过字段/封面/错误）、封面生成与上传、panic；前端 `error`/`unhandledrejection` 通过 `log_frontend` 命令回传。界面入口：侧栏「设置」→ 打开日志文件夹（`open_log_folder`）。日志只记录路径、状态与错误，不记录刮削到的标题/演员。
 - **便携版（免安装）**：`npm run tauri build -- --no-bundle` 产出 `src-tauri/target/release/vaultra.exe`，连同 `使用说明.txt` 打包为 `dist-portable/Vaultra-0.4.0-portable.zip`（`dist-portable/` 已加入 .gitignore）。数据默认落在 exe 同级 `data\`，整包可拷贝/U 盘运行。当前版本号 0.4.0（package.json / Cargo.toml / tauri.conf.json 三处保持一致）。
 - 实机冒烟结果（release 便携版）：启动日志写入正常、`mica backdrop requested ok=true`（本机 Win11 生效）、`db self test: sqlite ok, schema_version=3`。
+
+### 第十三轮：拖动层级与来源卡基线精修（2026-09-17，v0.6.6）
+
+用户实机反馈：拖动影片库条目时圆角会变化，并出现明显的黑色外阴影；设置页两个刮削源的状态分割线与状态区视觉重心不够一致，地址框下方说明文字到分割线的间距偏大。
+
+**修复**：
+
+1. **拖动卡片几何稳定**：移除拖动和吸附阶段的 `scale`，圆角全程固定为 12px。删除 `rgb(0 0 0 / ...)` 外阴影，仅保留 1px 内侧白色高光与冰蓝色强调边。
+2. **拖动卡片不透明**：卡片抬起时不再叠加普通态或激活态的 `bg-primary/12`，改用完全不透明的 `bg-popover`（计算值 `rgb(21, 28, 38)`），确保卡片与其它标签之间有明确层级且文字保持可读。
+3. **来源卡状态区同构**：JavBus 状态改为与 JavLibrary 相同的两行结构（“浏览器验证 / 无需验证，可直接请求”），两边状态容器统一为 58px；说明文字容器从 40px 收紧到 24px，底部分割线前的 padding 从 16px 收紧到 12px。
+4. **规范固化**：`AGENTS.md` 与 `PLAN.md` 记录拖动卡片不得缩放或添加黑色外阴影、来源卡底部基线固定等约束。
+
+**验证**：
+
+- 拖动中的计算样式：`border-radius: 12px`，背景 `rgb(21, 28, 38)`，仅存在内侧 `rgba(255,255,255,.07)` 高光与 `rgba(95,192,221,.22)` 冰蓝边，无任何外阴影。
+- 设置卡实测坐标左右一致：说明文字底部 `341px`，分割线顶部 `353px`，状态容器顶部 `354px`，状态图标顶部 `372.8px`，状态标题顶部 `370.8px`；文字到分割线视觉间距为 12px。
+- `npm run build` 与 `npm run tauri build -- --no-bundle` 通过；便携版刷新为 `dist-portable\Vaultra.exe`，大小 12,215,296 bytes，SHA-256 `E7237F97D69D7EC2B482598AF4312F15DE441E812FFE861F6DBE87DD4B6B3786`。
+
+### 第十四轮：库排序落点与列表行高修复（2026-09-17，v0.6.6）
+
+用户实机反馈：影片库条目拖拽排序时，尤其是高位条目向下移动会出现闪动；列表视图放大封面后，不同影片标签会互相重叠。
+
+**根因与修复**：
+
+1. **拖拽落点闪动**：第一次修复只在松开后提交顺序并给拖动行做 FLIP，实际仍有闪动。根因是提交帧同时发生两件事：DOM 重排让行瞬间改变布局位置，清除 `translateY` 又触发 CSS transform transition，两者叠加成反向二次移动。现在松开后先保留预览顺序，把拖动行从指针位置动画到最终预览槽位；动画结束后才提交真实顺序，并在提交帧临时对所有库条目关闭 `transition`，下一帧恢复。顺序未变化时不调用后端；Web Animations 不可用或系统启用 reduced motion 时也走同一套“关闭 transition 后提交”路径。
+2. **列表行高固定**：列表虚拟化一直使用固定 `92px` 行高，但竖版/横版缩略图会随尺寸档放大到约 148/152px，超过行高后便覆盖下一行。现在行高由实际缩略图高度、垂直内边距和条目间距共同计算，并在尺寸变化后重新测量虚拟列表。
+3. **规范固化**：`AGENTS.md` 与 `PLAN.md` 记录落点 FLIP 与列表动态行高约束。
+
+**验证**：
+
+- 浏览器 demo 中把第一项向下拖动，顺序从 `[1, 2]` 变为 `[2, 1]`，无控制台错误。
+- 继续从底部条目向上拖回，顺序恢复为 `[1, 2]`；控制台仍无错误。
+- 列表视图最大档实测：竖版缩略图高 `148px`，横版缩略图高 `152px`；相邻条目仍保留 `8px` 可见间距，不再重叠。
+- `npm run build` 通过。
+- `npm run tauri build -- --no-bundle` 通过；便携版刷新为 `dist-portable\Vaultra.exe`，大小 12,215,296 bytes，SHA-256 `FACF11F822937C3AB712EEF5FFFBAF29EDB34286A67FDE840F0C4777D93169ED`。
+
+### 第十五轮：启动与切库首帧稳定（2026-09-17，v0.6.6）
+
+用户实机反馈：切换影片库和打开软件时仍有画面闪动。
+
+**根因与修复**：
+
+1. **启动时序**：窗口仍在 Rust `setup` 中直接显示，但前端此时可能还停留在默认设置、空数据库状态或首个影片列表未完成的状态；保存为列表视图/横版/大尺寸的库会先按默认网格绘制再切换。现在 Rust 只应用尺寸并居中，保持隐藏；前端等待设置、影片库、首个完整影片列表、数据库状态与 Mica 背景状态全部确定后调用 `show_main_window`。Rust 保留 5 秒兜底显示，避免前端异常时窗口永久不可见。
+2. **切库脏数据**：`useMovies` 的完整影片列表此前没有库归属标记，切库首帧可能仍渲染旧库封面，再被新库列表替换。现在完整列表与搜索命中都带 `libraryId`，库不匹配时立即返回空列表并进入 loading，封面墙直接显示对应布局的骨架；统计文字显示“正在读取影片…”，不再短暂显示 0。
+3. **入场动画**：移除库标题、封面卡和列表行的 `animate-in / fade-in`。这些动画在首次启动和切库时会把正常数据替换放大成整屏闪动；工具栏批量选择条等由用户主动触发的状态动画保留。
+4. **切库加载层（第十六轮已替换）**：仅依靠骨架屏仍会在本地查询极快时只显示一两帧，因此本版尝试在右侧陈列区覆盖近实心加载层。实机反馈整页加载态本身仍像闪屏，后续改为预取并原子切库。
+5. **规范固化**：`AGENTS.md` 与 `PLAN.md` 记录前端 ready 后再显示窗口、带库归属的数据加载、禁止内容入场淡入与切库加载层的最短可见时间。
+
+**验证**：
+
+- 浏览器 demo 逐帧检查切库：标题、选中库与首部影片从旧库切到新库时没有出现“新标题 + 旧封面”的中间帧。
+- 浏览器 demo 录得切库时加载层从不透明到透明完整经过，且新库内容在加载层下面已完成替换。
+- `npm run build`、`cargo clippy --all-targets`、`cargo test` 均通过；Rust 测试 66 passed / 0 failed / 7 ignored。
+- release 启动冒烟日志依次出现 `main window prepared hidden until frontend ready`、`mica backdrop requested ok=true`、`db self test`、`main window shown after frontend ready`，确认窗口没有被过早显示。
+- `npm run tauri build -- --no-bundle` 通过；便携版刷新为 `dist-portable\Vaultra.exe`，大小 12,221,440 bytes，SHA-256 `E3BC9531DABB64884EDFD34CBF3B0F0A15D2F1598E624F5B534B8A99659DA461`。
+
+### 第十六轮：预取并原子切换影片库（2026-09-17，v0.6.6）
+
+用户反馈：启动闪屏已经可接受，但切库时右侧陈列区进入“正在切换影片库…”加载页，本身仍然像闪屏。
+
+**根因与修复**：
+
+1. **整页加载态本身就是闪屏**：上一版在 `selectedId` 已经改变后才加载新库，所以右侧必须临时替换成加载层。现在改为在侧栏条目的 hover / focus 阶段预取目标库完整影片列表，并在内存中按 `libraryId` 缓存。
+2. **点击时原子切换**：如果目标库已预取，直接切换 `selectedId`，第一帧就是完整新库内容；如果尚未预取，保持当前库的标题和陈列区不动，仅在目标侧栏条目右侧显示 `LoaderCircle`，等列表到达后再一次性切换。右侧不再进入加载页面。
+3. **并发与竞态**：预取 Promise 按库 ID 去重；连续点击多个库时只有最后一次请求可以切换选中库。完整列表和搜索命中继续按 `libraryId` 隔离，扫描、封面编辑和删除后的显式刷新仍会覆盖对应缓存。
+4. **规范固化**：`AGENTS.md` 与 `PLAN.md` 改为要求侧栏预取 + 原子切库，禁止用整块右侧加载页冒充过渡。
+
+**验证**：
+
+- 浏览器 demo 逐帧采样切库：没有出现右侧 `role=status` 加载页，标题与首部影片从 `本机影片库 / ABP-901` 切到 `移动硬盘库 / IPX-778-2` 时同帧完成。
+- 侧栏目标条目具备 `aria-busy` 状态；本地数据已缓存时不显示 spinner，未缓存时才在侧栏条目上显示。
+- `npm run build` 通过。
+- `npm run tauri build -- --no-bundle` 通过；便携版刷新为 `dist-portable\Vaultra.exe`，大小 12,221,440 bytes，SHA-256 `9DD888B301F7CBFDEAEC285E46E7BC75A3BB7A9492707BCC6A2184234E46C2F1`。
+
+### 第十二轮：库排序拖拽隔离与设置页排版（2026-09-17，v0.6.6）
+
+用户反馈多影片库时拖拽排序条目不生效，拖动过程中反而触发“拖动影片进入影片库”；设置页两个刮削源下方仍留下大片空白，来源卡内部也没有形成稳定的视觉中心。
+
+**根因**：`AppSidebar` 的库条目使用 HTML `draggable`。在 WebView2 中，页面内 HTML 拖拽会进入 Tauri 的原生 drag/drop 事件通道，与 `useDragDrop` 的全窗口视频投放监听冲突，所以应用把库排序识别成文件拖入。单纯在 `onDragOver` 上补 `preventDefault` 不能可靠隔离两个拖放体系。
+
+**修复**：
+
+1. **库排序改为 pointer capture**：删除库条目的 `draggable` 与 `DataTransfer` 逻辑，改为在 `app-sidebar.tsx` 内用 pointerdown / pointermove / pointerup 和 `elementFromPoint` 计算目标条目。超过 5px 才进入排序态，拖动结束后抑制随后的 click；同时增加 `Alt + ArrowUp/ArrowDown` 键盘排序，避免破坏可访问性。原生视频文件投放通道不再被页面内排序触发。
+2. **设置页改为全宽分区**：`settings-dialog.tsx` 使用固定可用高度；刮削来源占满上方两列，网络与抓取节奏并排，重置状态与日志并排。来源卡改为 flex 纵向节奏，域名和说明在中部占满并居中，状态区固定在底部；JavBus 增加“无需浏览器验证”的事实状态，使两张来源卡高度与视觉重心一致。
+3. **规范固化**：`AGENTS.md` 增加侧栏排序实现约束，`PLAN.md` 更新侧栏排序与设置 Dialog 的已确认结构，避免后续重新引入 HTML `draggable`。
+
+**验证**：
+
+- `npm run build` 通过。
+- 浏览器 demo 实际拖动库条目，顺序从 `[1, 2]` 正确变为 `[2, 1]`，再拖回；全过程没有出现“松开以添加视频文件”的全屏投放层。
+- 设置页在 `1440x900` 下完整呈现所有分区；在最小 `960x540` 下保持纵向滚动，无横向溢出。
+- `npm run tauri build -- --no-bundle` 通过，便携版刷新为 `dist-portable\Vaultra.exe`，大小 12,215,296 bytes，SHA-256 `50508310C231F8802750C3C68EC6078DEF13BD7FCA7180819729BBE202E40B27`。
+
+### 第十一轮：UI/UX 视觉重构（2026-09-16，v0.6.6）
+
+用户基于 `1440x900` 实机截图指出：新建影片库弹窗向下错位、背景被过度影响；设置里的 JavLibrary 未验证状态被截断；侧栏拖拽手柄尺寸和位置失衡；标题栏与主体背景割裂；大量组件缺少 hover/press/focus 反馈，可读性和动效不足。
+
+本轮按 `design-taste-frontend`、`impeccable`、`redesign-existing-projects` 与 `shadcn` 技能做保留信息架构的整体视觉重构：
+
+1. **Dialog 稳定居中**：不再依赖 `top-50%/translate-y--50%`，改为独立 fixed positioner + grid 居中；弹窗在 1440x900 下稳定居中，浮层只承担焦点隔离，不再因为定位 transform 把内容推到窗口下半部。
+2. **设置重排**：保留横向双栏，来源卡改为紧凑响应式卡片；JavLibrary 状态独立成完整状态区，展示“Cloudflare 验证 / 验证说明 / 验证按钮”，不再使用会截断的 `truncate`。
+3. **标题栏融合**：自定义标题栏改为透明承接 `.app-foundation`，只保留极细分隔线，移除独立 glass-toolbar 色块；窗口按钮补齐 hover/press/focus。
+4. **侧栏行重做**：库图标进入 32px 方形容器，影片数使用 Badge，拖拽手柄移到右侧独立 28px 命中区并始终可见，选中态使用冰蓝柔和底和细微阴影。
+5. **动效与状态统一**：Button / Input / Textarea / Toggle / Radio / Select / Menu item 增加 150-220ms hover、press、focus、disabled 状态；封面卡 hover 上浮、封面轻微放大、边框和阴影出现；列表行增加悬浮层级；弹窗、Sheet、库标题与批量选择条使用进入/退出动效。
+6. **对比度和层级**：提高正文与次要文字对比度，统一冷色表面 token、阴影、圆角和玻璃层级；内容面仍保持近实心，不牺牲可读性。
+7. **工具栏 1440x900 适配**：首行操作组改为可收缩、可换行布局，解决搜索、扫描、添加视频、刮削在 1440px 宽度下被右侧裁切；封面墙与工具栏要求的最少 12px 间距显式补齐。
+
+验证：`npm run build` 通过；浏览器 demo 在 1440x900 视口检查主页、设置、新建影片库、侧栏与工具栏。未新增业务依赖。
+
+### 第十轮：标题栏、库管理与刮削失败策略（2026-09-16，v0.6.6）
+
+本轮按用户实机反馈集中处理六组问题：
+
+1. **JavLibrary 批量刮削不再空跑**：未保存 `cf_clearance` 时，`scrape_library` / `scrape_movies` 在第一次请求前返回 `needs_verification`，界面 toast 直接提供「去验证」；已保存凭证但首次请求失败时，批量在**第一部失败后立即中止**，不再把整个库试一遍。`ScrapeBatchStats` 增加 `aborted`，与用户主动停止的 `stopped` 分开。
+2. **设置弹窗横排**：对话框加宽为两列，JavBus / JavLibrary 两个来源并排；点击来源卡片除域名输入框外的任意区域都会切换来源，JavLibrary 的「验证」按钮仍可用。
+3. **自定义应用标题栏**：`tauri.conf.json` 改为 `decorations: false`，新增 `AppTitleBar`，把 `Vaultra` 与版本号从侧栏移到标题栏左侧，右侧提供最小化、最大化/还原、关闭；标题栏支持拖拽和双击最大化，Tauri 的无边框窗口运行时继续负责边缘缩放。
+4. **影片库管理**：侧栏库条目可拖拽排序，并有「重命名 / 删除」右键菜单。删除有破坏性确认，只删库记录、对应入库信息与封面；只属于该库的影片记录会删除，视频文件永不触碰。schema v6 增加 `libraries.position`，新增 rename/reorder/delete 命令。
+5. **新建影片库支持拖入文件夹**：新建库对话框监听原生 drag/drop，单文件夹会先经 Rust `validate_library_folder` 校验后填入路径，并自动补默认名称；对话框打开时全局“拖入视频”暂停，避免同一路径被当成视频导入。
+6. **输入框与播放态修正**：全局 Input / Textarea 关闭 autocomplete、拼写检查和常见密码管理器提示；封面卡播放遮罩不再依赖 `group-hover` / `focus-within`，点击播放先主动失焦并在窗口失焦时清除，关闭外部播放器后不会残留播放按钮和渐变。
+
+验证：`npm run build`、`cargo clippy --all-targets` 通过；`cargo test` 66 passed / 0 failed / 7 ignored。新增库排序/删除、JavLibrary 预检与首败中止的回归测试。`npm run tauri build -- --no-bundle` 已产出并刷新 `dist-portable\Vaultra.exe`（12,211,200 bytes），release 启动冒烟确认可写 `vaultra.log` 且进程保持运行。
+
+### 第九轮：UI 规范收窄与交付习惯（2026-09-13，文档轮，v0.6.4）
+
+用户指示，无代码改动：
+
+1. **退役 `windows-liquid-glass-ui` skill**。`AGENTS.md` 的「Required design skills」从三个减到两个：`design-taste-frontend`（定方向）与 `impeccable`（操作性界面工艺底线）。同时删掉该 skill 引入的条款：glass token 清单（`--glass-blur/-saturate/-tint/-border/-rim/-radius/-shadow/-highlight` 的强制复用）、"玻璃只能用于导航/工具栏/浮层"的规定、fallback ladder，以及整节「Window backdrop (Mica)」。
+   - 保留为**产品事实**（不是 skill 规范）：窗口仍是 `transparent: true` + 运行时 `enable_window_backdrop` + `.app-foundation` 着色；仍然不得为此新增 `core:window:*` 权限（Rust 侧不受 webview ACL 约束，TWG203 是已知误报）。理由：这是已经在跑的实现，删掉它会让后续轮次误以为可以随意改动窗口结构。
+   - 仍保留的玻璃字样（有意保留）：`AGENTS.md` 里"visual direction is a dark, cinematic, glass-layered interface"、工具栏用 `--glass-tint-strong`、`globals.css` 是设计 token 与玻璃工具类的唯一来源 —— 这些都是对已发布界面的描述。
+   - 新增的可读性底线：不得为了透明感牺牲可读性，内容面保持实心/近实心，文字在封面/照片之上也要满足 WCAG AA。
+2. **交付习惯写进 `AGENTS.md`**：每轮开发完成后，`npm run tauri build -- --no-bundle` 并把 `src-tauri/target/release/vaultra.exe` 复制到 `dist-portable\Vaultra.exe` 供实机测试；**只放 exe**，不再生成 zip、不再写 `使用说明.txt`（用户 2026-09-13 明确要求）。`dist-portable/` 依旧 gitignore，数据仍在 exe 同级 `data\`。
+   - 目录里既有的 `Vaultra-0.6.4-portable.zip` 与 `使用说明.txt` 是历史产物，没有删除；以后不再刷新它们。
 
 ### 第八轮：缓存挡路与「重置刮削状态」（2026-09-13，v0.6.4）
 
@@ -182,13 +314,15 @@
 
 `main.tsx` 加载新的 `App.tsx`（2026-09 重构版）。壳层包含影片库侧边栏（品牌 + 新建 + 列表 + 设置）、沉浸式库工具栏（标题/搜索/入库/视图控制/筛选）、虚拟滚动封面墙与列表、右侧详情 Sheet、全局设置 Dialog。旧壳层文件已删除，统计 Dialog 已在 v0.3.0 移除。
 
-窗口保持 Windows 原生标题栏与 decorations；当前不启用 Mica/Acrylic，也未设置 `transparent: true`。玻璃效果是 solid-first 的 DOM 方案，仅在 `@supports` 和 `prefers-reduced-transparency: no-preference` 下增强，并提供 forced-colors 回退。
+窗口当前使用 `decorations: false` 的自定义标题栏，并保留 `transparent: true` 的 Mica 运行时增强；玻璃效果仍是 solid-first 的 DOM 方案，仅在 `@supports` 和 `prefers-reduced-transparency: no-preference` 下增强，并提供 forced-colors 回退。
 
 > 上述窗口描述已被本次重构取代：现在启用 `transparent: true` 并在运行时申请 Mica（见“架构决策”）。
 
 ### 采用 Tailwind v4 + shadcn/ui
 
 选择原因：设计 token、暗色主题与交互原语（Dialog/Sheet/Dropdown/Slider/ToggleGroup）一次性对齐，组件代码落在仓库里便于后续改造；shadcn 组件统一从 `cn` 包导入合并函数（`@/lib/utils` 也 re-export 同一个 `cn`）。图标统一 `lucide-react`。
+
+**shadcn/ui 设计规范（2026-09-17）**：使用或设计 shadcn/ui 相关内容时，必须先阅读并遵循 [$shadcn](<C:\Users\Jiawei Lee\.codex\skills\shadcn\SKILL.md>)。按该 skill 的项目上下文、现有组件、组件文档、内置变体、语义 token 和验证流程执行，不凭记忆猜 API 或另起一套组件写法。
 
 ### 封面比例与尺寸交给用户
 
@@ -297,6 +431,78 @@ PowerShell/.NET 自动使用系统代理，所以命令行能抓到 javbus，而
 
 修复：`src/lib/api.ts` 全部改为 camelCase 键（`libraryId`/`movieId`/`sourcePath`/`onlyMissing`/`releaseDate`/`myRating`），并在 `call()` 的 catch 里把 IPC 层失败写入 `log_frontend`，消除"命令没执行、日志空白"的盲区。教训：M1 的"已完成"此前只靠构建与单测，第一次真点界面才暴露。
 
+### 代码审查修复（2026-09-16，v0.6.5）
+
+本轮按 review-agent 的只读审查结论修掉了 P0/P1/P2，全部改动都有回归用例或编译验证：
+
+**P0 封面被误删（数据丢失）**：`scrape_one` 在"命中已有封面 → 不下载 → 旧封面文件被判为待替换"时调用
+`remove_cover_files`，把 `data/covers` 里的封面和缩略图删掉，而数据库仍指向它们。现在只有**真正产出了新文件**
+才删除旧文件（`replaced_cover_file`），并且"槽位需要下载"改成看**文件是否存在**而不是只看数据库列——封面文件被
+外部删掉后，下一次刮削会重新下载，不再永远显示占位图。回归用例：`keeps_an_existing_cover_when_the_scrape_produced_none`、
+`detects_empty_and_dead_cover_slots`。
+
+**P1 主线程被扫描/封面任务卡住**：`scan_library`、`add_video_files`、`set_movie_cover`、`delete_movies`、
+`read_cover_data_url`、`update_movie_meta` 全部改成 `async` 命令 + `tauri::async_runtime::spawn_blocking`，
+重活不再占用主线程；扫描时对**未改动的文件跳过 ffprobe**（用 size + mtime 判定）。
+
+**P1 SQLite 并发写**：`migrate` 里开启 WAL + `synchronous = NORMAL`，每次连接都设 `busy_timeout(5s)` 与
+`foreign_keys`；`open_app` 每个进程只跑一次 schema 迁移（之前每条命令都重跑一遍 DDL）。批量刮削与界面保存元数据
+同时写库时不再直接 `database is locked`。
+
+**P2 事务与一致性**：导入按文件一个事务（探测在事务外）、`update_movie_meta` 与 `apply_scraped_metadata` 整体
+一个事务；`delete_movies` 改成**先删数据库行、成功后再删封面文件**，任何一部失败会汇总报错而不是留下"行在、图没了"；
+`import_scan` 现在按路径复用已入库影片（改过番号再扫描不会产生没有文件的幽灵影片），并在整库扫描后清理
+`files` 中**磁盘上确实不存在**的行（扫描为空时不动，避免移动硬盘没挂载就清库）。
+
+**P2 其它**：`list_scrape_targets_by_ids` 改成分批 `IN (...)`（原来每部一次查询）；播放改用
+`tauri-plugin-opener` 的 `open_path`（原来 `cmd /C start` 会被文件名里的 `&` 打断，甚至拼出额外命令）；
+启动日志里的代理地址去掉凭据；搜索下推到 SQLite（`LIKE` + 转义通配符，前端 160ms 防抖），影片库全量列表只用于
+筛选下拉；前端补了"最新请求才准写状态"的守卫（切库/切详情不再显示上一次的数据）。
+
+仍未做：没有分页与 FTS5（10k 量级下 SQLite `LIKE` 足够快，先不动架构）；`image` 解码像素上限未改。
+
+### 代码审查 P3 收口（2026-09-16，v0.6.6）
+
+上一轮 review 剩余的 8 条 P3 全部处理完毕，`cargo clippy --all-targets` 与 `cargo build` 均无告警：
+
+1. **扫描正则静态化**：`scanner.rs` 的 6 个特例前缀 + 通用编号 + 分P 共 8 个 `Regex` 改为
+   `LazyLock` 进程级静态。实测（release，3000 个文件名）原来每次扫描要花 **3.1 s 纯正则编译**（约 1 ms/文件），
+   占"遍历 + 解析"这一步的 94%；静态化后这一整步从 3.37 s 降到 0.21 s。首次入库被 ffprobe 掩盖，
+   但**重扫**（跳过未改动文件的 ffprobe 之后）它是最大单项开销。
+2. **影片列表读取失败不再假装空库**：`use-movies.ts` 新增 `error` 状态，失败时不再返回空数组；
+   新增 `LibraryErrorState`（globals.css 的 surface-content + destructive 图标底）显示原因并提供「重新读取」。
+   空库与读不到库现在是两个可区分、可操作的状态。
+3. **小写文件名的分P / 主文件**：`detect_part` 改在大写副本上查找番号（`to_ascii_uppercase` 保持字节长度，
+   切片仍落在字符边界）。此前 `abc-123-cd1.mp4` 找不到 `ABC-123` → `part = None` → 每个分片都被标成主文件。
+   同时 `insert_file` 保证 **每部影片只有一个主文件**：显式 CD1 会夺回主文件位并降级其他行，无 part 标记的文件仅在
+   无人占用时成为主文件；`ON CONFLICT` 分支也同步 `is_primary`。
+4. **批量刮削可中断**：新增 `cancel_scrape_batch` 命令 + `static SCRAPE_CANCEL: AtomicBool`。
+   `run_scrape_batch` 在开始前清标志、每部影片前检查、礼貌延迟改为 200 ms 切片等待（否则最长 10 s 才响应停止），
+   停下后把 `stopped = true` 返回并广播 `scrape-progress = stopped`。工具栏在刮削中显示「停止」按钮，
+   前端按 `stats.stopped` 用 info toast 而不是"刮削完成"。
+5. **CSP 收紧**：`csp` 从 `null` 改为
+   `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost data:; font-src 'self'; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; base-uri 'self'; frame-ancestors 'none'`。
+   `asset:` + `http://asset.localhost` 是封面三级回退的必需项（Tauri 官方文档给的就是这个形状），
+   `data:` 供内联回退与演示封面，`'unsafe-inline'` 仅用于 style（sonner/Radix 运行时注入 `<style>`）。
+   **已实测**：用 `VAULTRA_DATA_DIR` 指向临时目录启动 release exe，日志出现 `db self test: sqlite ok`，
+   说明 bundle 加载、IPC、capability 均未被 CSP 拦截。
+6. **最小权限**：`capabilities/default.json` 去掉 `opener:default`（前端从不调用 plugin-opener JS API，
+   文件打开都在 Rust 侧）；删除 5 个零调用命令 `greet` / `parse_video_code` / `scan_directory` /
+   `probe_media_file` / `get_library_stats`（其中 `scan_directory`、`probe_media_file` 能读取任意路径的信息，
+   是真实的信息泄露面），并连带移除只服务于它们的 `store::library_stats` + `LibraryStats` + 其测试。
+7. **打开路径的纵深防御**：`open_cover_file` 先 `canonicalize` 并校验路径在 `data/covers` 内才交给系统看图程序
+   （打开的是原路径，不是 `\\?\` 前缀的规范化路径，避免 ShellExecute 不认）；`open_movie_location` 与
+   `player::open_movie` 增加"必须是受支持视频容器"的检查——数据库里的路径不再被无条件交给 shell 执行。
+8. **封面下载校验与孤儿清理**：`download_cover` 先用 `image::guess_format` 校验字节确实是图片（HTML 错误页不再被
+   存成 .jpg）；`scrape_one` 在 `persist` 失败时删除刚下载的封面文件，不再留下无人引用的孤儿。
+
+附带修掉的两处（不属 P3 但顺手）：`scan_directory` 遇到单个不可读文件（权限/断链/与删除竞争）不再让整次扫描失败，
+改为记日志跳过；`scraper::Source::parse`、`ScrapedMeta::code` 两个死代码字段/函数删除，Rust 侧编译告警归零。
+
+测试：Rust 63 passed / 0 failed / 7 ignored（新增 `parses_parts_from_lowercase_names`、
+`recognises_video_containers_case_insensitively`、`keeps_one_primary_file_per_movie`、
+`refuses_bytes_that_are_not_an_image`）；前端 `npm run build` 通过。
+
 ## 用户纠正
 
 - Debug 构建不是最终交付软件。最终交付应该是 release 构建和 NSIS 安装包。
@@ -324,4 +530,4 @@ PowerShell/.NET 自动使用系统代理，所以命令行能抓到 javbus，而
 - 验证前端改动：`npm run build`。
 - 验证桌面集成：`npm run tauri build -- --debug --no-bundle`。
 - 浏览器里审查封面墙（无需 Tauri 运行时）：`npm run dev -- --mode demo`。
-- 玻璃配置审计（只读；TWG203 为已知误报）：`node "<skills>\\windows-liquid-glass-ui\\scripts\\audit-tauri-windows-glass.mjs" F:\\AVLIBRARY`。
+- 玻璃配置审计（只读；TWG203 为已知误报）：`node "<skills>\\windows-liquid-glass-ui\\scripts\\audit-tauri-windows-glass.mjs" F:\\AVLIBRARY`。（该 skill 已于 2026-09-13 退役，脚本仅在需要复核 Mica 配置时手工调用，不再是流程的一部分。）

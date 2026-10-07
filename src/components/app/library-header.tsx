@@ -10,6 +10,7 @@ import {
   List,
   Search,
   Sparkles,
+  Square,
   Trash2,
   X,
 } from "lucide-react";
@@ -48,8 +49,8 @@ export type GroupFilter = {
 
 type LibraryHeaderProps = {
   library: Library;
-  movieCount: number;
-  totalCount: number;
+  movieCount: number | null;
+  totalCount: number | null;
   query: string;
   group: GroupFilter;
   seriesOptions: string[];
@@ -65,6 +66,8 @@ type LibraryHeaderProps = {
   selectedCount: number;
   onScrapeMissing: () => void;
   onScrapeAll: () => void;
+  /** Stops the batch that is currently running. */
+  onCancelScrape: () => void;
   onToggleSelectionMode: () => void;
   onSelectAllVisible: () => void;
   onClearSelection: () => void;
@@ -99,6 +102,7 @@ export const LibraryHeader = forwardRef<HTMLElement, LibraryHeaderProps>(
       selectedCount,
       onScrapeMissing,
       onScrapeAll,
+      onCancelScrape,
       onToggleSelectionMode,
       onSelectAllVisible,
       onClearSelection,
@@ -135,18 +139,21 @@ export const LibraryHeader = forwardRef<HTMLElement, LibraryHeaderProps>(
     ];
 
     return (
-      <header ref={ref} className="glass-toolbar absolute inset-x-0 top-0 z-20">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-6 pt-3.5 pb-2.5">
-          <div className="min-w-0 flex-1 basis-[220px]">
-            <h1 className="font-display truncate text-[19px] leading-tight font-semibold tracking-tight">
+      <header
+        ref={ref}
+        className="glass-toolbar absolute inset-x-0 top-0 z-20 shadow-[0_12px_32px_rgb(0_0_0_/_20%)]"
+      >
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-6 pt-4 pb-3">
+          <div className="min-w-[180px] flex-1 basis-[260px]">
+            <h1 className="font-display truncate text-[20px] leading-tight font-semibold tracking-[-0.02em]">
               {library.name}
             </h1>
-            <p className="mt-1 truncate text-[11px] text-muted-foreground">
+            <p className="mt-1 truncate text-[12px] text-muted-foreground/90">
               {library.path}
             </p>
           </div>
 
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <div className="flex min-w-0 flex-1 basis-[620px] flex-wrap items-center justify-end gap-2">
             <div className="relative">
               <Search
                 className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
@@ -219,10 +226,21 @@ export const LibraryHeader = forwardRef<HTMLElement, LibraryHeaderProps>(
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
+
+            {/*
+              A batch can run for thousands of movies, so the run has to be
+              stoppable from the toolbar instead of by closing the window.
+            */}
+            {scrapeBusy ? (
+              <Button size="sm" variant="outline" onClick={onCancelScrape}>
+                <Square className="size-3.5" strokeWidth={1.5} aria-hidden />
+                停止
+              </Button>
+            ) : null}
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-border/50 px-6 py-2">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-border/55 px-6 py-2.5">
           <ToggleGroup
             aria-label="封面比例"
             className="rounded-md border border-border p-0.5"
@@ -362,8 +380,14 @@ export const LibraryHeader = forwardRef<HTMLElement, LibraryHeaderProps>(
           </div>
 
           <span className="ml-auto text-[11px] tabular-nums text-muted-foreground">
-            {formatCount(movieCount)}
-            {movieCount !== totalCount ? ` / ${formatCount(totalCount)}` : ""} 部
+            {movieCount === null || totalCount === null ? (
+              "正在读取影片…"
+            ) : (
+              <>
+                {formatCount(movieCount)}
+                {movieCount !== totalCount ? ` / ${formatCount(totalCount)}` : ""} 部
+              </>
+            )}
           </span>
 
           <Button
@@ -378,7 +402,7 @@ export const LibraryHeader = forwardRef<HTMLElement, LibraryHeaderProps>(
         </div>
 
         {selectionMode ? (
-          <div className="flex flex-wrap items-center gap-2 border-t border-border/50 bg-brand-soft/50 px-6 py-2">
+          <div className="flex animate-in flex-wrap items-center gap-2 border-t border-border/55 bg-brand-soft/55 px-6 py-2.5 fade-in-0 slide-in-from-top-1">
             <span className="text-[13px] tabular-nums">
               已选 <span className="font-semibold text-primary">{selectedCount}</span> 部
             </span>
@@ -418,7 +442,7 @@ export const LibraryHeader = forwardRef<HTMLElement, LibraryHeaderProps>(
         ) : null}
 
         {progress ? (
-          <div className="flex items-center gap-3 px-6 pb-3">
+          <div className="flex items-center gap-3 border-t border-border/35 px-6 py-3">
             <Progress className="h-1.5 flex-1" value={percent} />
             <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
               {progress.phase === "done"
@@ -432,7 +456,7 @@ export const LibraryHeader = forwardRef<HTMLElement, LibraryHeaderProps>(
         ) : null}
 
         {scrapeProgress ? (
-          <div className="flex items-center gap-3 px-6 pb-3">
+          <div className="flex items-center gap-3 border-t border-border/35 px-6 py-3">
             <Progress
               className="h-1.5 flex-1"
               value={

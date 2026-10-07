@@ -4,6 +4,7 @@ import type {
   CoverKind,
   ImportStats,
   Library,
+  LibraryDeleteSummary,
   MovieDetail,
   MovieFile,
   MovieMetaInput,
@@ -56,14 +57,24 @@ export function scrapeFailure(error: unknown): ScrapeFailure {
 // (ArgumentCase::Camel is the macro default), so every argument below is
 // camelCase even though the Rust parameters stay snake_case.
 export const api = {
+  showMainWindow: () => call<void>("show_main_window"),
   dbSelfTest: () => call<string>("db_self_test"),
 
   listLibraries: () => call<Library[]>("list_libraries"),
   addLibrary: (name: string, path: string) =>
     call<number>("add_library", { name, path }),
+  renameLibrary: (libraryId: number, name: string) =>
+    call<void>("rename_library", { libraryId, name }),
+  reorderLibraries: (libraryIds: number[]) =>
+    call<void>("reorder_libraries", { libraryIds }),
+  deleteLibrary: (libraryId: number) =>
+    call<LibraryDeleteSummary>("delete_library", { libraryId }),
+  validateLibraryFolder: (path: string) =>
+    call<string>("validate_library_folder", { path }),
 
-  listMovies: (libraryId: number | null) =>
-    call<MovieSummary[]>("list_movies", { libraryId }),
+  /** \`search\` filters in SQLite; null means "the whole library". */
+  listMovies: (libraryId: number | null, search?: string) =>
+    call<MovieSummary[]>("list_movies", { libraryId, search: search ?? null }),
   getMovie: (movieId: number) => call<MovieDetail>("get_movie", { movieId }),
   getMovieFiles: (movieId: number) =>
     call<MovieFile[]>("get_movie_files", { movieId }),
@@ -118,6 +129,8 @@ export const api = {
     }),
   scrapeMovies: (movieIds: number[], force: boolean) =>
     call<ScrapeBatchStats>("scrape_movies", { movieIds, force }),
+  /** Ask the running batch to stop after the movie it is working on. */
+  cancelScrapeBatch: () => call<void>("cancel_scrape_batch"),
 
   /** Open the browser-check window for a source that uses Cloudflare. */
   openScrapeVerification: (source: ScrapeSource) =>

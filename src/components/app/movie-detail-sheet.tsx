@@ -117,15 +117,17 @@ export function MovieDetailSheet({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className="glass-transient w-full overflow-y-auto sm:max-w-[540px]">
+      <SheetContent className="w-full overflow-y-auto p-0 sm:max-w-[560px]">
         {detail ? (
           <>
-            <SheetHeader className="gap-1">
-              <p className="font-mono text-xs tracking-wider text-primary">{detail.code}</p>
-              <SheetTitle className="font-display text-xl leading-snug">
+            <SheetHeader className="gap-2 border-b border-border/60 px-5 pt-5 pb-4">
+              <p className="font-mono text-[11px] tracking-[0.08em] text-primary">
+                {detail.code}
+              </p>
+              <SheetTitle className="font-display text-[22px] leading-snug tracking-[-0.015em]">
                 {detail.title?.trim() || "未命名影片"}
               </SheetTitle>
-              <SheetDescription className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+              <SheetDescription className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                 <span className="inline-flex items-center gap-1">
                   <Clock className="size-3.5" aria-hidden />
                   {formatDuration(detail.duration)}
@@ -137,7 +139,7 @@ export function MovieDetailSheet({
               </SheetDescription>
             </SheetHeader>
 
-            <div className="space-y-5 px-4 pb-6">
+            <div className="flex flex-col gap-5 px-5 pb-7">
               <section className="grid gap-3 sm:grid-cols-[150px_minmax(0,1fr)]">
                 <CoverSlot
                   busy={busy}
@@ -384,7 +386,7 @@ export function MovieDetailSheet({
                 </p>
               ) : null}
 
-              <section className="rounded-lg border border-border bg-card/50 px-3 py-2 text-[11px] text-muted-foreground">
+              <section className="surface-control rounded-xl px-3.5 py-3 text-[11px] leading-relaxed text-muted-foreground">
                 <span>刮削来源：{detail.source ?? "未刮削"}</span>
                 <span className="mx-2 text-border">·</span>
                 <span>上次成功：{detail.scraped_at ?? "从未"}</span>
@@ -395,12 +397,14 @@ export function MovieDetailSheet({
 
               <Separator />
 
-              <section className="space-y-2">
-                <h3 className="text-xs font-medium text-muted-foreground">文件</h3>
-                <ul className="space-y-1.5">
+              <section className="flex flex-col gap-2">
+                <h3 className="text-xs font-semibold tracking-wide text-muted-foreground">
+                  文件
+                </h3>
+                <ul className="flex flex-col gap-2">
                   {files.map((file) => (
                     <li
-                      className="rounded-md border border-border bg-card/50 px-3 py-2"
+                      className="surface-control rounded-lg px-3 py-2.5"
                       key={file.id}
                     >
                       <p className="truncate font-mono text-[11px] break-all text-muted-foreground">

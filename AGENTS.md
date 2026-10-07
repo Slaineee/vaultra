@@ -34,6 +34,11 @@ Frontend layout after the 2026-09 cover-wall rebuild:
 - `cd src-tauri && cargo test` — run Rust unit tests.
 - `npm run tauri build` — create a production desktop build.
 - `npm run tauri build -- --debug --no-bundle` — create a debug exe without an installer.
+- **Every finished round ships a portable exe for real-machine testing**: build
+  with `npm run tauri build -- --no-bundle` and copy
+  `src-tauri/target/release/vaultra.exe` to `dist-portable\Vaultra.exe`. The exe is
+  the only artefact - do not add a zip and do not write or refresh a
+  `使用说明.txt` unless the user asks for one.
 
 ## Coding Style & Naming Conventions
 
@@ -59,19 +64,20 @@ Recommended dials:
 ### Required design skills
 
 Any UI work — a new screen, a redesign, a layout or visual fix — must start by
-reading these three skills and following them, in this order:
+reading these two general skills and following them, in this order:
 
-1. **design-taste-frontend** — `C:\Users\Jiawei Lee\.codex\skills\design-taste-frontend\SKILL.md`
+1. **design-taste-frontend** — `C:\Users\Jiawei Lee\.codex\skills\taste-skill\SKILL.md`
    Pick the design direction before writing markup; on redesigns audit the
    incumbent UI first instead of repainting it.
 2. **impeccable** — `C:\Users\Jiawei Lee\.codex\skills\impeccable\SKILL.md`
    Operate-mode craft floor: hierarchy, spacing rhythm, states (hover /
    focus-visible / disabled / loading / empty), contrast, motion budget, and the
    anti-slop bans. Run its checks as one batched pass, not a polish loop.
-3. **windows-liquid-glass-ui** — `C:\Users\Jiawei Lee\.codex\skills\windows-liquid-glass-ui\SKILL.md`
-   Tauri 2 + Windows glass rules: Mica through the Rust `enable_window_backdrop`
-   command, DOM glass only on navigation/toolbar/transient layers, and the
-   fallback ladder for reduced transparency, remote desktop and forced colors.
+
+**shadcn/ui work:** When using or designing anything related to shadcn/ui, also
+read and follow [$shadcn](<C:\Users\Jiawei Lee\.codex\skills\shadcn\SKILL.md>)
+before editing. Follow its project-context, component-docs, existing-component,
+built-in-variant, semantic-token, and verification workflow instead of guessing.
 
 Read each `SKILL.md` in full before editing, and keep the rules below consistent
 with what they prescribe. Skills never override product requirements in this
@@ -93,18 +99,32 @@ line in `MEMORY.md`.
 - Remember the window size and pin the position: the window is created hidden
   (`visible: false` in `tauri.conf.json`, dark `backgroundColor`), the saved
   logical size from the `settings` table is applied in `setup`, the window is
-  centred on its monitor with `window.center()`, and only then is it shown - no resize
-  flicker, no white flash and no random spot. Windows otherwise cascades a
-  window that is created hidden and shown later, which reads as a random
-  position on every launch.
+  centred on its monitor with `window.center()`, and it stays hidden until the
+  frontend has loaded the stored settings, library list, selected library's
+  initial movie list, database status and Mica state. React reveals it through
+  `show_main_window`; Rust keeps a 5-second fallback show. No resize flicker, no
+  white flash and no random spot. Windows otherwise cascades a window that is
+  created hidden and shown later, which reads as a random position on every
+  launch.
   The size is written on close from the `CloseRequested` event and is clamped to the
   monitor it reopens on. Window coordinates are never persisted.
 - No favourite, rating or watched state: playing a movie must not change any
   data and the wall shows no 已看 badge.
-- Use the left sidebar only for creating and switching between libraries, and
-  for the global settings entry at its bottom. The brand block is the wordmark
-  `Vaultra` plus the version from `package.json` (injected as `__APP_VERSION__`);
-  do not reintroduce a logo tile, a tagline or any subtitle under the wordmark.
+- Use the left sidebar only for creating, ordering, renaming, deleting and
+  switching libraries, plus the global settings entry at its bottom. The custom
+  title bar owns the wordmark `Vaultra`, the version from `package.json`
+  (injected as `__APP_VERSION__`) and the minimize / maximize / close controls;
+  do not reintroduce a sidebar brand block, logo tile, tagline or subtitle.
+- Library reordering must use pointer capture, not HTML `draggable`. In
+  WebView2/Tauri, an internal HTML drag can enter the native file-drop channel
+  and trigger the full-window "add video files" overlay instead of reordering.
+  Keep pointer sorting state local to `app-sidebar.tsx` and keep
+  `Alt + ArrowUp/ArrowDown` as the keyboard equivalent. The lifted row must stay
+  opaque, keep the same 12px radius, and use a subtle inset accent edge. Do not
+  scale it or add a black outer shadow. On drop, settle the lifted row from its
+  pointer position into the final preview slot before committing the real order,
+  then disable row transform transitions for the commit frame so DOM movement
+  and transform cleanup cannot visually stack into a second jump.
 - Show an immersive title and search area when a library is selected.
 - Provide three library-ingest actions in the main library view: scan folder,
   drag and drop video files, and add a video file path manually.
@@ -156,38 +176,34 @@ line in `MEMORY.md`.
 - Keep at least 12px between the toolbar's bottom edge and the first row of the
   wall, and give the toolbar the denser `--glass-tint-strong` tint so scrolling
   cover art never reads as if it overlaps the controls.
+- Tag the complete movie list with its library id. Switching libraries must
+  render that library's loading state immediately instead of showing the old
+  library's covers for a frame, and content headers/cards/rows must not use
+  entrance fade animations that turn a switch into a flash.
+- Prefetch the target library on sidebar hover/focus and cache the result. If a
+  switch is requested before the cache is ready, keep the current library
+  rendered, show a small spinner on the target sidebar row, and change
+  `selectedId` only after the new list has loaded. Never replace the whole
+  right-hand collection area with a loading page.
+- List-view virtual row height follows the selected thumbnail height. Enlarging
+  portrait or landscape thumbnails must add row height instead of letting labels
+  overlap the next movie.
 
 ### Visual Language
 
 - Default to a dark neutral base with **one restrained accent**. Do not use
   AI-purple gradients, neon glow buttons, gradient text, or scattered accent colors.
-- Treat glass as a specific material, not generic decoration. Use layered blur,
-  luminance tint, a 1px inner light rim, a low-contrast border, and a soft
-  top-edge highlight.
-- Keep native Windows title bar and decorations unless a custom title bar is
-  explicitly required.
-- Apply glass only to functional surfaces such as navigation, toolbars,
-  transient overlays, and media controls. Keep content cards and dense reading
-  surfaces solid or nearly opaque.
-- Define glass tokens once and reuse them: `--glass-blur`, `--glass-saturate`,
-  `--glass-tint`, `--glass-border`, `--glass-rim`, `--glass-radius`,
-  `--glass-shadow`, and `--glass-highlight`.
-- Provide opaque, high-contrast fallbacks for reduced-transparency, high-contrast,
-  remote desktop, or missing `backdrop-filter`.
-
-### Window backdrop (Mica)
-
-- The window is `transparent: true` with native decorations; the system Mica
-  backdrop is requested at runtime by the Rust command `enable_window_backdrop`
-  (never by a static `windowEffects` array).
-- `html`, `body`, and `#root` stay transparent; the `.app-foundation` layer is
-  opaque until the frontend confirms Windows 11 **and** the command succeeded,
-  then it becomes tinted via `:root[data-system-backdrop="active"]`.
-- Do not add `core:window:*` permissions for this. The Rust side is not subject
-  to the webview ACL, and the static audit rule TWG203 is a known false positive
-  for Rust-side `set_effects` calls.
-- Keep the fallback ladder intact: supported Mica → bounded DOM glass → opaque
-  tinted surface → Windows system colors in forced-colors mode.
+- The native Windows title bar is disabled. Keep the custom title bar draggable,
+  retain normal resizing, and provide working minimize, maximize/restore and
+  close controls.
+- Never trade readability for translucency: content cards and dense reading
+  surfaces stay solid or nearly opaque, and text must meet WCAG AA whatever sits
+  behind it (including covers and photos).
+- The window surface is already implemented - `transparent: true` in
+  `tauri.conf.json`, the runtime `enable_window_backdrop` command, and
+  `.app-foundation` carrying the tint. Keep that behaviour working, and do not add
+  `core:window:*` permissions for it (the Rust side is not subject to the webview
+  ACL, and the static audit rule TWG203 is a known false positive).
 
 ### Layout & Composition
 
@@ -211,8 +227,8 @@ line in `MEMORY.md`.
 
 - Use motion only to explain state, hierarchy, or feedback, not as decoration.
 - Respect `prefers-reduced-motion` and `prefers-reduced-transparency`.
-- Keep standard Windows window chrome, shortcuts, dialogs, snap/resize behavior,
-  and context menus.
+- Keep standard Windows window behavior, shortcuts, dialogs, snap/resize and
+  context menus; the custom title bar only replaces the decorations.
 - Verify text and controls meet WCAG AA contrast on blurred or photographic
   backdrops.
 
@@ -310,4 +326,4 @@ line in `MEMORY.md`.
 - `src-tauri/src/logger.rs` appends to `<data dir>/logs/vaultra.log` (local timestamps, 4MB rotation to `vaultra.log.1`). Log start-up context, scans, imports, scrapes, cover work, and errors. Never log scraped titles/cast or file contents - paths, counts, statuses and error text only.
 - Frontend errors are forwarded through the `log_frontend` command from the window error handlers in `main.tsx`; there is no webview console in a packaged build.
 - Users open the log from the sidebar 设置 dialog → 打开日志文件夹 (`open_log_folder`).
-- Portable build (no installer): `npm run tauri build -- --no-bundle` → `src-tauri/target/release/vaultra.exe`, then copy the exe plus `使用说明.txt` into `dist-portable/` and zip it. `dist-portable/` is gitignored. Data lives next to the exe, so the folder is fully portable; `VAULTRA_DATA_DIR` can move the data elsewhere.
+- **Portable build (no installer) - the default end of every round:** `npm run tauri build -- --no-bundle` → `src-tauri/target/release/vaultra.exe`, then copy **only the exe** to `dist-portable\Vaultra.exe` for the user's real-machine test. No zip, no `使用说明.txt`, no bundling of `data\` (the user asked for exe-only delivery on 2026-09-13). `dist-portable/` is gitignored; data lives next to the exe, so the folder stays portable, and `VAULTRA_DATA_DIR` can move the data elsewhere.

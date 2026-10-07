@@ -104,7 +104,7 @@ function buildMovies(): MovieSummary[] {
 
 let movies = buildMovies();
 
-const libraries: Library[] = [
+let libraries: Library[] = [
   {
     id: 1,
     name: "本机影片库",
@@ -225,8 +225,50 @@ export async function invokeMock<T>(command: string, args: MockArgs): Promise<T>
         }));
       case "add_library":
         return 1;
-      case "list_movies":
-        return scopedMovies(args?.libraryId as number | null);
+      case "rename_library": {
+        const libraryId = args?.libraryId as number;
+        const name = String(args?.name ?? "").trim();
+        libraries = libraries.map((library) =>
+          library.id === libraryId ? { ...library, name } : library,
+        );
+        return null;
+      }
+      case "reorder_libraries": {
+        const ids = (args?.libraryIds as number[]) ?? [];
+        libraries = ids
+          .map((id) => libraries.find((library) => library.id === id))
+          .filter((library): library is Library => Boolean(library));
+        return null;
+      }
+      case "delete_library": {
+        const libraryId = args?.libraryId as number;
+        const library = libraries.find((entry) => entry.id === libraryId);
+        const removedIds = new Set(scopedMovies(libraryId).map((movie) => movie.id));
+        libraries = libraries.filter((entry) => entry.id !== libraryId);
+        movies = movies.filter((movie) => !removedIds.has(movie.id));
+        return {
+          name: library?.name ?? "",
+          movies_deleted: removedIds.size,
+          files_deleted: removedIds.size,
+        };
+      }
+      case "validate_library_folder":
+        return String(args?.path ?? "").trim();
+      case "list_movies": {
+        const scoped = scopedMovies(args?.libraryId as number | null);
+        const search = String(args?.search ?? "")
+          .trim()
+          .toLowerCase();
+        if (!search) {
+          return scoped;
+        }
+        // Mirrors the backend filter: code or title, case-insensitive.
+        return scoped.filter(
+          (movie) =>
+            movie.code.toLowerCase().includes(search) ||
+            (movie.title ?? "").toLowerCase().includes(search),
+        );
+      }
       case "get_movie": {
         const movie = movies.find((entry) => entry.id === args?.movieId);
         if (!movie) {
@@ -376,6 +418,7 @@ export async function invokeMock<T>(command: string, args: MockArgs): Promise<T>
           succeeded: pending.length,
           failed: 0,
           stopped: false,
+          aborted: false,
           errors: [],
           needs_verification: false,
         } satisfies ScrapeBatchStats;
@@ -401,10 +444,13 @@ export async function invokeMock<T>(command: string, args: MockArgs): Promise<T>
           succeeded: selected.length,
           failed: 0,
           stopped: false,
+          aborted: false,
           errors: [],
           needs_verification: false,
         } satisfies ScrapeBatchStats;
       }
+      case "cancel_scrape_batch":
+        return null;
       case "log_frontend":
         return null;
       case "read_cover_data_url":
