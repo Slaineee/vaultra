@@ -35,7 +35,6 @@ CREATE TABLE IF NOT EXISTS movies (
     cover_portrait TEXT,
     cover_landscape TEXT,
     scrape_error TEXT,
-    thumb_sprite TEXT,
     source TEXT,
     scraped_at TEXT,
     locked_fields TEXT,
@@ -154,7 +153,12 @@ CREATE INDEX IF NOT EXISTS idx_movie_actors_actor_id ON movie_actors(actor_id);
 CREATE INDEX IF NOT EXISTS idx_unmatched_files_library_id ON unmatched_files(library_id);
 "#;
 
-const SCHEMA_VERSION: i64 = 6;
+/// Current database baseline.
+///
+/// This is a rebuilt baseline: databases created before it are intentionally
+/// not migrated. Advance this number only when a real migration is added on
+/// top of the baseline.
+const SCHEMA_VERSION: i64 = 1;
 
 /// SQLite caps how many variables a single statement may carry; the selection
 /// query batches well below that limit.
@@ -170,14 +174,34 @@ fn configure_connection(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Bring one database up to SCHEMA_VERSION.
+/// Bring one database to SCHEMA_VERSION.
+///
+/// Databases that predate the rebuilt baseline are rejected before anything is
+/// written, so an old file is never silently reused with the new schema.
+pub fn migrate(conn: &Connection) -> std::result::Result<(), String> {
+    // Gate before the schema batch and the WAL switch: an unsupported database
+    // must be rejected without being modified.
+    let previous: i64 = conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .map_err(|error| error.to_string())?;
+    if previous != 0 && previous != SCHEMA_VERSION {
+        return Err(format!(
+            "数据库版本不受支持：当前基线为 v{SCHEMA_VERSION}，数据文件为 v{previous}。\
+             请删除数据目录中的 vaultra.db、vaultra.db-wal 与 vaultra.db-shm 后重新启动。"
+        ));
+    }
+
+    apply_schema(conn, previous).map_err(|error| error.to_string())
+}
+
+/// Apply the baseline schema and the connection pragmas.
 ///
 /// WAL matters here because several commands can write at the same time (a
 /// batch scrape runs on the async runtime while the UI saves metadata): with the
 /// default rollback journal a writer blocks readers, and a second writer fails
 /// outright. The journal mode lives in the database file, so this is a one-time
 /// switch and a no-op afterwards.
-pub fn migrate(conn: &Connection) -> Result<()> {
+fn apply_schema(conn: &Connection, previous: i64) -> Result<()> {
     configure_connection(conn)?;
     match conn.query_row("PRAGMA journal_mode = WAL", [], |row| {
         row.get::<_, String>(0)
@@ -192,129 +216,14 @@ pub fn migrate(conn: &Connection) -> Result<()> {
         )),
         Err(error) => crate::logger::warn(&format!("enabling sqlite wal failed: {error}")),
     }
-    let previous: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+
     conn.execute_batch(SCHEMA)?;
-    if previous < 2 {
-        migrate_to_v2(conn)?;
-    }
-    if previous < 3 {
-        migrate_to_v3(conn)?;
-    }
-    if previous < 4 {
-        migrate_to_v4(conn)?;
-    }
-    if previous < 5 {
-        migrate_to_v5(conn)?;
-    }
-    if previous < 6 {
-        migrate_to_v6(conn)?;
-    }
-    if previous != SCHEMA_VERSION {
+    if previous == 0 {
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
+    // Future migrations go here, for example:
+    // if previous < 2 { migrate_to_v2(conn)?; }
     Ok(())
-}
-
-/// v6 gives the sidebar a persistent order. Existing libraries fall back to
-/// their id order, which is the order they were created in.
-fn migrate_to_v6(conn: &Connection) -> Result<()> {
-    if !column_exists(conn, "libraries", "position")? {
-        conn.execute_batch(
-            "ALTER TABLE libraries ADD COLUMN position INTEGER NOT NULL DEFAULT 0;",
-        )?;
-    }
-    conn.execute("UPDATE libraries SET position = id WHERE position = 0", [])?;
-    Ok(())
-}
-
-/// v5 retires the favourite and watched flags: the product no longer tracks
-/// them, and playing a movie must not change any state.
-fn migrate_to_v5(conn: &Connection) -> Result<()> {
-    // SQLite refuses to drop a column while an index still references it.
-    let _ = conn.execute_batch("DROP INDEX IF EXISTS idx_movies_watched_at;");
-    if column_exists(conn, "movies", "favorite")? {
-        // Older SQLite builds cannot drop columns; an empty leftover column is
-        // harmless because nothing reads or writes it any more.
-        let _ = conn.execute_batch("ALTER TABLE movies DROP COLUMN favorite;");
-    }
-    if column_exists(conn, "movies", "watched_at")? {
-        let _ = conn.execute_batch("ALTER TABLE movies DROP COLUMN watched_at;");
-    }
-    Ok(())
-}
-
-/// v4 splits the scraped studio fields into a maker (製作商) and keeps the
-/// publisher in its own relation, and retires the personal rating the product
-/// no longer uses.
-fn migrate_to_v4(conn: &Connection) -> Result<()> {
-    if !column_exists(conn, "movies", "maker")? {
-        conn.execute_batch("ALTER TABLE movies ADD COLUMN maker TEXT;")?;
-    }
-    if column_exists(conn, "movies", "my_rating")? {
-        // Older SQLite builds cannot drop columns; keeping the empty column is
-        // harmless because nothing reads or writes it any more.
-        let _ = conn.execute_batch("ALTER TABLE movies DROP COLUMN my_rating;");
-    }
-    let _ = conn.execute_batch("DELETE FROM settings WHERE key = 'scrape_fallback';");
-    Ok(())
-}
-
-/// v3 records the last scrape failure next to the movie so the UI can offer a
-/// retry instead of silently showing incomplete metadata.
-fn migrate_to_v3(conn: &Connection) -> Result<()> {
-    if !column_exists(conn, "movies", "scrape_error")? {
-        conn.execute_batch("ALTER TABLE movies ADD COLUMN scrape_error TEXT;")?;
-    }
-    Ok(())
-}
-
-/// v1 kept a single `cover` column. v2 splits covers into a portrait and a
-/// landscape slot so the wall can switch aspect ratio without losing data.
-fn migrate_to_v2(conn: &Connection) -> Result<()> {
-    if !column_exists(conn, "movies", "cover_portrait")? {
-        conn.execute_batch("ALTER TABLE movies ADD COLUMN cover_portrait TEXT;")?;
-    }
-    if !column_exists(conn, "movies", "cover_landscape")? {
-        conn.execute_batch("ALTER TABLE movies ADD COLUMN cover_landscape TEXT;")?;
-    }
-    if column_exists(conn, "movies", "cover")? {
-        conn.execute_batch(
-            "UPDATE movies
-                SET cover_landscape = cover
-              WHERE cover IS NOT NULL
-                AND cover <> ''
-                AND (cover_landscape IS NULL OR cover_landscape = '');
-             ALTER TABLE movies DROP COLUMN cover;",
-        )?;
-    }
-    if !column_exists(conn, "files", "library_id")? {
-        conn.execute_batch("ALTER TABLE files ADD COLUMN library_id INTEGER;")?;
-        // Old rows are located by matching the library folder that owns the path.
-        conn.execute_batch(
-            "UPDATE files
-                SET library_id = (
-                    SELECT l.id
-                      FROM libraries l
-                     WHERE files.path LIKE l.path || '%'
-                     ORDER BY LENGTH(l.path) DESC
-                     LIMIT 1
-                )
-              WHERE library_id IS NULL;",
-        )?;
-    }
-    Ok(())
-}
-
-fn column_exists(conn: &Connection, table: &str, column: &str) -> Result<bool> {
-    let mut statement = conn.prepare(&format!("PRAGMA table_info({table})"))?;
-    let mut rows = statement.query([])?;
-    while let Some(row) = rows.next()? {
-        let name: String = row.get(1)?;
-        if name == column {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -513,7 +422,7 @@ pub fn open_app() -> std::result::Result<Connection, String> {
     if migrated {
         configure_connection(&conn).map_err(|error| error.to_string())?;
     } else {
-        migrate(&conn).map_err(|error| error.to_string())?;
+        migrate(&conn)?;
         if let Ok(mut guard) = MIGRATED_DATA_DIR.lock() {
             *guard = Some(data_dir);
         }
@@ -2554,66 +2463,80 @@ mod tests {
         assert_eq!(events, vec![(1, 2), (2, 2)]);
     }
 
-    fn v1_database() -> Connection {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(
-            "CREATE TABLE movies (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                code TEXT NOT NULL UNIQUE,
-                title TEXT,
-                orig_title TEXT,
-                release_date TEXT,
-                duration INTEGER,
-                rating REAL,
-                rating_count INTEGER,
-                series_id INTEGER,
-                studio_id INTEGER,
-                director TEXT,
-                description TEXT,
-                cover TEXT,
-                thumb_sprite TEXT,
-                source TEXT,
-                scraped_at TEXT,
-                locked_fields TEXT,
-                favorite INTEGER NOT NULL DEFAULT 0,
-                my_rating INTEGER,
-                watched_at TEXT,
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-            );
-            INSERT INTO movies (code, title, cover) VALUES ('ABC-123', 'Legacy', 'covers/abc-123.jpg');
-            PRAGMA user_version = 1;",
-        )
-        .unwrap();
-        conn
+    fn table_columns(conn: &Connection, table: &str) -> Vec<String> {
+        let mut statement = conn
+            .prepare(&format!("PRAGMA table_info({table})"))
+            .unwrap();
+        statement
+            .query_map([], |row| row.get::<_, String>(1))
+            .unwrap()
+            .collect::<Result<Vec<_>>>()
+            .unwrap()
     }
 
     #[test]
-    fn migrates_v1_cover_into_landscape_slot() {
-        let conn = v1_database();
+    fn creates_the_rebuilt_baseline_without_thumb_sprite() {
+        let conn = Connection::open_in_memory().unwrap();
         migrate(&conn).unwrap();
 
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 6);
-        assert!(!column_exists(&conn, "movies", "cover").unwrap());
-        assert!(column_exists(&conn, "movies", "scrape_error").unwrap());
-        assert!(column_exists(&conn, "movies", "maker").unwrap());
-        assert!(!column_exists(&conn, "movies", "my_rating").unwrap());
-        assert!(!column_exists(&conn, "movies", "favorite").unwrap());
-        assert!(!column_exists(&conn, "movies", "watched_at").unwrap());
+        assert_eq!(version, SCHEMA_VERSION);
 
-        let movies = list_movies(&conn, None, None).unwrap();
-        assert_eq!(movies.len(), 1);
-        assert_eq!(
-            movies[0].cover_landscape.as_deref(),
-            Some("covers/abc-123.jpg")
-        );
-        assert_eq!(movies[0].cover_portrait, None);
+        let columns = table_columns(&conn, "movies");
+        for expected in ["cover_portrait", "cover_landscape", "scrape_error", "maker"] {
+            assert!(
+                columns.iter().any(|column| column == expected),
+                "missing column {expected}"
+            );
+        }
+        for removed in [
+            "thumb_sprite",
+            "cover",
+            "favorite",
+            "my_rating",
+            "watched_at",
+        ] {
+            assert!(
+                !columns.iter().any(|column| column == removed),
+                "unexpected column {removed}"
+            );
+        }
 
-        // The settings table is created by the same migration.
+        // The baseline still creates the tables the app reads on first run.
         set_ui_setting(&conn, "view_mode", "list").unwrap();
         assert_eq!(get_ui_settings(&conn).unwrap().view_mode, "list");
+    }
+
+    #[test]
+    fn rejects_a_pre_baseline_database_without_touching_it() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE movies (id INTEGER PRIMARY KEY, thumb_sprite TEXT);
+             PRAGMA user_version = 6;",
+        )
+        .unwrap();
+
+        let error = migrate(&conn).unwrap_err();
+
+        assert!(
+            error.to_string().contains("v6"),
+            "unexpected error: {error}"
+        );
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 6, "rejected database must be left untouched");
+        let settings_tables: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master
+                  WHERE type = 'table' AND name = 'settings'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(settings_tables, 0, "rejected database must not gain tables");
     }
 
     #[test]

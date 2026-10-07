@@ -602,3 +602,13 @@ PowerShell/.NET 自动使用系统代理，所以命令行能抓到 javbus，而
 - 验证前端改动：`npm run build`。
 - 验证桌面集成：`npm run tauri build -- --debug --no-bundle`。
 - 浏览器里审查封面墙（无需 Tauri 运行时）：`npm run dev -- --mode demo`。
+
+## Schema 基线重建（2026-10）
+
+- 封面缩略图系统已移除（提交 `8e918f6`）：封面只保留 `data/covers` 下的单一原图，前端按
+  「原图 → 内联 data URL」两级回退，asset protocol scope 仍然只覆盖 `data/covers/**`。
+- 用视频时间轴抽帧拼 sprite 图的悬停预览功能正式弃用，`movies.thumb_sprite` 从 schema 删除，
+  PLAN.md 里的对应路线图条目同步移除。
+- `store.rs` 的 schema 基线重置为 v1：不再保留 v2–v6 的迁移链与 v1 迁移测试。测试期的旧库
+  不受支持，`migrate()` 遇到非 0/非当前基线版本时直接报错并要求删除 `vaultra.db`、
+  `vaultra.db-wal`、`vaultra.db-shm`；未来每次真实结构变更再从 v1 向上增加显式迁移。

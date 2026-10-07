@@ -82,7 +82,6 @@
 
 - **ffprobe 探帧**：分辨率、码率、编码、时长、文件大小入库 —— **不刮削也有完整本地信息**
 - **封面策略（双槽位）**：`cover_landscape`（横版 800×535）与 `cover_portrait`（竖版 147×200）都只来自「刮削下载」或「手动上传」；源站没有对应比例时保持空槽位并显示统一占位块，**不做裁切、不从视频抽帧**
-- **悬停预览**（可选进阶）：时间轴抽帧 → sprite 图 + VTT，海报悬停即预览
 
 ### 4.4 播放：唤起系统播放器
 
@@ -123,7 +122,7 @@
 | **批量选择** | 工具栏「批量选择」切换后卡片点击改为勾选；选择条提供已选数量、全选当前结果、清空选择、刮削信息、删除，Esc 退出 |
 | **删除语义** | 只删除库内记录、刮削到的元数据（tags/演员/files 行）与 `data/covers` 中的封面图片；**视频文件永不删除**，删除前必须确认 |
 | **入库入口** | 「扫描文件夹」主按钮、「添加视频」菜单（选择文件 / 手动输入路径）、拖入窗口时的全屏拖拽浮层 |
-| **M2+ 规划** | 演员页、片商/系列页、刮削任务面板、悬停预览 sprite、导入导出 |
+| **M2+ 规划** | 演员页、片商/系列页、刮削任务面板、导入导出 |
 
 ### 4.6 数据与存储（只读原则落地）
 
@@ -193,7 +192,7 @@ vaultra/
 libraries      (id, name, path, enabled)
 movies         (id, code UNIQUE, title, orig_title, release_date, duration,
                 rating, rating_count, series_id, studio_id, director,
-                description, cover_portrait, cover_landscape, thumb_sprite, source, scraped_at,
+                description, cover_portrait, cover_landscape, source, scraped_at,
                 maker, locked_fields, created_at)
 actors         (id, name, aliases, avatar, birthday, height, cup, source_url)
 movie_actors   (movie_id, actor_id, role)
@@ -209,7 +208,7 @@ tasks          (id, type, status, total, done, error, payload, created_at)
 settings       (key PRIMARY KEY, value)      # UI 偏好：封面比例/列数、视图、排序
 ```
 
-> `movies.cover` 在 schema v2 拆分为 `cover_portrait` / `cover_landscape`；`files.library_id` 让影片库切换真正过滤影片。
+> `movies` 直接保存 `cover_portrait` / `cover_landscape` 两个槽位；`files.library_id` 让影片库切换真正过滤影片。
 
 > 单用户，无账号体系：没有任何账号或评分字段，`movies` 只保存影片元数据与双封面路径，不设 `users` 表。
 
@@ -268,7 +267,7 @@ settings       (key PRIMARY KEY, value)      # UI 偏好：封面比例/列数�
 | **M0 技术验证** | Tauri 2 脚手架（React-TS 模板）、Rust 侧 rusqlite 读写打通、单 exe 可启动 | 1 周 | 窗口可打开，数据读写正常 |
 | **M1 可视化管理 MVP** | 扫描+番号识别、ffprobe 本地信息、海报墙/列表/详情、筛选搜索、手动编辑元数据、**系统播放器唤起**、刮削/上传封面 | 3-4 周 | 100 部目录识别率 ≥95%；不刮削也能完整浏览管理；点播放 → 本机播放器弹出 |
 | **M2 刮削自动化** | javdb 等多源 Rust Provider、演员页、评分/标签、代理配置、刮削任务面板 | 2-3 周 | 刮削成功率 ≥90%，失败可手动兜底 |
-| **M3 管理闭环** | 手动匹配完善、多库、悬停预览 sprite、统计、NFO/JSON 导入导出、重复检测 | 2-3 周 | 未识别影片 100% 可手动兜底，数据可完整迁移 |
+| **M3 管理闭环** | 手动匹配完善、多库、统计、NFO/JSON 导入导出、重复检测 | 2-3 周 | 未识别影片 100% 可手动兜底，数据可完整迁移 |
 | **M4 发布** | NSIS 安装包 + 便携版、图标与品牌、性能优化、自动更新（`tauri-plugin-updater`，可选） | 2 周 | 一键安装，双击即用 |
 
 **总计约 10-13 周**（单开发者业余时间约 3-4 个月）。

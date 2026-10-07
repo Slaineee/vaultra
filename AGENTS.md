@@ -10,7 +10,10 @@ backend is Rust.
 - `src-tauri/` — Rust backend, Tauri config, icons, and Cargo metadata.
 - `src-tauri/src/lib.rs` — Tauri command registration.
 - `src-tauri/src/scanner.rs` — directory scanning and video-code parsing.
-- `src-tauri/src/store.rs` — SQLite schema, migrations, and data access.
+- `src-tauri/src/store.rs` — SQLite schema, migrations, and data access. The
+  current schema is the v1 baseline; pre-baseline databases are not supported.
+  Every future structural change adds an explicit migration and bumps the
+  version.
 - `src-tauri/src/media.rs` — `ffprobe` probing and parsing.
 - `src-tauri/src/player.rs` — system-player launching (it writes no state).
 - `src-tauri/src/*.rs` — Rust unit tests live alongside their modules.
