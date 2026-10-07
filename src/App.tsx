@@ -1173,7 +1173,8 @@ function App() {
                         message={moviesError}
                         onRetry={() => void refreshMovies()}
                       />
-                    ) : visibleMovies.length === 0 && !moviesLoading ? (
+                    ) : visibleMovies.length === 0 &&
+                      (!moviesLoading || selected.movie_count === 0) ? (
                       libraryMovies.length === 0 ? (
                         <EmptyLibraryState
                           libraryName={selected.name}
