@@ -249,7 +249,8 @@ line in `MEMORY.md`.
 ### Motion & Accessibility
 
 - Use motion only to explain state, hierarchy, or feedback, not as decoration.
-- Respect `prefers-reduced-motion`.
+- Default to following `prefers-reduced-motion`; allow users to explicitly
+  override it in Settings.
 - Keep standard Windows window behavior, shortcuts, dialogs, snap/resize and
   context menus; the custom title bar only replaces the decorations.
 - Verify text and controls meet WCAG AA contrast on solid surfaces and over

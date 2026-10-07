@@ -5,7 +5,6 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -13,8 +12,16 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
-import type { ScrapeSource, UiSettings } from "@/lib/types";
+import type { MotionMode, ScrapeSource, UiSettings } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 type SettingsDialogProps = {
@@ -37,6 +44,7 @@ type Draft = {
   cacheDays: string;
   delayMs: string;
   timeoutSecs: string;
+  motionMode: MotionMode;
 };
 
 function draftFrom(settings: UiSettings): Draft {
@@ -48,6 +56,7 @@ function draftFrom(settings: UiSettings): Draft {
     cacheDays: String(settings.scrape_cache_days),
     delayMs: String(settings.scrape_delay_ms),
     timeoutSecs: String(settings.scrape_timeout_secs),
+    motionMode: settings.motion_mode,
   };
 }
 
@@ -61,6 +70,28 @@ const SOURCES: Array<{ value: ScrapeSource; label: string; hint: string }> = [
     value: "javlibrary",
     label: "JavLibrary",
     hint: "需要先通过 Cloudflare 人机验证，未验证时不会批量空跑。",
+  },
+];
+
+const MOTION_OPTIONS: Array<{
+  value: MotionMode;
+  label: string;
+  hint: string;
+}> = [
+  {
+    value: "system",
+    label: "跟随系统",
+    hint: "按 Windows 的动画效果自动调整。",
+  },
+  {
+    value: "full",
+    label: "始终开启",
+    hint: "始终播放完整过渡，忽略 Windows 的动画开关。",
+  },
+  {
+    value: "reduced",
+    label: "减少动画",
+    hint: "主动减少过渡，即使 Windows 允许动画。",
   },
 ];
 
@@ -101,13 +132,13 @@ export function SettingsDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="overflow-hidden p-0 sm:max-w-[980px]">
+      <DialogContent
+        aria-describedby={undefined}
+        className="overflow-hidden p-0 sm:max-w-[980px]"
+      >
         <div className="flex h-[min(780px,calc(100dvh-2rem))] min-h-0 flex-col">
           <DialogHeader className="shrink-0 border-b border-border/60 px-6 pt-5 pb-4">
             <DialogTitle className="font-display text-xl tracking-[-0.015em]">设置</DialogTitle>
-            <DialogDescription>
-              抓取和网络配置只影响 Vaultra，不会改动影片文件。
-            </DialogDescription>
           </DialogHeader>
 
           <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
@@ -389,6 +420,50 @@ export function SettingsDialog({
                   </div>
                 </section>
               </div>
+
+              <section className="surface-control flex flex-col gap-3 rounded-xl p-4 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex min-w-0 flex-col gap-1">
+                  <Label
+                    className="text-sm font-semibold"
+                    htmlFor="motion-mode"
+                  >
+                    动画效果
+                  </Label>
+                  <p
+                    className="text-xs leading-relaxed text-muted-foreground"
+                    id="motion-mode-hint"
+                  >
+                    {MOTION_OPTIONS.find((option) => option.value === draft.motionMode)
+                      ?.hint ?? MOTION_OPTIONS[0].hint}
+                  </p>
+                </div>
+                <Select
+                  value={draft.motionMode}
+                  onValueChange={(value) =>
+                    setDraft((current) => ({
+                      ...current,
+                      motionMode: value as MotionMode,
+                    }))
+                  }
+                >
+                  <SelectTrigger
+                    aria-describedby="motion-mode-hint"
+                    className="w-full shrink-0 sm:w-36"
+                    id="motion-mode"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent align="end" position="popper">
+                    <SelectGroup>
+                      {MOTION_OPTIONS.map((option) => (
+                        <SelectItem key={option.value} value={option.value}>
+                          {option.label}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              </section>
             </div>
           </div>
 
@@ -411,6 +486,7 @@ export function SettingsDialog({
                     draft.timeoutSecs,
                     settings.scrape_timeout_secs,
                   ),
+                  motion_mode: draft.motionMode,
                 });
                 onOpenChange(false);
               }}

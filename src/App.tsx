@@ -29,6 +29,7 @@ import { useCoverLayout } from "@/hooks/use-cover-layout";
 import { useDragDrop } from "@/hooks/use-drag-drop";
 import { useElementHeight } from "@/hooks/use-element-height";
 import { useLibraries } from "@/hooks/use-libraries";
+import { useMotionMode } from "@/hooks/use-motion-mode";
 import { useMovies } from "@/hooks/use-movies";
 import { useScanProgress } from "@/hooks/use-scan-progress";
 import { useScrapeVerification } from "@/hooks/use-scrape-verification";
@@ -88,6 +89,7 @@ function App() {
     update: updateSetting,
     reload: reloadSettings,
   } = useUiSettings();
+  useMotionMode(settings.motion_mode);
   const { progress, setProgress, clear: clearProgress } = useScanProgress();
   const {
     progress: scrapeProgress,
@@ -878,7 +880,7 @@ function App() {
     ],
   );
 
-  const saveScrapeSettings = useCallback(
+  const saveSettings = useCallback(
     (values: Partial<UiSettings>) => {
       Object.entries(values).forEach(([key, value]) => {
         if (value !== undefined) {
@@ -1300,7 +1302,7 @@ function App() {
           settings={settings}
           onOpenChange={setSettingsOpen}
           onOpenLogFolder={openLogFolder}
-          onSave={saveScrapeSettings}
+          onSave={saveSettings}
           onVerify={verifyJavLibrary}
           onRequestReset={() => {
             setSettingsOpen(false);

@@ -1888,14 +1888,15 @@ pub fn run() {
                         if let Ok(conn) = store::open_app() {
                             match store::get_ui_settings(&conn) {
                                 Ok(settings) => logger::info(&format!(
-                                    "scrape settings source={} javbus={} javlibrary={} proxy={} cache_days={} delay_ms={} timeout_s={}",
+                                    "scrape settings source={} javbus={} javlibrary={} proxy={} cache_days={} delay_ms={} timeout_s={} motion={}",
                                     settings.scrape_source,
                                     settings.scrape_base_javbus,
                                     settings.scrape_base_javlibrary,
                                     masked_proxy(&settings.scrape_proxy),
                                     settings.scrape_cache_days,
                                     settings.scrape_delay_ms,
-                                    settings.scrape_timeout_secs
+                                    settings.scrape_timeout_secs,
+                                    settings.motion_mode
                                 )),
                                 Err(error) => logger::warn(&format!("settings unreadable: {error}")),
                             }

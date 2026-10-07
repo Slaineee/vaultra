@@ -364,6 +364,7 @@ pub struct UiSettings {
     pub cover_columns_landscape: i64,
     pub view_mode: String,
     pub sort_key: String,
+    pub motion_mode: String,
     pub scrape_source: String,
     pub scrape_base_javbus: String,
     pub scrape_base_javlibrary: String,
@@ -1203,10 +1204,11 @@ fn set_movie_actors(
     Ok(())
 }
 
-const ENUM_SETTING_VALUES: [(&str, &[&str]); 4] = [
+const ENUM_SETTING_VALUES: [(&str, &[&str]); 5] = [
     ("cover_mode", &["portrait", "landscape"]),
     ("view_mode", &["grid", "list"]),
     ("sort_key", &["added", "code", "title"]),
+    ("motion_mode", &["system", "full", "reduced"]),
     ("scrape_source", &["javbus", "javlibrary"]),
 ];
 
@@ -1330,6 +1332,9 @@ pub fn get_ui_settings(conn: &Connection) -> std::result::Result<UiSettings, Str
         ),
         view_mode: lookup("view_mode").unwrap_or_else(|| "grid".to_string()),
         sort_key: lookup("sort_key").unwrap_or_else(|| "added".to_string()),
+        motion_mode: lookup("motion_mode")
+            .filter(|value| matches!(value.as_str(), "system" | "full" | "reduced"))
+            .unwrap_or_else(|| "system".to_string()),
         scrape_source: lookup("scrape_source").unwrap_or_else(|| "javbus".to_string()),
         scrape_base_javbus: text("scrape_base_javbus", "https://www.javbus.com"),
         scrape_base_javlibrary: text("scrape_base_javlibrary", "https://www.javlibrary.com"),
@@ -2578,6 +2583,22 @@ mod tests {
         assert_eq!(defaults.cover_columns_landscape, 3);
         assert_eq!(defaults.view_mode, "grid");
         assert_eq!(defaults.sort_key, "added");
+        assert_eq!(defaults.motion_mode, "system");
+
+        set_ui_setting(&conn, "motion_mode", "full").unwrap();
+        assert_eq!(get_ui_settings(&conn).unwrap().motion_mode, "full");
+        set_ui_setting(&conn, "motion_mode", "reduced").unwrap();
+        assert_eq!(get_ui_settings(&conn).unwrap().motion_mode, "reduced");
+        assert!(set_ui_setting(&conn, "motion_mode", "always").is_err());
+
+        // A hand-edited invalid value must never leak into the UI.
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('motion_mode', 'always')
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [],
+        )
+        .unwrap();
+        assert_eq!(get_ui_settings(&conn).unwrap().motion_mode, "system");
 
         set_ui_setting(&conn, "cover_mode", "landscape").unwrap();
         set_ui_setting(&conn, "cover_columns_landscape", "3").unwrap();

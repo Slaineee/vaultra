@@ -9,6 +9,7 @@ const DEFAULT_SETTINGS: UiSettings = {
   cover_columns_landscape: 3,
   view_mode: "grid",
   sort_key: "added",
+  motion_mode: "system",
   scrape_source: "javbus",
   scrape_base_javbus: "https://www.javbus.com",
   scrape_base_javlibrary: "https://www.javlibrary.com",

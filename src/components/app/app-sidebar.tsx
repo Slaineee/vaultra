@@ -246,9 +246,11 @@ export function AppSidebar({
         }, 0);
       };
 
-      const reducedMotion = window.matchMedia(
-        "(prefers-reduced-motion: reduce)",
-      ).matches;
+      const motionMode = document.documentElement.dataset.motion;
+      const reducedMotion =
+        motionMode === "reduced" ||
+        (motionMode !== "full" &&
+          window.matchMedia("(prefers-reduced-motion: reduce)").matches);
 
       if (reducedMotion || typeof element.animate !== "function") {
         commitDrop();

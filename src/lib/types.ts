@@ -87,6 +87,7 @@ export type CoverKind = "portrait" | "landscape";
 export type CoverMode = CoverKind;
 export type ViewMode = "grid" | "list";
 export type SortKey = "added" | "code" | "title";
+export type MotionMode = "system" | "full" | "reduced";
 
 export type UiSettings = {
   cover_mode: CoverMode;
@@ -94,6 +95,7 @@ export type UiSettings = {
   cover_columns_landscape: number;
   view_mode: ViewMode;
   sort_key: SortKey;
+  motion_mode: MotionMode;
   scrape_source: ScrapeSource;
   scrape_base_javbus: string;
   scrape_base_javlibrary: string;

@@ -31,6 +31,7 @@
 - 双封面数据模型：`movies.cover_portrait` / `movies.cover_landscape`（v1 的 `cover` 已迁移到横版槽位并删除该列），封面只保留单一原图文件。
 - 影片库作用域：`files.library_id` 让切换影片库真正过滤封面墙与统计，库列表显示每个库的影片数。
 - UI 偏好持久化：新增 `settings` 表，保存 `cover_mode`、`cover_columns_portrait`、`cover_columns_landscape`、`view_mode`、`sort_key`。
+- **应用内动效设置（2026-10-08）**：新增持久化设置 `motion_mode`，三档为 `system`（默认，跟随 Windows 的 `prefers-reduced-motion`）、`full`（始终播放完整过渡）和 `reduced`（始终主动减少过渡）。`UiSettings`、设置弹框、demo 模式与根节点 `data-motion` 已贯通；`始终开启` 是有意覆盖系统动画偏好的用户选择，默认档仍保持无障碍预期。
 - **封面墙列数模型（2026-09-21，v0.6.6）**：封面墙的尺寸控件从四档像素预设改为“每行几列”。卡片宽度由滚动容器扣除两侧 24px gutter 后反推：`floor((contentWidth - (n-1)*16) / n)`，网格模板使用固定像素并填满整行；竖版列数目标范围 2-10、横版同样持久化 2-10，实际范围由 `MIN_CARD` / `MAX_CARD` 随窗口宽度收敛。滑块拖动只改本地预览，`onValueCommit` 才写设置，滑块读数只显示列数。旧键 `cover_size_portrait` / `cover_size_landscape` 读取时映射为新列数，保留不删以便回滚；新键为 `cover_columns_portrait` / `cover_columns_landscape`。
 - **虚拟行高必须随卡片宽度重测**：窗口宽高变化但列数不变时，`cardWidth` 和 `rowHeight` 仍会变化。`virtualizer.measure()` 的依赖必须同时包含 `effectiveColumns` 和 `rowHeight`；只依赖列数会让旧行偏移继续生效，卡片在 resize 后重叠，直到再次拖动列数滑块才恢复。
 - **窗口不透明（2026-10-04 起）**：早期曾用 `transparent: true` + `enable_window_backdrop()` 申请 Windows 11 Mica，该方案已彻底删除（见「第二十轮」）。现在窗口关闭 `transparent` 并保留不透明 `backgroundColor`，自绘标题栏，外壳全部是不透明表面。

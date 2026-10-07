@@ -4,6 +4,7 @@ import type {
   MovieDetail,
   MovieFile,
   MovieSummary,
+  MotionMode,
   ScrapeBatchStats,
   ScrapeOutcome,
   ScanProgress,
@@ -128,6 +129,7 @@ const DEFAULT_SETTINGS: UiSettings = {
   cover_columns_landscape: 3,
   view_mode: "grid",
   sort_key: "added",
+  motion_mode: "system",
   scrape_source: "javbus",
   scrape_base_javbus: "https://www.javbus.com",
   scrape_base_javlibrary: "https://www.javlibrary.com",
@@ -144,7 +146,18 @@ const SETTINGS_KEY = "vaultra.demo.settings";
 function readSettings(): UiSettings {
   try {
     const raw = window.localStorage.getItem(SETTINGS_KEY);
-    return raw ? { ...DEFAULT_SETTINGS, ...JSON.parse(raw) } : DEFAULT_SETTINGS;
+    if (!raw) {
+      return DEFAULT_SETTINGS;
+    }
+    const stored = JSON.parse(raw) as Partial<UiSettings>;
+    return {
+      ...DEFAULT_SETTINGS,
+      ...stored,
+      motion_mode:
+        stored.motion_mode === "full" || stored.motion_mode === "reduced"
+          ? stored.motion_mode
+          : "system",
+    };
   } catch {
     return DEFAULT_SETTINGS;
   }
@@ -356,6 +369,17 @@ export async function invokeMock<T>(command: string, args: MockArgs): Promise<T>
       case "set_ui_setting": {
         const key = args?.key as keyof UiSettings;
         const raw = args?.value as string;
+        if (key === "motion_mode") {
+          if (!["system", "full", "reduced"].includes(raw)) {
+            throw new Error("动效设置无效");
+          }
+          settings = {
+            ...settings,
+            motion_mode: raw as MotionMode,
+          };
+          writeSettings(settings);
+          return null;
+        }
         if (
           key === "cover_columns_portrait" ||
           key === "cover_columns_landscape"
