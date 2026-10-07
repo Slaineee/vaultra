@@ -665,46 +665,66 @@ pub fn delete_library(conn: &Connection, id: i64) -> std::result::Result<Deleted
     let transaction = conn
         .unchecked_transaction()
         .map_err(|error| error.to_string())?;
-    let movie_ids: Vec<i64> = transaction
-        .prepare("SELECT DISTINCT movie_id FROM files WHERE library_id = ?1")
+    let files_deleted: usize = transaction
+        .query_row(
+            "SELECT COUNT(*) FROM files WHERE library_id = ?1",
+            [id],
+            |row| row.get::<_, i64>(0),
+        )
         .map_err(|error| error.to_string())?
-        .query_map([id], |row| row.get(0))
-        .map_err(|error| error.to_string())?
-        .collect::<Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        .try_into()
+        .map_err(|_| "文件数量超出支持范围".to_string())?;
 
-    let files_deleted = transaction
-        .execute("DELETE FROM files WHERE library_id = ?1", [id])
-        .map_err(|error| error.to_string())?;
-    let mut movies_deleted = 0usize;
-    let mut cover_paths = Vec::new();
-
-    for movie_id in movie_ids {
-        let remaining: i64 = transaction
-            .query_row(
-                "SELECT COUNT(*) FROM files WHERE movie_id = ?1",
-                [movie_id],
-                |row| row.get(0),
+    let cover_paths = {
+        let mut statement = transaction
+            .prepare(
+                "SELECT m.cover_portrait, m.cover_landscape
+                   FROM movies m
+                  WHERE EXISTS (
+                            SELECT 1 FROM files owned
+                             WHERE owned.movie_id = m.id
+                               AND owned.library_id = ?1)
+                    AND NOT EXISTS (
+                            SELECT 1 FROM files other
+                             WHERE other.movie_id = m.id
+                               AND (other.library_id IS NULL OR other.library_id <> ?1))",
             )
             .map_err(|error| error.to_string())?;
-        if remaining > 0 {
-            continue;
-        }
-
-        if let Ok(movie) = get_movie(&transaction, movie_id) {
-            cover_paths.extend(
-                [movie.cover_portrait, movie.cover_landscape]
-                    .into_iter()
-                    .flatten(),
-            );
-        }
-        if delete_movie(&transaction, movie_id)
+        let rows = statement
+            .query_map([id], |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                ))
+            })
+            .map_err(|error| error.to_string())?;
+        rows.collect::<Result<Vec<_>>>()
             .map_err(|error| error.to_string())?
-            .is_some()
-        {
-            movies_deleted += 1;
-        }
-    }
+            .into_iter()
+            .flat_map(|(portrait, landscape)| [portrait, landscape])
+            .flatten()
+            .collect::<Vec<_>>()
+    };
+
+    // Delete movies owned only by this library first. Their remaining files,
+    // tags and cast rows are removed by the existing foreign-key cascades.
+    let movies_deleted = transaction
+        .execute(
+            "DELETE FROM movies
+              WHERE id IN (SELECT movie_id FROM files WHERE library_id = ?1)
+                AND NOT EXISTS (
+                        SELECT 1 FROM files other
+                         WHERE other.movie_id = movies.id
+                           AND (other.library_id IS NULL OR other.library_id <> ?1))",
+            [id],
+        )
+        .map_err(|error| error.to_string())?;
+
+    // Shared movies survive above, so remove the rows that belonged to this
+    // library only after the exclusive movies were handled.
+    transaction
+        .execute("DELETE FROM files WHERE library_id = ?1", [id])
+        .map_err(|error| error.to_string())?;
 
     let removed = transaction
         .execute("DELETE FROM libraries WHERE id = ?1", [id])

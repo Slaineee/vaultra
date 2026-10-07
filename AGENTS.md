@@ -153,11 +153,15 @@ line in `MEMORY.md`.
   is its own module (radio to activate it, its own domain field, its own hint) so
   the two sites can diverge later; proxy, cache/delay/timeout and the log folder
   live below them. The scrape menu offers only the two scrape actions.
-- The JavLibrary module also carries the browser-check entry: a `验证` button and
-  a credential line (`未验证` / `已验证 · MM-DD HH:mm`). When a scrape fails
-  because the source demands a browser check, the failure toast must offer that
-  window (action `去验证`) instead of only printing the error - a blocked request
-  is not the user's mistake and cannot be retried into working.
+- The JavLibrary module also carries the browser-check entry: a credential line
+  (`未验证` / `已验证 · MM-DD HH:mm`) and a state-aware action button (`验证` when
+  unverified, `重置并验证` when verified). The verified action must reset the
+  scrape state before opening the browser check. When a scrape fails because the
+  source demands a browser check, the failure toast must offer that window
+  (action `去验证`) instead of only printing the error - a blocked request is
+  not the user's mistake and cannot be retried into working. That toast action
+  follows the same state rule: an unverified state opens verification directly,
+  while a verified state resets first and then opens verification.
 - When one code matches several works (JavBus reuses codes), the scrape stops and
   opens a candidate `Dialog`; never auto-pick the first hit.
 - Right-clicking a cover or a list row opens the movie context menu: 播放 /

@@ -23,6 +23,7 @@ type MovieDetailSheetProps = {
   detail: MovieDetail | null;
   files: MovieFile[];
   loading: boolean;
+  coverRevision: string | number;
   /** Open directly in edit mode (context menu → 修改信息). */
   startEditing: boolean;
   onOpenChange: (open: boolean) => void;
@@ -90,6 +91,7 @@ export function MovieDetailSheet({
   detail,
   files,
   loading,
+  coverRevision,
   startEditing,
   onOpenChange,
   onPlay,
@@ -146,6 +148,7 @@ export function MovieDetailSheet({
                   code={detail.code}
                   kind="portrait"
                   path={detail.cover_portrait}
+                  revision={coverRevision}
                   onClear={() => onClearCover("portrait")}
                   onUpload={() => onUploadCover("portrait")}
                 />
@@ -154,6 +157,7 @@ export function MovieDetailSheet({
                   code={detail.code}
                   kind="landscape"
                   path={detail.cover_landscape}
+                  revision={coverRevision}
                   onClear={() => onClearCover("landscape")}
                   onUpload={() => onUploadCover("landscape")}
                 />

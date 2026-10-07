@@ -32,6 +32,7 @@ type CoverCardProps = {
   selectionMode: boolean;
   checked: boolean;
   actions: MovieActions;
+  coverRevision: string | number;
   onToggleSelect: (movie: MovieSummary) => void;
 };
 
@@ -42,6 +43,7 @@ export function CoverCard({
   selectionMode,
   checked,
   actions,
+  coverRevision,
   onToggleSelect,
 }: CoverCardProps) {
   const [overlayVisible, setOverlayVisible] = useState(false);
@@ -87,6 +89,7 @@ export function CoverCard({
           className="transition-transform duration-300 ease-out group-hover/card:scale-[1.025]"
           path={cover}
           code={movie.code}
+          revision={coverRevision}
         />
 
         <button

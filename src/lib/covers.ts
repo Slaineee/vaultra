@@ -67,10 +67,19 @@ export function thumbPathFor(coverPath: string): string {
   return `${directory}\\thumbs\\${stem}.jpg`;
 }
 
-/** Demo covers use data URIs; everything else goes through the asset protocol. */
-export function imageSrc(path: string): string {
+/**
+ * Demo covers use data URIs; everything else goes through the asset protocol.
+ * A revision is appended to local asset URLs after a cover is replaced so the
+ * webview reloads an image whose on-disk path did not change.
+ */
+export function imageSrc(path: string, revision?: string | number): string {
   if (path.startsWith("data:") || path.startsWith("http")) {
     return path;
   }
-  return convertFileSrc(path);
+  const assetUrl = convertFileSrc(path);
+  if (revision === undefined || revision === "") {
+    return assetUrl;
+  }
+  const separator = assetUrl.includes("?") ? "&" : "?";
+  return `${assetUrl}${separator}v=${encodeURIComponent(String(revision))}`;
 }

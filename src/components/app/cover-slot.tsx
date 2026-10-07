@@ -10,6 +10,7 @@ type CoverSlotProps = {
   path: string | null;
   code: string;
   busy: boolean;
+  revision?: string | number;
   onUpload: () => void;
   onClear: () => void;
 };
@@ -19,6 +20,7 @@ export function CoverSlot({
   path,
   code,
   busy,
+  revision,
   onUpload,
   onClear,
 }: CoverSlotProps) {
@@ -38,7 +40,12 @@ export function CoverSlot({
       >
         {path ? (
           <div className="h-full w-full">
-            <CoverImage path={path} code={code} className="object-contain" />
+            <CoverImage
+              path={path}
+              code={code}
+              className="object-contain"
+              revision={revision}
+            />
           </div>
         ) : (
           <div className="flex flex-col items-center gap-1 text-muted-foreground">

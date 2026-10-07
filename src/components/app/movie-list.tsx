@@ -42,6 +42,7 @@ type MovieListProps = {
   actions: MovieActions;
   selectionMode: boolean;
   selectedIds: Set<number>;
+  coverRevision: string | number;
   onToggleSelect: (movie: MovieSummary) => void;
 };
 
@@ -103,6 +104,7 @@ export function MovieList({
   actions,
   selectionMode,
   selectedIds,
+  coverRevision,
   onToggleSelect,
 }: MovieListProps) {
   const spec = COVER_MODES[mode];
@@ -190,6 +192,7 @@ export function MovieList({
                     className="transition-transform duration-300 ease-out group-hover/row:scale-[1.04]"
                     path={coverPathFor(movie, mode)}
                     code={movie.code}
+                    revision={coverRevision}
                   />
                 </span>
                 <span className="min-w-0">

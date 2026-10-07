@@ -19,6 +19,7 @@ type CoverWallProps = {
   actions: MovieActions;
   selectionMode: boolean;
   selectedIds: Set<number>;
+  coverRevision: string | number;
   onToggleSelect: (movie: MovieSummary) => void;
 };
 
@@ -32,6 +33,7 @@ export function CoverWall({
   actions,
   selectionMode,
   selectedIds,
+  coverRevision,
   onToggleSelect,
 }: CoverWallProps) {
   const [width, setWidth] = useState(0);
@@ -105,6 +107,7 @@ export function CoverWall({
                     key={movie.id}
                     actions={actions}
                     checked={selectedIds.has(movie.id)}
+                    coverRevision={coverRevision}
                     mode={mode}
                     movie={movie}
                     selectionMode={selectionMode}

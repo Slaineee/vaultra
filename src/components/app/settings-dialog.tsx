@@ -235,7 +235,7 @@ export function SettingsDialog({
                                   onVerify();
                                 }}
                               >
-                                验证
+                                {verified ? "重置并验证" : "验证"}
                               </Button>
                             </div>
                           ) : (
@@ -362,6 +362,7 @@ export function SettingsDialog({
                       {verified ? "当前已保存验证凭证" : "当前没有保存的验证凭证"}
                     </span>
                     <Button
+                      disabled={busy}
                       size="xs"
                       type="button"
                       variant="outline"
