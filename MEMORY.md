@@ -613,3 +613,16 @@ PowerShell/.NET 自动使用系统代理，所以命令行能抓到 javbus，而
 - `store.rs` 的 schema 基线重置为 v1：不再保留 v2–v6 的迁移链与 v1 迁移测试。测试期的旧库
   不受支持，`migrate()` 遇到非 0/非当前基线版本时直接报错并要求删除 `vaultra.db`、
   `vaultra.db-wal`、`vaultra.db-shm`；未来每次真实结构变更再从 v1 向上增加显式迁移。
+
+## 扫描去 ffprobe（2026-10-11）
+
+- 扫描不再读取或保存任何视频技术信息：`media.rs` 只保留封面尺寸校验，`ScannedFile` 去掉
+  `size`/`modified`，`files`/`unmatched_files` 不再有
+  `size`/`mtime`/`codec`/`width`/`height`/`bitrate`/`duration` 列（schema 基线提升到 v2，
+  v1 旧库直接拒绝并要求删除 `vaultra.db`）。扫描因此比"没装 ffprobe"的旧版本还少一次
+  `fs::metadata`，也彻底没有黑窗与外部二进制依赖。
+- 详情页文件行只显示路径、播放操作与「主文件」标记；`MovieFile.size/width/height/duration`
+  与 `formatFileSize` / `formatResolution` 一并删除。
+- 卷根目录（`E:\` 等）扫描时跳过 `System Volume Information` 与 `$RECYCLE.BIN`（仅限卷根
+  直接子目录、大小写不敏感、普通深层目录的同名文件夹照常扫描），主动跳过不计入
+  `skipped_entries`，也不把扫描标记为不完整。

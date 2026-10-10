@@ -329,8 +329,6 @@ struct LibraryDeleteSummary {
 
 // Only the commands the webview actually calls are registered: any other
 // handler is reachable from the renderer and adds attack surface for nothing.
-// `scan_directory` and `probe_media_file` in particular returned file-system
-// information for an arbitrary path.
 #[tauri::command]
 fn add_library(name: String, path: String) -> Result<i64, String> {
     let name = name.trim();
@@ -397,9 +395,9 @@ async fn validate_library_folder(path: String) -> Result<String, String> {
         .map_err(|error| format!("检查文件夹任务异常结束：{error}"))?
 }
 
-/// Scanning walks the folder tree, spawns ffprobe for changed files and writes
-/// to SQLite, so it runs on the blocking pool: as a synchronous command it would
-/// freeze the window for the whole walk.
+/// Scanning only walks the folder tree, parses codes from file names and writes
+/// to SQLite, so it runs on the blocking pool: as a synchronous command the walk
+/// would still freeze the window.
 fn should_prune_missing_files(complete: bool, seen: &HashSet<String>) -> bool {
     complete && !seen.is_empty()
 }
@@ -448,18 +446,17 @@ fn scan_library_blocking(app: &tauri::AppHandle, library_id: i64) -> Result<Scan
             message: "正在导入".to_string(),
         },
     );
-    let stats =
-        store::import_scan_with_progress(&conn, library_id, &files, true, |current, total| {
-            let _ = app.emit(
-                "scan-progress",
-                ScanProgress {
-                    phase: "importing".to_string(),
-                    current,
-                    total,
-                    message: "正在导入".to_string(),
-                },
-            );
-        })?;
+    let stats = store::import_scan_with_progress(&conn, library_id, &files, |current, total| {
+        let _ = app.emit(
+            "scan-progress",
+            ScanProgress {
+                phase: "importing".to_string(),
+                current,
+                total,
+                message: "正在导入".to_string(),
+            },
+        );
+    })?;
 
     for reason in &report.skipped_reasons {
         logger::warn(&format!(
@@ -569,7 +566,7 @@ fn add_video_files_blocking(
         .iter()
         .map(|path| scanner::scan_file(path))
         .collect::<Result<Vec<_>, _>>()?;
-    let stats = store::import_scan(&conn, library_id, &files, true)?;
+    let stats = store::import_scan(&conn, library_id, &files)?;
     logger::info(&format!(
         "add_video_files done matched={} unmatched={} files_inserted={}",
         stats.matched, stats.unmatched, stats.files_inserted

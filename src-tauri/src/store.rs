@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use crate::media;
 use crate::scanner::ScannedFile;
 
 const SCHEMA: &str = r#"
@@ -90,13 +89,6 @@ CREATE TABLE IF NOT EXISTS files (
     movie_id INTEGER NOT NULL,
     library_id INTEGER,
     path TEXT NOT NULL UNIQUE,
-    size INTEGER,
-    mtime TEXT,
-    codec TEXT,
-    width INTEGER,
-    height INTEGER,
-    bitrate INTEGER,
-    duration INTEGER,
     is_primary INTEGER NOT NULL DEFAULT 0,
     FOREIGN KEY (movie_id) REFERENCES movies(id) ON DELETE CASCADE
 );
@@ -106,8 +98,6 @@ CREATE TABLE IF NOT EXISTS unmatched_files (
     library_id INTEGER NOT NULL,
     path TEXT NOT NULL UNIQUE,
     file_name TEXT NOT NULL,
-    size INTEGER,
-    mtime TEXT,
     reason TEXT NOT NULL DEFAULT 'no_code',
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (library_id) REFERENCES libraries(id) ON DELETE CASCADE
@@ -158,7 +148,11 @@ CREATE INDEX IF NOT EXISTS idx_unmatched_files_library_id ON unmatched_files(lib
 /// This is a rebuilt baseline: databases created before it are intentionally
 /// not migrated. Advance this number only when a real migration is added on
 /// top of the baseline.
-const SCHEMA_VERSION: i64 = 1;
+///
+/// v2 drops every video technical column (`files.size/mtime/codec/width/
+/// height/bitrate/duration` and the matching `unmatched_files` columns): the
+/// scanner no longer probes media, so those values are never written.
+const SCHEMA_VERSION: i64 = 2;
 
 /// SQLite caps how many variables a single statement may carry; the selection
 /// query batches well below that limit.
@@ -278,10 +272,6 @@ pub struct MovieSummary {
 pub struct MovieFile {
     pub id: i64,
     pub path: String,
-    pub size: Option<i64>,
-    pub width: Option<i64>,
-    pub height: Option<i64>,
-    pub duration: Option<i64>,
     pub is_primary: bool,
 }
 
@@ -661,16 +651,14 @@ pub fn import_scan(
     conn: &Connection,
     library_id: i64,
     files: &[ScannedFile],
-    probe_media: bool,
 ) -> std::result::Result<ImportStats, String> {
-    import_scan_with_progress(conn, library_id, files, probe_media, |_, _| {})
+    import_scan_with_progress(conn, library_id, files, |_, _| {})
 }
 
 pub fn import_scan_with_progress<F>(
     conn: &Connection,
     library_id: i64,
     files: &[ScannedFile],
-    probe_media: bool,
     mut on_progress: F,
 ) -> std::result::Result<ImportStats, String>
 where
@@ -689,12 +677,12 @@ where
         // A path that is already indexed keeps the movie it belongs to: an
         // edited code (or a parser change) must not create a second, file-less
         // movie while the existing one silently keeps the file.
-        let existing = existing_file(conn, &file.path)?;
+        let existing_movie_id = existing_movie_id(conn, &file.path)?;
 
         if let Some(code) = file.code.as_ref() {
             stats.matched += 1;
-            let (movie_id, created) = match existing.as_ref() {
-                Some(found) => (found.movie_id, false),
+            let (movie_id, created) = match existing_movie_id {
+                Some(movie_id) => (movie_id, false),
                 None => ensure_movie(conn, &code.code)?,
             };
             if created {
@@ -702,25 +690,13 @@ where
             }
             identified_movie_ids.insert(movie_id);
 
-            // Probing spawns ffprobe, so it runs before the transaction and only
-            // for a file that actually changed; an unchanged file keeps the
-            // media info that is already stored.
-            let unchanged = existing
-                .as_ref()
-                .is_some_and(|found| found.is_unchanged(file));
-            let media_info = if probe_media && !unchanged {
-                media::probe_file(&file.path).ok()
-            } else {
-                None
-            };
-
             // One transaction per file: the statements that belong together
             // commit together, and an import no longer performs a separate
             // fsync for each of them.
             let tx = conn
                 .unchecked_transaction()
                 .map_err(|error| error.to_string())?;
-            let inserted = insert_file(&tx, library_id, movie_id, file, media_info.as_ref())?;
+            let inserted = insert_file(&tx, library_id, movie_id, file)?;
             tx.commit().map_err(|error| error.to_string())?;
             if inserted {
                 stats.files_inserted += 1;
@@ -731,7 +707,7 @@ where
                 .unchecked_transaction()
                 .map_err(|error| error.to_string())?;
             // The name no longer yields a code, so the row stops being a match.
-            if existing.is_some() {
+            if existing_movie_id.is_some() {
                 tx.execute("DELETE FROM files WHERE path = ?1", [file.path.as_str()])
                     .map_err(|error| error.to_string())?;
             }
@@ -746,36 +722,12 @@ where
     Ok(stats)
 }
 
-/// The index row an already-imported path points at.
-struct IndexedFile {
-    movie_id: i64,
-    size: Option<i64>,
-    mtime: Option<String>,
-}
-
-impl IndexedFile {
-    /// Same size and timestamp: the file did not change, so probing it again
-    /// would spawn ffprobe for nothing.
-    fn is_unchanged(&self, file: &ScannedFile) -> bool {
-        self.size == Some(file.size as i64)
-            && self.mtime.as_deref() == file.modified.map(|value| value.to_string()).as_deref()
-    }
-}
-
-fn existing_file(
-    conn: &Connection,
-    path: &str,
-) -> std::result::Result<Option<IndexedFile>, String> {
+/// The movie an already-imported path points at, if the path is indexed.
+fn existing_movie_id(conn: &Connection, path: &str) -> std::result::Result<Option<i64>, String> {
     conn.query_row(
-        "SELECT movie_id, size, mtime FROM files WHERE path = ?1",
+        "SELECT movie_id FROM files WHERE path = ?1",
         [path],
-        |row| {
-            Ok(IndexedFile {
-                movie_id: row.get(0)?,
-                size: row.get(1)?,
-                mtime: row.get(2)?,
-            })
-        },
+        |row| row.get(0),
     )
     .optional()
     .map_err(|error| error.to_string())
@@ -922,7 +874,7 @@ pub fn get_movie_files(
 ) -> std::result::Result<Vec<MovieFile>, String> {
     let mut statement = conn
         .prepare(
-            "SELECT id, path, size, width, height, duration, is_primary
+            "SELECT id, path, is_primary
              FROM files
              WHERE movie_id = ?1 AND library_id = ?2
              ORDER BY is_primary DESC, path COLLATE NOCASE",
@@ -933,11 +885,7 @@ pub fn get_movie_files(
             Ok(MovieFile {
                 id: row.get(0)?,
                 path: row.get(1)?,
-                size: row.get(2)?,
-                width: row.get(3)?,
-                height: row.get(4)?,
-                duration: row.get(5)?,
-                is_primary: row.get::<_, i64>(6)? != 0,
+                is_primary: row.get::<_, i64>(2)? != 0,
             })
         })
         .map_err(|error| error.to_string())?
@@ -953,7 +901,7 @@ pub fn get_movie_file(
 ) -> std::result::Result<Option<MovieFile>, String> {
     let file = conn
         .query_row(
-            "SELECT id, path, size, width, height, duration, is_primary
+            "SELECT id, path, is_primary
              FROM files
              WHERE id = ?1 AND library_id = ?2",
             params![file_id, library_id],
@@ -961,11 +909,7 @@ pub fn get_movie_file(
                 Ok(MovieFile {
                     id: row.get(0)?,
                     path: row.get(1)?,
-                    size: row.get(2)?,
-                    width: row.get(3)?,
-                    height: row.get(4)?,
-                    duration: row.get(5)?,
-                    is_primary: row.get::<_, i64>(6)? != 0,
+                    is_primary: row.get::<_, i64>(2)? != 0,
                 })
             },
         )
@@ -2034,7 +1978,6 @@ fn insert_file(
     library_id: i64,
     movie_id: i64,
     file: &ScannedFile,
-    media_info: Option<&media::MediaInfo>,
 ) -> std::result::Result<bool, String> {
     let part = file.code.as_ref().and_then(|code| code.part);
     // Exactly one file per movie carries the primary flag: an explicit first
@@ -2053,49 +1996,14 @@ fn insert_file(
         )
         .map_err(|error| error.to_string())?;
     }
-    let duration = media_info
-        .and_then(|info| info.duration_secs)
-        .map(|value| value as i64);
-    let bitrate = media_info
-        .and_then(|info| info.bit_rate)
-        .map(|value| value as i64);
-
     let inserted = conn
         .execute(
-            "INSERT INTO files (
-                movie_id, library_id, path, size, mtime, codec, width, height,
-                bitrate, duration, is_primary
-             )
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+            "INSERT INTO files (movie_id, library_id, path, is_primary)
+             VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT(path) DO UPDATE SET
                 library_id = excluded.library_id,
-                size = excluded.size,
-                mtime = excluded.mtime,
-                codec = COALESCE(excluded.codec, files.codec),
-                width = COALESCE(excluded.width, files.width),
-                height = COALESCE(excluded.height, files.height),
-                bitrate = COALESCE(excluded.bitrate, files.bitrate),
-                duration = COALESCE(excluded.duration, files.duration),
                 is_primary = excluded.is_primary",
-            params![
-                movie_id,
-                library_id,
-                file.path,
-                file.size as i64,
-                file.modified.map(|value| value.to_string()),
-                // NULL (not an empty string) so a rescan that skipped the
-                // probe keeps the codec that is already stored.
-                media_info.and_then(|info| info.video_codec.as_deref()),
-                media_info
-                    .and_then(|info| info.width)
-                    .map(|value| value as i64),
-                media_info
-                    .and_then(|info| info.height)
-                    .map(|value| value as i64),
-                bitrate,
-                duration,
-                is_primary,
-            ],
+            params![movie_id, library_id, file.path, is_primary],
         )
         .map_err(|error| error.to_string())?;
     Ok(inserted > 0)
@@ -2107,19 +2015,11 @@ fn insert_unmatched_file(
     file: &ScannedFile,
 ) -> std::result::Result<(), String> {
     conn.execute(
-        "INSERT INTO unmatched_files (library_id, path, file_name, size, mtime)
-         VALUES (?1, ?2, ?3, ?4, ?5)
+        "INSERT INTO unmatched_files (library_id, path, file_name)
+         VALUES (?1, ?2, ?3)
          ON CONFLICT(path) DO UPDATE SET
-            file_name = excluded.file_name,
-            size = excluded.size,
-            mtime = excluded.mtime",
-        params![
-            library_id,
-            file.path,
-            file.file_name,
-            file.size as i64,
-            file.modified.map(|value| value.to_string()),
-        ],
+            file_name = excluded.file_name",
+        params![library_id, file.path, file.file_name],
     )
     .map_err(|error| error.to_string())?;
     Ok(())
@@ -2302,7 +2202,7 @@ mod tests {
                     report.skipped_entries
                 );
                 if let Some(library) = libraries.first() {
-                    match import_scan(&conn, library.id, &files, true) {
+                    match import_scan(&conn, library.id, &files) {
                         Ok(stats) => println!(
                             "import ok: matched={} unmatched={} movies_created={} files_inserted={} identified_movies={}",
                             stats.matched,
@@ -2457,8 +2357,6 @@ mod tests {
             ScannedFile {
                 path: r"E:\Movies\ABC-123.mp4".to_string(),
                 file_name: "ABC-123.mp4".to_string(),
-                size: 123,
-                modified: None,
                 code: Some(VideoCode {
                     code: "ABC-123".to_string(),
                     confidence: 0.85,
@@ -2468,13 +2366,11 @@ mod tests {
             ScannedFile {
                 path: r"E:\Movies\no_code.mp4".to_string(),
                 file_name: "no_code.mp4".to_string(),
-                size: 456,
-                modified: None,
                 code: None,
             },
         ];
 
-        let stats = import_scan(&conn, library_id, &files, false).unwrap();
+        let stats = import_scan(&conn, library_id, &files).unwrap();
         assert_eq!(stats.matched, 1);
         assert_eq!(stats.unmatched, 1);
         assert_eq!(stats.movies_created, 1);
@@ -2499,8 +2395,6 @@ mod tests {
             ScannedFile {
                 path: r"E:\Movies\ABC-123-CD1.mp4".to_string(),
                 file_name: "ABC-123-CD1.mp4".to_string(),
-                size: 1,
-                modified: None,
                 code: Some(VideoCode {
                     code: "ABC-123".to_string(),
                     confidence: 0.85,
@@ -2510,8 +2404,6 @@ mod tests {
             ScannedFile {
                 path: r"E:\Movies\ABC-123-CD2.mp4".to_string(),
                 file_name: "ABC-123-CD2.mp4".to_string(),
-                size: 1,
-                modified: None,
                 code: Some(VideoCode {
                     code: "ABC-123".to_string(),
                     confidence: 0.85,
@@ -2520,7 +2412,7 @@ mod tests {
             },
         ];
 
-        let stats = import_scan(&conn, library_id, &files, false).unwrap();
+        let stats = import_scan(&conn, library_id, &files).unwrap();
         assert_eq!(stats.matched, 2);
         assert_eq!(stats.unmatched, 0);
         assert_eq!(stats.movies_created, 1);
@@ -2543,8 +2435,6 @@ mod tests {
             ScannedFile {
                 path: r"E:\Movies\ABC-123.mp4".to_string(),
                 file_name: "ABC-123.mp4".to_string(),
-                size: 1,
-                modified: None,
                 code: Some(VideoCode {
                     code: "ABC-123".to_string(),
                     confidence: 0.85,
@@ -2554,14 +2444,12 @@ mod tests {
             ScannedFile {
                 path: r"E:\Movies\no_code.mp4".to_string(),
                 file_name: "no_code.mp4".to_string(),
-                size: 1,
-                modified: None,
                 code: None,
             },
         ];
 
         let mut events = Vec::new();
-        import_scan_with_progress(&conn, library_id, &files, false, |current, total| {
+        import_scan_with_progress(&conn, library_id, &files, |current, total| {
             events.push((current, total));
         })
         .unwrap();
@@ -2616,24 +2504,87 @@ mod tests {
     }
 
     #[test]
-    fn rejects_a_pre_baseline_database_without_touching_it() {
+    fn baseline_v2_drops_video_technical_columns() {
         let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 2);
+
+        let files = table_columns(&conn, "files");
+        for expected in ["id", "movie_id", "library_id", "path", "is_primary"] {
+            assert!(
+                files.iter().any(|column| column == expected),
+                "files missing column {expected}"
+            );
+        }
+        for removed in [
+            "size", "mtime", "codec", "width", "height", "bitrate", "duration",
+        ] {
+            assert!(
+                !files.iter().any(|column| column == removed),
+                "files kept video column {removed}"
+            );
+        }
+
+        let unmatched = table_columns(&conn, "unmatched_files");
+        for expected in [
+            "id",
+            "library_id",
+            "path",
+            "file_name",
+            "reason",
+            "created_at",
+        ] {
+            assert!(
+                unmatched.iter().any(|column| column == expected),
+                "unmatched_files missing column {expected}"
+            );
+        }
+        for removed in ["size", "mtime"] {
+            assert!(
+                !unmatched.iter().any(|column| column == removed),
+                "unmatched_files kept column {removed}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_a_v1_database_without_touching_it() {
+        let conn = Connection::open_in_memory().unwrap();
+        // The pre-rebuild v1 baseline stored video technical columns on `files`
+        // (it was written by the old media probe) and is not migrated.
         conn.execute_batch(
-            "CREATE TABLE movies (id INTEGER PRIMARY KEY, thumb_sprite TEXT);
-             PRAGMA user_version = 6;",
+            "CREATE TABLE files (
+                 id INTEGER PRIMARY KEY,
+                 path TEXT,
+                 size INTEGER,
+                 mtime TEXT,
+                 width INTEGER,
+                 height INTEGER
+             );
+             PRAGMA user_version = 1;",
         )
         .unwrap();
 
         let error = migrate(&conn).unwrap_err();
 
         assert!(
-            error.to_string().contains("v6"),
+            error.to_string().contains("v1"),
             "unexpected error: {error}"
         );
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 6, "rejected database must be left untouched");
+        assert_eq!(version, 1, "rejected database must be left untouched");
+        assert!(
+            table_columns(&conn, "files")
+                .iter()
+                .any(|column| column == "size"),
+            "the old files table must not be rebuilt"
+        );
         let settings_tables: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM sqlite_master
@@ -3007,8 +2958,6 @@ mod tests {
         let scanned = |name: &str, part: Option<u8>| ScannedFile {
             path: format!(r"E:\Movies\{name}"),
             file_name: name.to_string(),
-            size: 1,
-            modified: None,
             code: Some(VideoCode {
                 code: "ABC-123".to_string(),
                 confidence: 1.0,
@@ -3023,7 +2972,6 @@ mod tests {
             library_id,
             movie_id,
             &scanned("ABC-123-CD2.mp4", Some(2)),
-            None,
         )
         .unwrap();
         insert_file(
@@ -3031,7 +2979,6 @@ mod tests {
             library_id,
             movie_id,
             &scanned("ABC-123-CD1.mp4", Some(1)),
-            None,
         )
         .unwrap();
 
@@ -3050,7 +2997,6 @@ mod tests {
             library_id,
             movie_id,
             &scanned("ABC-123-CD2.mp4", Some(2)),
-            None,
         )
         .unwrap();
         let count: i64 = conn
@@ -3075,8 +3021,6 @@ mod tests {
         let scanned = |library: &str, part: Option<u8>| ScannedFile {
             path: format!(r"{library}\SHR-001-CD{}.mp4", part.unwrap_or(1)),
             file_name: format!("SHR-001-CD{}.mp4", part.unwrap_or(1)),
-            size: 1,
-            modified: None,
             code: Some(VideoCode {
                 code: "SHR-001".to_string(),
                 confidence: 1.0,
@@ -3084,15 +3028,8 @@ mod tests {
             }),
         };
 
-        insert_file(&conn, first, movie_id, &scanned(r"E:\First", Some(1)), None).unwrap();
-        insert_file(
-            &conn,
-            second,
-            movie_id,
-            &scanned(r"F:\Second", Some(1)),
-            None,
-        )
-        .unwrap();
+        insert_file(&conn, first, movie_id, &scanned(r"E:\First", Some(1))).unwrap();
+        insert_file(&conn, second, movie_id, &scanned(r"F:\Second", Some(1))).unwrap();
 
         let primaries: Vec<(i64, String)> = conn
             .prepare("SELECT library_id, path FROM files WHERE is_primary = 1 ORDER BY library_id")
@@ -3348,8 +3285,6 @@ mod tests {
         let scanned = |path: &str| ScannedFile {
             path: path.to_string(),
             file_name: "ABC-123.mp4".to_string(),
-            size: 1,
-            modified: None,
             code: Some(VideoCode {
                 code: "ABC-123".to_string(),
                 confidence: 1.0,
@@ -3357,13 +3292,7 @@ mod tests {
             }),
         };
 
-        let first = import_scan(
-            &conn,
-            library_id,
-            &[scanned(r"E:\Movies\ABC-123.mp4")],
-            false,
-        )
-        .unwrap();
+        let first = import_scan(&conn, library_id, &[scanned(r"E:\Movies\ABC-123.mp4")]).unwrap();
         assert_eq!(first.movies_created, 1);
 
         // The user fixes the code by hand, then the folder is scanned again.
@@ -3385,13 +3314,7 @@ mod tests {
         )
         .unwrap();
 
-        let second = import_scan(
-            &conn,
-            library_id,
-            &[scanned(r"E:\Movies\ABC-123.mp4")],
-            false,
-        )
-        .unwrap();
+        let second = import_scan(&conn, library_id, &[scanned(r"E:\Movies\ABC-123.mp4")]).unwrap();
         assert_eq!(second.movies_created, 0, "no file-less duplicate movie");
 
         let movies = list_movies(&conn, None, None).unwrap();
@@ -3419,8 +3342,8 @@ mod tests {
 
         let (movie_id, _) = ensure_movie(&conn, "ABC-123").unwrap();
         conn.execute(
-            "INSERT INTO files (movie_id, library_id, path, size) VALUES
-                (?1, ?2, ?3, 1), (?1, ?2, ?4, 1), (?1, ?2, ?5, 1)",
+            "INSERT INTO files (movie_id, library_id, path) VALUES
+                (?1, ?2, ?3), (?1, ?2, ?4), (?1, ?2, ?5)",
             params![movie_id, library_id, present_text, outside_text, gone_text],
         )
         .unwrap();

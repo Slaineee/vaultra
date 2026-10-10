@@ -52,10 +52,6 @@ export type MovieDetail = {
 export type MovieFile = {
   id: number;
   path: string;
-  size: number | null;
-  width: number | null;
-  height: number | null;
-  duration: number | null;
   is_primary: boolean;
 };
 

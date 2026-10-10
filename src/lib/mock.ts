@@ -190,10 +190,6 @@ function filesFor(movie: MovieSummary, libraryId: number): MovieFile[] {
   return Array.from({ length: movie.file_count }, (_, index) => ({
     id: movie.id * 10 + index,
     path: `${root}\\${movie.code}${index > 0 ? `-CD${index + 1}` : ""}.mp4`,
-    size: 1_200_000_000 + movie.id * 8_000_000 + index * 400_000_000,
-    width: index === 0 ? 1920 : 1280,
-    height: index === 0 ? 1080 : 720,
-    duration: movie.duration,
     is_primary: index === 0,
   }));
 }

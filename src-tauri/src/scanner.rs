@@ -1,11 +1,10 @@
 use regex::Regex;
 use serde::Serialize;
+use std::ffi::OsStr;
 use std::fmt;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
-use std::time::UNIX_EPOCH;
-use walkdir::WalkDir;
+use walkdir::{DirEntry, WalkDir};
 
 const MAX_SKIP_REASONS: usize = 20;
 
@@ -20,8 +19,6 @@ pub struct VideoCode {
 pub struct ScannedFile {
     pub path: String,
     pub file_name: String,
-    pub size: u64,
-    pub modified: Option<u64>,
     pub code: Option<VideoCode>,
 }
 
@@ -56,6 +53,45 @@ impl ScanReport {
 const VIDEO_EXTENSIONS: &[&str] = &[
     "mp4", "mkv", "avi", "wmv", "ts", "mov", "flv", "webm", "m2ts",
 ];
+
+/// Folders that only exist on a volume root, where Windows protects them from
+/// ordinary users. A drive-wide scan must not descend into them.
+const SYSTEM_VOLUME_DIRECTORIES: &[&str] = &["System Volume Information", "$RECYCLE.BIN"];
+
+/// True when the path is a volume root such as `E:\` or a UNC share root.
+///
+/// A root has a prefix plus the root separator and nothing else; `E:\Movies`
+/// carries a normal component, so it is not a root.
+fn is_volume_root(path: &Path) -> bool {
+    let mut components = path.components();
+    match components.next() {
+        Some(Component::Prefix(_)) => {
+            matches!(components.next(), Some(Component::RootDir)) && components.next().is_none()
+        }
+        Some(Component::RootDir) => components.next().is_none(),
+        _ => false,
+    }
+}
+
+/// True when the name matches one of the protected volume-root folders.
+/// Matching is case-insensitive because the file system is.
+fn is_system_volume_directory(name: &OsStr) -> bool {
+    name.to_str().is_some_and(|name| {
+        SYSTEM_VOLUME_DIRECTORIES
+            .iter()
+            .any(|candidate| candidate.eq_ignore_ascii_case(name))
+    })
+}
+
+/// True when a walk hit a protected system folder directly under a volume root.
+/// The check is limited to depth 1: a library folder deeper in the tree may
+/// legitimately be named `$RECYCLE.BIN` and must still be scanned.
+fn is_protected_volume_entry(entry: &DirEntry, root_is_volume: bool) -> bool {
+    root_is_volume
+        && entry.depth() == 1
+        && entry.file_type().is_dir()
+        && is_system_volume_directory(entry.file_name())
+}
 
 /// The special-prefix patterns, compiled once per process.
 ///
@@ -178,8 +214,9 @@ fn is_ignored_prefix(prefix: &str) -> bool {
 
 /// Walk a library directory and collect video files with recognised codes.
 ///
-/// This is the first half of the M1 local workflow. The second half (ffprobe,
-/// cover extraction, and persisted `movies`/`files` rows) is layered on top.
+/// The walk reads only paths and names: it opens no media and reads no file
+/// metadata, so scanning never touches a video's bytes. Persisting the result
+/// into `movies`/`files` rows is layered on top by the store.
 pub fn scan_directory(root: &str) -> Result<ScanReport, String> {
     let root_path = PathBuf::from(root);
     if !root_path.is_dir() {
@@ -187,7 +224,15 @@ pub fn scan_directory(root: &str) -> Result<ScanReport, String> {
     }
 
     let mut report = ScanReport::new();
-    for entry in WalkDir::new(&root_path).follow_links(false) {
+    // Scanning a whole drive would otherwise hit the two protected system
+    // folders and report a permission error for each. Pruning them from the
+    // walk keeps the result complete and never asks for access.
+    let root_is_volume = is_volume_root(&root_path);
+    let walker = WalkDir::new(&root_path)
+        .follow_links(false)
+        .into_iter()
+        .filter_entry(|entry| !is_protected_volume_entry(entry, root_is_volume));
+    for entry in walker {
         let entry = match entry {
             Ok(entry) => entry,
             Err(error) => {
@@ -206,13 +251,7 @@ pub fn scan_directory(root: &str) -> Result<ScanReport, String> {
             continue;
         }
 
-        // A single unreadable entry (a permission error, a link that broke, a
-        // race with the user deleting the file) must not abort the whole scan,
-        // but it does make the result unsafe for missing-file pruning.
-        match scan_file_entry(entry.path()) {
-            Ok(file) => report.files.push(file),
-            Err(error) => report.record_skip(entry.path(), error),
-        }
+        report.files.push(scan_file_entry(entry.path()));
     }
 
     report.files.sort_by(|left, right| {
@@ -229,11 +268,10 @@ pub fn scan_file(path: &str) -> Result<ScannedFile, String> {
         return Err(format!("视频文件不存在：{path}"));
     }
 
-    scan_file_entry(&file_path)
+    Ok(scan_file_entry(&file_path))
 }
 
-fn scan_file_entry(path: &Path) -> Result<ScannedFile, String> {
-    let metadata = fs::metadata(path).map_err(|error| format!("无法读取文件信息：{error}"))?;
+fn scan_file_entry(path: &Path) -> ScannedFile {
     let file_name = path
         .file_name()
         .unwrap_or_default()
@@ -241,22 +279,17 @@ fn scan_file_entry(path: &Path) -> Result<ScannedFile, String> {
         .into_owned();
     let code = parse_video_code(&file_name);
 
-    Ok(ScannedFile {
+    ScannedFile {
         path: path.to_string_lossy().into_owned(),
         file_name,
-        size: metadata.len(),
-        modified: metadata
-            .modified()
-            .ok()
-            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-            .map(|duration| duration.as_secs()),
         code,
-    })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     fn code(input: &str) -> Option<String> {
         parse_video_code(input).map(|parsed| parsed.code)
@@ -398,18 +431,54 @@ mod tests {
     }
 
     #[test]
-    fn records_metadata_errors_as_an_incomplete_scan() {
-        let missing =
-            std::env::temp_dir().join(format!("vaultra_scan_metadata_{}.mp4", std::process::id()));
-        let _ = fs::remove_file(&missing);
-        let error = scan_file_entry(&missing).unwrap_err();
+    fn recognises_volume_roots() {
+        assert!(is_volume_root(Path::new(r"E:\")));
+        assert!(!is_volume_root(Path::new(r"E:\Movies")));
+        assert!(!is_volume_root(Path::new(r"E:\Movies\Nested")));
+    }
 
+    #[test]
+    fn matches_system_volume_directories_case_insensitively() {
+        assert!(is_system_volume_directory(OsStr::new(
+            "System Volume Information"
+        )));
+        assert!(is_system_volume_directory(OsStr::new(
+            "system volume information"
+        )));
+        assert!(is_system_volume_directory(OsStr::new("$RECYCLE.BIN")));
+        assert!(is_system_volume_directory(OsStr::new("$recycle.bin")));
+        assert!(!is_system_volume_directory(OsStr::new("Movies")));
+    }
+
+    #[test]
+    fn keeps_system_directory_names_inside_a_library() {
+        let root = std::env::temp_dir().join(format!("vaultra_scan_system_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let recycle = root.join("$RECYCLE.BIN");
+        fs::create_dir_all(&recycle).unwrap();
+        fs::write(recycle.join("ABC-123.mp4"), b"video").unwrap();
+        let system = root.join("System Volume Information");
+        fs::create_dir_all(&system).unwrap();
+        fs::write(system.join("ABC-124.mp4"), b"video").unwrap();
+
+        // The same names are protected only directly under a volume root; a
+        // library folder deeper in the tree must still be scanned.
+        let result = scan_directory(root.to_str().unwrap()).unwrap();
+        assert!(result.complete);
+        assert_eq!(result.files.len(), 2);
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn records_traversal_errors_as_an_incomplete_scan() {
+        let missing = Path::new(r"E:\Movies\locked.mp4");
         let mut report = ScanReport::new();
-        report.record_skip(&missing, error);
+        report.record_skip(missing, "拒绝访问");
 
         assert!(!report.complete);
         assert_eq!(report.skipped_entries, 1);
         assert_eq!(report.skipped_reasons.len(), 1);
-        assert!(report.skipped_reasons[0].contains("无法读取文件信息"));
+        assert!(report.skipped_reasons[0].contains("拒绝访问"));
     }
 }

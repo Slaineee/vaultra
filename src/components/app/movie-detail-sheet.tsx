@@ -14,7 +14,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { CoverSlot } from "@/components/app/cover-slot";
-import { formatDate, formatDuration, formatFileSize, formatResolution } from "@/lib/format";
+import { formatDate, formatDuration } from "@/lib/format";
 import type { CoverKind, MovieDetail, MovieFile, MovieMetaInput } from "@/lib/types";
 
 type MovieDetailSheetProps = {
@@ -429,11 +429,11 @@ export function MovieDetailSheet({
                           <span className="block truncate font-mono text-[11px] text-muted-foreground">
                             {file.path}
                           </span>
-                          <span className="mt-1 block text-[11px] text-muted-foreground">
-                            {file.is_primary ? "主文件 · " : ""}
-                            {formatResolution(file.width, file.height) ?? "分辨率未知"} ·{" "}
-                            {formatFileSize(file.size)}
-                          </span>
+                          {file.is_primary ? (
+                            <span className="mt-1 block text-[11px] text-muted-foreground">
+                              主文件
+                            </span>
+                          ) : null}
                         </span>
                       </Button>
                     </li>

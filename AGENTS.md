@@ -11,7 +11,7 @@ backend is Rust.
 - `src-tauri/src/lib.rs` — Tauri command registration.
 - `src-tauri/src/scanner.rs` — directory scanning and video-code parsing.
 - `src-tauri/src/store.rs` — SQLite schema, migrations, and data access.
-- `src-tauri/src/media.rs` — `ffprobe` probing and parsing.
+- `src-tauri/src/media.rs` — cover image size validation.
 - `src-tauri/src/player.rs` — system-player launching (it writes no state).
 - `src-tauri/src/*.rs` — Rust unit tests live alongside their modules.
 
