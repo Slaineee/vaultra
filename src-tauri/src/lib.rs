@@ -587,9 +587,9 @@ fn list_movies(
 }
 
 #[tauri::command]
-fn get_movie_files(movie_id: i64) -> Result<Vec<store::MovieFile>, String> {
+fn get_movie_files(movie_id: i64, library_id: i64) -> Result<Vec<store::MovieFile>, String> {
     let conn = store::open_app()?;
-    store::get_movie_files(&conn, movie_id)
+    store::get_movie_files(&conn, movie_id, library_id)
 }
 
 #[tauri::command]
@@ -599,15 +599,25 @@ fn get_movie(movie_id: i64) -> Result<store::MovieDetail, String> {
 }
 
 #[tauri::command]
-fn open_movie(app: tauri::AppHandle, movie_id: i64) -> Result<String, String> {
-    player::open_movie(&app, movie_id)
+fn open_movie(app: tauri::AppHandle, movie_id: i64, library_id: i64) -> Result<String, String> {
+    player::open_movie(&app, movie_id, library_id)
+}
+
+/// Open one library-scoped file. The frontend sends an id, never a path.
+#[tauri::command]
+fn open_movie_file(app: tauri::AppHandle, file_id: i64, library_id: i64) -> Result<String, String> {
+    player::open_movie_file(&app, file_id, library_id)
 }
 
 /// Reveal the movie's primary file in the system file browser.
 #[tauri::command]
-fn open_movie_location(app: tauri::AppHandle, movie_id: i64) -> Result<String, String> {
+fn open_movie_location(
+    app: tauri::AppHandle,
+    movie_id: i64,
+    library_id: i64,
+) -> Result<String, String> {
     let conn = store::open_app()?;
-    let files = store::get_movie_files(&conn, movie_id)?;
+    let files = store::get_movie_files(&conn, movie_id, library_id)?;
     let file = files
         .iter()
         .find(|file| file.is_primary)
@@ -625,7 +635,9 @@ fn open_movie_location(app: tauri::AppHandle, movie_id: i64) -> Result<String, S
     app.opener()
         .reveal_item_in_dir(&file.path)
         .map_err(|error| format!("无法打开文件位置：{error}"))?;
-    logger::info(&format!("movie location opened id={movie_id}"));
+    logger::info(&format!(
+        "movie location opened id={movie_id} library={library_id}"
+    ));
     Ok(file.path.clone())
 }
 
@@ -676,39 +688,29 @@ fn open_cover_file(app: tauri::AppHandle, movie_id: i64, kind: String) -> Result
 /// Remove movies from the library: database rows, scraped metadata and the
 /// cover images in `data/covers`. Video files are never touched.
 #[tauri::command]
-async fn delete_movies(movie_ids: Vec<i64>) -> Result<usize, String> {
-    tauri::async_runtime::spawn_blocking(move || delete_movies_blocking(&movie_ids))
+async fn delete_movies(movie_ids: Vec<i64>, library_id: i64) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || delete_movies_blocking(&movie_ids, library_id))
         .await
         .map_err(|error| format!("删除影片任务异常结束：{error}"))?
 }
 
-fn delete_movies_blocking(movie_ids: &[i64]) -> Result<usize, String> {
+fn delete_movies_blocking(movie_ids: &[i64], library_id: i64) -> Result<usize, String> {
     let conn = store::open_app()?;
     let mut deleted = 0usize;
     let mut failures: Vec<String> = Vec::new();
 
     for movie_id in movie_ids {
-        let Ok(movie) = store::get_movie(&conn, *movie_id) else {
-            continue;
-        };
-
-        // The row goes first and the cover files only after it is gone: an error
-        // while deleting can therefore never leave a live movie pointing at
-        // images that were already removed from the disk.
-        match store::delete_movie(&conn, *movie_id) {
-            Ok(Some(code)) => {
+        match store::delete_movie(&conn, *movie_id, library_id) {
+            Ok(Some(removed)) => {
+                let code = removed.code;
                 let mut covers_removed = 0usize;
-                for cover in [
-                    movie.cover_portrait.as_deref(),
-                    movie.cover_landscape.as_deref(),
-                ]
-                .into_iter()
-                .flatten()
-                {
-                    covers_removed += remove_cover_files(cover);
+                for cover in removed.cover_paths {
+                    covers_removed += remove_cover_files(&cover);
                 }
                 logger::info(&format!(
-                    "movie deleted id={movie_id} code={code} covers_removed={covers_removed}"
+                    "movie removed from library id={movie_id} code={code} library={library_id} \
+                     files={} movie_deleted={} covers_removed={covers_removed}",
+                    removed.files_deleted, removed.movie_deleted
                 ));
                 deleted += 1;
             }
@@ -1997,6 +1999,7 @@ pub fn run() {
             get_movie_files,
             get_movie,
             open_movie,
+            open_movie_file,
             open_movie_location,
             open_cover_file,
             delete_movies,

@@ -77,8 +77,8 @@ export const api = {
   listMovies: (libraryId: number | null, search?: string) =>
     call<MovieSummary[]>("list_movies", { libraryId, search: search ?? null }),
   getMovie: (movieId: number) => call<MovieDetail>("get_movie", { movieId }),
-  getMovieFiles: (movieId: number) =>
-    call<MovieFile[]>("get_movie_files", { movieId }),
+  getMovieFiles: (movieId: number, libraryId: number) =>
+    call<MovieFile[]>("get_movie_files", { movieId, libraryId }),
   updateMovieMeta: (input: MovieMetaInput) =>
     call<void>("update_movie_meta", {
       movieId: input.movie_id,
@@ -95,12 +95,16 @@ export const api = {
       actors: input.actors,
     }),
 
-  openMovie: (movieId: number) => call<string>("open_movie", { movieId }),
-  openMovieLocation: (movieId: number) =>
-    call<string>("open_movie_location", { movieId }),
+  openMovie: (movieId: number, libraryId: number) =>
+    call<string>("open_movie", { movieId, libraryId }),
+  openMovieFile: (fileId: number, libraryId: number) =>
+    call<string>("open_movie_file", { fileId, libraryId }),
+  openMovieLocation: (movieId: number, libraryId: number) =>
+    call<string>("open_movie_location", { movieId, libraryId }),
   openCoverFile: (movieId: number, kind: CoverKind) =>
     call<string>("open_cover_file", { movieId, kind }),
-  deleteMovies: (movieIds: number[]) => call<number>("delete_movies", { movieIds }),
+  deleteMovies: (movieIds: number[], libraryId: number) =>
+    call<number>("delete_movies", { movieIds, libraryId }),
 
   scanLibrary: (libraryId: number) =>
     call<ScanOutcome>("scan_library", { libraryId }),

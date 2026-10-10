@@ -244,6 +244,18 @@ pub struct DeletedLibrary {
     pub cover_paths: Vec<String>,
 }
 
+/// Result of removing one movie from one library.
+///
+/// Shared movie metadata and covers survive until the last library reference is
+/// removed, so the command layer only deletes cover files when `movie_deleted`
+/// is true.
+pub struct DeletedMovie {
+    pub code: String,
+    pub files_deleted: usize,
+    pub movie_deleted: bool,
+    pub cover_paths: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MovieSummary {
     pub id: i64,
@@ -856,7 +868,10 @@ fn query_movies(
                     m.cover_portrait, m.cover_landscape,
                     m.created_at, s.name, st.name, m.maker,
                     m.scraped_at, m.scrape_error,
-                    (SELECT COUNT(*) FROM files f WHERE f.movie_id = m.id),
+                    (SELECT COUNT(*)
+                       FROM files f
+                      WHERE f.movie_id = m.id
+                        AND (?1 IS NULL OR f.library_id = ?1)),
                     (SELECT GROUP_CONCAT(a.name, ', ')
                        FROM movie_actors ma
                        JOIN actors a ON a.id = ma.actor_id
@@ -903,17 +918,18 @@ fn map_movie_summary(row: &rusqlite::Row<'_>) -> Result<MovieSummary> {
 pub fn get_movie_files(
     conn: &Connection,
     movie_id: i64,
+    library_id: i64,
 ) -> std::result::Result<Vec<MovieFile>, String> {
     let mut statement = conn
         .prepare(
             "SELECT id, path, size, width, height, duration, is_primary
              FROM files
-             WHERE movie_id = ?1
+             WHERE movie_id = ?1 AND library_id = ?2
              ORDER BY is_primary DESC, path COLLATE NOCASE",
         )
         .map_err(|error| error.to_string())?;
     let files = statement
-        .query_map([movie_id], |row| {
+        .query_map(params![movie_id, library_id], |row| {
             Ok(MovieFile {
                 id: row.get(0)?,
                 path: row.get(1)?,
@@ -928,6 +944,34 @@ pub fn get_movie_files(
         .collect::<Result<Vec<_>>>()
         .map_err(|error| error.to_string())?;
     Ok(files)
+}
+
+pub fn get_movie_file(
+    conn: &Connection,
+    file_id: i64,
+    library_id: i64,
+) -> std::result::Result<Option<MovieFile>, String> {
+    let file = conn
+        .query_row(
+            "SELECT id, path, size, width, height, duration, is_primary
+             FROM files
+             WHERE id = ?1 AND library_id = ?2",
+            params![file_id, library_id],
+            |row| {
+                Ok(MovieFile {
+                    id: row.get(0)?,
+                    path: row.get(1)?,
+                    size: row.get(2)?,
+                    width: row.get(3)?,
+                    height: row.get(4)?,
+                    duration: row.get(5)?,
+                    is_primary: row.get::<_, i64>(6)? != 0,
+                })
+            },
+        )
+        .optional()
+        .map_err(|error| error.to_string())?;
+    Ok(file)
 }
 
 pub fn get_movie(conn: &Connection, movie_id: i64) -> std::result::Result<MovieDetail, String> {
@@ -1576,26 +1620,77 @@ pub fn list_scrape_targets_by_ids(
     Ok(targets)
 }
 
-/// Remove one movie and every row derived from it (tags, cast, files, covers).
+/// Remove one movie from one library.
 ///
-/// Video files are never touched: `files` only records where they live. The
-/// caller deletes the cover images, which are app data.
+/// Files are library-scoped while movie metadata is shared by code. The movie
+/// row, its tags/cast and its cover files are removed only after the last file
+/// reference disappears; video files are never touched.
 pub fn delete_movie(
     conn: &Connection,
     movie_id: i64,
-) -> std::result::Result<Option<String>, String> {
-    let code: Option<String> = conn
-        .query_row("SELECT code FROM movies WHERE id = ?1", [movie_id], |row| {
-            row.get(0)
-        })
+    library_id: i64,
+) -> std::result::Result<Option<DeletedMovie>, String> {
+    let movie = conn
+        .query_row(
+            "SELECT code, cover_portrait, cover_landscape
+               FROM movies
+              WHERE id = ?1",
+            [movie_id],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            },
+        )
         .optional()
         .map_err(|error| error.to_string())?;
-    let Some(code) = code else {
+    let Some((code, cover_portrait, cover_landscape)) = movie else {
         return Ok(None);
     };
-    conn.execute("DELETE FROM movies WHERE id = ?1", [movie_id])
+
+    let transaction = conn
+        .unchecked_transaction()
         .map_err(|error| error.to_string())?;
-    Ok(Some(code))
+    let files_deleted = transaction
+        .execute(
+            "DELETE FROM files WHERE movie_id = ?1 AND library_id = ?2",
+            params![movie_id, library_id],
+        )
+        .map_err(|error| error.to_string())?;
+    if files_deleted == 0 {
+        return Ok(None);
+    }
+
+    let remaining: i64 = transaction
+        .query_row(
+            "SELECT COUNT(*) FROM files WHERE movie_id = ?1",
+            [movie_id],
+            |row| row.get(0),
+        )
+        .map_err(|error| error.to_string())?;
+    let movie_deleted = remaining == 0;
+    if movie_deleted {
+        transaction
+            .execute("DELETE FROM movies WHERE id = ?1", [movie_id])
+            .map_err(|error| error.to_string())?;
+    }
+    transaction.commit().map_err(|error| error.to_string())?;
+
+    Ok(Some(DeletedMovie {
+        code,
+        files_deleted,
+        movie_deleted,
+        cover_paths: if movie_deleted {
+            [cover_portrait, cover_landscape]
+                .into_iter()
+                .flatten()
+                .collect()
+        } else {
+            Vec::new()
+        },
+    }))
 }
 
 fn fill_text_column(
@@ -1917,13 +2012,17 @@ fn ensure_movie(conn: &Connection, code: &str) -> std::result::Result<(i64, bool
 fn has_primary_file(
     conn: &Connection,
     movie_id: i64,
+    library_id: i64,
     path: &str,
 ) -> std::result::Result<bool, String> {
     let count: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM files
-              WHERE movie_id = ?1 AND path <> ?2 AND is_primary = 1",
-            params![movie_id, path],
+              WHERE movie_id = ?1
+                AND library_id = ?2
+                AND path <> ?3
+                AND is_primary = 1",
+            params![movie_id, library_id, path],
             |row| row.get(0),
         )
         .map_err(|error| error.to_string())?;
@@ -1942,13 +2041,15 @@ fn insert_file(
     // part always takes it over, a file with no part marker only claims it when
     // nobody has it yet. Before the part marker was parsed case-insensitively,
     // "abc-123-cd1.mp4" and "abc-123-cd2.mp4" were both stored as primary.
-    let takes_primary =
-        part == Some(1) || (part.is_none() && !has_primary_file(conn, movie_id, &file.path)?);
+    let takes_primary = part == Some(1)
+        || (part.is_none() && !has_primary_file(conn, movie_id, library_id, &file.path)?);
     let is_primary = if takes_primary { 1 } else { 0 };
     if is_primary == 1 {
         conn.execute(
-            "UPDATE files SET is_primary = 0 WHERE movie_id = ?1 AND path <> ?2",
-            params![movie_id, file.path],
+            "UPDATE files
+                SET is_primary = 0
+              WHERE movie_id = ?1 AND library_id = ?2 AND path <> ?3",
+            params![movie_id, library_id, file.path],
         )
         .map_err(|error| error.to_string())?;
     }
@@ -2812,6 +2913,7 @@ mod tests {
     fn deletes_a_movie_with_its_scraped_relations() {
         let conn = Connection::open_in_memory().unwrap();
         migrate(&conn).unwrap();
+        let library_id = add_library(&conn, "Main", r"E:\Movies").unwrap();
         let (movie_id, _) = ensure_movie(&conn, "ABC-123").unwrap();
         set_movie_cover(
             &conn,
@@ -2836,9 +2938,17 @@ mod tests {
             Some("演员甲"),
         )
         .unwrap();
+        conn.execute(
+            "INSERT INTO files (movie_id, library_id, path)
+             VALUES (?1, ?2, 'E:\\Movies\\ABC-123.mp4')",
+            params![movie_id, library_id],
+        )
+        .unwrap();
 
-        let deleted = delete_movie(&conn, movie_id).unwrap();
-        assert_eq!(deleted.as_deref(), Some("ABC-123"));
+        let deleted = delete_movie(&conn, movie_id, library_id).unwrap().unwrap();
+        assert_eq!(deleted.code, "ABC-123");
+        assert_eq!(deleted.files_deleted, 1);
+        assert!(deleted.movie_deleted);
         assert!(list_movies(&conn, None, None).unwrap().is_empty());
         let tags: i64 = conn
             .query_row("SELECT COUNT(*) FROM movie_tags", [], |row| row.get(0))
@@ -2849,7 +2959,40 @@ mod tests {
             .unwrap();
         assert_eq!(cast, 0, "cast rows of the deleted movie are gone");
         // Deleting an unknown movie reports nothing instead of failing.
-        assert!(delete_movie(&conn, movie_id).unwrap().is_none());
+        assert!(delete_movie(&conn, movie_id, library_id).unwrap().is_none());
+    }
+
+    #[test]
+    fn scopes_files_and_file_counts_to_the_current_library() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        let first = add_library(&conn, "First", r"E:\First").unwrap();
+        let second = add_library(&conn, "Second", r"F:\Second").unwrap();
+        let (movie_id, _) = ensure_movie(&conn, "SHR-001").unwrap();
+        conn.execute(
+            "INSERT INTO files (movie_id, library_id, path, is_primary) VALUES
+                (?1, ?2, 'E:\\First\\SHR-001.mp4', 1),
+                (?1, ?3, 'F:\\Second\\SHR-001.mp4', 1)",
+            params![movie_id, first, second],
+        )
+        .unwrap();
+
+        let first_files = get_movie_files(&conn, movie_id, first).unwrap();
+        assert_eq!(first_files.len(), 1);
+        assert_eq!(first_files[0].path, r"E:\First\SHR-001.mp4");
+        let second_files = get_movie_files(&conn, movie_id, second).unwrap();
+        assert_eq!(second_files.len(), 1);
+        assert_eq!(second_files[0].path, r"F:\Second\SHR-001.mp4");
+
+        assert_eq!(
+            list_movies(&conn, Some(first), None).unwrap()[0].file_count,
+            1
+        );
+        assert_eq!(
+            list_movies(&conn, Some(second), None).unwrap()[0].file_count,
+            1
+        );
+        assert_eq!(list_movies(&conn, None, None).unwrap()[0].file_count, 2);
     }
 
     #[test]
@@ -2918,6 +3061,98 @@ mod tests {
             )
             .unwrap();
         assert_eq!(count, 1);
+    }
+
+    #[test]
+    fn keeps_primary_files_independent_between_libraries() {
+        use crate::scanner::VideoCode;
+
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        let first = add_library(&conn, "First", r"E:\First").unwrap();
+        let second = add_library(&conn, "Second", r"F:\Second").unwrap();
+        let (movie_id, _) = ensure_movie(&conn, "SHR-001").unwrap();
+        let scanned = |library: &str, part: Option<u8>| ScannedFile {
+            path: format!(r"{library}\SHR-001-CD{}.mp4", part.unwrap_or(1)),
+            file_name: format!("SHR-001-CD{}.mp4", part.unwrap_or(1)),
+            size: 1,
+            modified: None,
+            code: Some(VideoCode {
+                code: "SHR-001".to_string(),
+                confidence: 1.0,
+                part,
+            }),
+        };
+
+        insert_file(&conn, first, movie_id, &scanned(r"E:\First", Some(1)), None).unwrap();
+        insert_file(
+            &conn,
+            second,
+            movie_id,
+            &scanned(r"F:\Second", Some(1)),
+            None,
+        )
+        .unwrap();
+
+        let primaries: Vec<(i64, String)> = conn
+            .prepare("SELECT library_id, path FROM files WHERE is_primary = 1 ORDER BY library_id")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(primaries.len(), 2);
+        assert!(primaries
+            .iter()
+            .any(|(id, path)| { *id == first && path == r"E:\First\SHR-001-CD1.mp4" }));
+        assert!(primaries
+            .iter()
+            .any(|(id, path)| { *id == second && path == r"F:\Second\SHR-001-CD1.mp4" }));
+    }
+
+    #[test]
+    fn deleting_from_one_library_keeps_shared_movie_until_the_last_reference() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        let first = add_library(&conn, "First", r"E:\First").unwrap();
+        let second = add_library(&conn, "Second", r"F:\Second").unwrap();
+        let (movie_id, _) = ensure_movie(&conn, "SHR-001").unwrap();
+        set_movie_cover(
+            &conn,
+            movie_id,
+            CoverKind::Landscape,
+            Some("covers/shr-001_landscape.jpg"),
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO files (movie_id, library_id, path) VALUES
+                (?1, ?2, 'E:\\First\\SHR-001.mp4'),
+                (?1, ?3, 'F:\\Second\\SHR-001.mp4')",
+            params![movie_id, first, second],
+        )
+        .unwrap();
+
+        let removed_first = delete_movie(&conn, movie_id, first).unwrap().unwrap();
+        assert_eq!(removed_first.files_deleted, 1);
+        assert!(!removed_first.movie_deleted);
+        assert!(removed_first.cover_paths.is_empty());
+        assert!(get_movie(&conn, movie_id).is_ok());
+        assert!(list_movies(&conn, Some(first), None).unwrap().is_empty());
+        assert_eq!(list_movies(&conn, Some(second), None).unwrap().len(), 1);
+        let stored = get_movie(&conn, movie_id).unwrap();
+        assert_eq!(
+            stored.cover_landscape.as_deref(),
+            Some("covers/shr-001_landscape.jpg")
+        );
+
+        let removed_last = delete_movie(&conn, movie_id, second).unwrap().unwrap();
+        assert_eq!(removed_last.files_deleted, 1);
+        assert!(removed_last.movie_deleted);
+        assert_eq!(
+            removed_last.cover_paths,
+            vec!["covers/shr-001_landscape.jpg".to_string()]
+        );
+        assert!(get_movie(&conn, movie_id).is_err());
     }
 
     #[test]

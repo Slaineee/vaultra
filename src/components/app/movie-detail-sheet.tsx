@@ -29,6 +29,7 @@ type MovieDetailSheetProps = {
   onStartEditingConsumed: () => void;
   onOpenChange: (open: boolean) => void;
   onPlay: (detail: MovieDetail) => void;
+  onPlayFile: (file: MovieFile) => void;
   onSaveMeta: (input: Omit<MovieMetaInput, "movie_id">) => Promise<boolean>;
   onUploadCover: (kind: CoverKind) => void;
   onClearCover: (kind: CoverKind) => void;
@@ -97,6 +98,7 @@ export function MovieDetailSheet({
   onStartEditingConsumed,
   onOpenChange,
   onPlay,
+  onPlayFile,
   onSaveMeta,
   onUploadCover,
   onClearCover,
@@ -411,18 +413,29 @@ export function MovieDetailSheet({
                 </h3>
                 <ul className="flex flex-col gap-2">
                   {files.map((file) => (
-                    <li
-                      className="surface-control rounded-lg px-3 py-2.5"
-                      key={file.id}
-                    >
-                      <p className="truncate font-mono text-[11px] break-all text-muted-foreground">
-                        {file.path}
-                      </p>
-                      <p className="mt-1 text-[11px] text-muted-foreground">
-                        {file.is_primary ? "主文件 · " : ""}
-                        {formatResolution(file.width, file.height) ?? "分辨率未知"} ·{" "}
-                        {formatFileSize(file.size)}
-                      </p>
+                    <li key={file.id}>
+                      <Button
+                        aria-label={`播放 ${file.path}`}
+                        className="surface-control group h-auto w-full items-start justify-start gap-3 rounded-lg px-3 py-2.5 text-left whitespace-normal"
+                        disabled={busy}
+                        type="button"
+                        variant="ghost"
+                        onClick={() => onPlayFile(file)}
+                      >
+                        <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md bg-secondary text-muted-foreground transition-colors group-hover:text-primary group-focus-visible:text-primary">
+                          <Play className="size-3.5" aria-hidden />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate font-mono text-[11px] text-muted-foreground">
+                            {file.path}
+                          </span>
+                          <span className="mt-1 block text-[11px] text-muted-foreground">
+                            {file.is_primary ? "主文件 · " : ""}
+                            {formatResolution(file.width, file.height) ?? "分辨率未知"} ·{" "}
+                            {formatFileSize(file.size)}
+                          </span>
+                        </span>
+                      </Button>
                     </li>
                   ))}
                 </ul>

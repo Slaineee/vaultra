@@ -181,10 +181,15 @@ function scopedMovies(libraryId: number | null | undefined): MovieSummary[] {
   return libraryId === 1 ? movies.slice(0, half) : movies.slice(half);
 }
 
-function filesFor(movie: MovieSummary): MovieFile[] {
+function libraryRoot(libraryId: number): string {
+  return libraryId === 2 ? "G:\\影片归档" : "F:\\媒体\\影片";
+}
+
+function filesFor(movie: MovieSummary, libraryId: number): MovieFile[] {
+  const root = libraryRoot(libraryId);
   return Array.from({ length: movie.file_count }, (_, index) => ({
     id: movie.id * 10 + index,
-    path: `F:\\媒体\\影片\\${movie.code}${index > 0 ? `-CD${index + 1}` : ""}.mp4`,
+    path: `${root}\\${movie.code}${index > 0 ? `-CD${index + 1}` : ""}.mp4`,
     size: 1_200_000_000 + movie.id * 8_000_000 + index * 400_000_000,
     width: index === 0 ? 1920 : 1280,
     height: index === 0 ? 1080 : 720,
@@ -304,21 +309,41 @@ export async function invokeMock<T>(command: string, args: MockArgs): Promise<T>
       }
       case "get_movie_files": {
         const movie = movies.find((entry) => entry.id === args?.movieId);
-        return movie ? filesFor(movie) : [];
+        const libraryId = args?.libraryId as number;
+        return movie && scopedMovies(libraryId).some((entry) => entry.id === movie.id)
+          ? filesFor(movie, libraryId)
+          : [];
       }
       case "open_movie":
         return "已调用系统播放器（演示模式）";
+      case "open_movie_file": {
+        const libraryId = args?.libraryId as number;
+        const fileId = args?.fileId as number;
+        const file = scopedMovies(libraryId)
+          .flatMap((movie) => filesFor(movie, libraryId))
+          .find((entry) => entry.id === fileId);
+        if (!file) {
+          throw new Error("当前影片库中找不到该文件");
+        }
+        return `已调用系统播放器（演示模式）：${file.path}`;
+      }
       case "open_movie_location": {
         const movie = movies.find((entry) => entry.id === args?.movieId);
-        return `F:\\媒体\\影片\\${movie?.code ?? "unknown"}.mp4`;
+        const libraryId = args?.libraryId as number;
+        return `${libraryRoot(libraryId)}\\${movie?.code ?? "unknown"}.mp4`;
       }
       case "open_cover_file":
         return "演示模式不会调用系统图片查看器";
       case "delete_movies": {
         const ids = (args?.movieIds as number[]) ?? [];
-        const before = movies.length;
-        movies = movies.filter((movie) => !ids.includes(movie.id));
-        return before - movies.length;
+        const libraryId = args?.libraryId as number;
+        if (!libraryId) {
+          throw new Error("请先选择影片库");
+        }
+        const scopedIds = new Set(scopedMovies(libraryId).map((movie) => movie.id));
+        const removedIds = new Set(ids.filter((id) => scopedIds.has(id)));
+        movies = movies.filter((movie) => !removedIds.has(movie.id));
+        return removedIds.size;
       }
       case "scan_library":
         return scanOutcome(12);

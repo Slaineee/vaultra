@@ -102,6 +102,8 @@ function App() {
   const windowShownRef = useRef(false);
   const librarySelectionRequestRef = useRef(0);
   const scanRunRef = useRef(0);
+  /** Bumped whenever an in-flight detail load has to be ignored. */
+  const detailRequestRef = useRef(0);
   const [query, setQuery] = useState("");
 
   // The search box stays responsive while the query itself is debounced: the
@@ -120,6 +122,7 @@ function App() {
   const [group, setGroup] = useState<GroupFilter>({ kind: "all", value: null });
   const [selectedMovieId, setSelectedMovieId] = useState<number | null>(null);
   const [detail, setDetail] = useState<MovieDetail | null>(null);
+  const [detailLibraryId, setDetailLibraryId] = useState<number | null>(null);
   const [files, setFiles] = useState<MovieFile[]>([]);
   const [detailLoading, setDetailLoading] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
@@ -180,7 +183,10 @@ function App() {
     setGroup({ kind: "all", value: null });
     setSelectedMovieId(null);
     setDetail(null);
+    setDetailLibraryId(null);
     setFiles([]);
+    setDetailLoading(false);
+    detailRequestRef.current += 1;
     setSelectionMode(false);
     setSelectedIds(new Set());
     scrollRef.current?.scrollTo({ top: 0 });
@@ -339,10 +345,12 @@ function App() {
     [getCachedMovies, preloadMovies, selectedId, setSelectedId],
   );
 
-  /** Bumped whenever an in-flight detail load has to be ignored. */
-  const detailRequestRef = useRef(0);
-
   const loadDetail = useCallback(async (movieId: number) => {
+    const libraryId = selectedId;
+    if (libraryId === null) {
+      toast.error("请先选择影片库。");
+      return;
+    }
     // Only the newest request may write state: opening movie B right after A
     // used to let A's slower answer overwrite B and show the wrong movie.
     const request = detailRequestRef.current + 1;
@@ -351,12 +359,13 @@ function App() {
     try {
       const [movie, movieFiles] = await Promise.all([
         api.getMovie(movieId),
-        api.getMovieFiles(movieId),
+        api.getMovieFiles(movieId, libraryId),
       ]);
       if (detailRequestRef.current !== request) {
         return;
       }
       setDetail(movie);
+      setDetailLibraryId(libraryId);
       setFiles(movieFiles);
     } catch (error) {
       if (detailRequestRef.current !== request) {
@@ -364,13 +373,14 @@ function App() {
       }
       toast.error(`读取影片详情失败：${error}`);
       setDetail(null);
+      setDetailLibraryId(null);
       setFiles([]);
     } finally {
       if (detailRequestRef.current === request) {
         setDetailLoading(false);
       }
     }
-  }, []);
+  }, [selectedId]);
 
   const openMovie = useCallback(
     (movie: MovieSummary) => {
@@ -383,14 +393,36 @@ function App() {
 
   const playMovie = useCallback(
     async (movieId: number) => {
+      const libraryId = selectedId;
+      if (libraryId === null) {
+        toast.error("请先选择影片库。");
+        return;
+      }
       try {
-        const message = await api.openMovie(movieId);
+        const message = await api.openMovie(movieId, libraryId);
         toast.success(message);
       } catch (error) {
         toast.error(`打开影片失败：${error}`);
       }
     },
-    [],
+    [selectedId],
+  );
+
+  const playMovieFile = useCallback(
+    async (fileId: number) => {
+      const libraryId = selectedId;
+      if (libraryId === null) {
+        toast.error("请先选择影片库。");
+        return;
+      }
+      try {
+        const path = await api.openMovieFile(fileId, libraryId);
+        toast.success(`已播放：${path}`);
+      } catch (error) {
+        toast.error(`打开文件失败：${error}`);
+      }
+    },
+    [selectedId],
   );
 
   const openLogFolder = useCallback(() => {
@@ -899,13 +931,18 @@ function App() {
   }, []);
 
   const revealLocation = useCallback(async (movie: MovieSummary) => {
+    const libraryId = selectedId;
+    if (libraryId === null) {
+      toast.error("请先选择影片库。");
+      return;
+    }
     try {
-      const path = await api.openMovieLocation(movie.id);
+      const path = await api.openMovieLocation(movie.id, libraryId);
       toast.success(`已在文件管理器中定位：${path}`);
     } catch (error) {
       toast.error(`打开位置失败：${error}`);
     }
-  }, []);
+  }, [selectedId]);
 
   const openCover = useCallback(async (movie: MovieSummary, kind: CoverKind) => {
     try {
@@ -1010,15 +1047,21 @@ function App() {
     if (!deleteTargets || deleteTargets.length === 0) {
       return;
     }
+    const libraryId = selectedId;
+    if (libraryId === null) {
+      toast.error("请先选择影片库。");
+      return;
+    }
     const removedIds = new Set(deleteTargets.map((movie) => movie.id));
     setBusyAction("delete");
     try {
-      const deleted = await api.deleteMovies([...removedIds]);
+      const deleted = await api.deleteMovies([...removedIds], libraryId);
       if (selectedMovieId !== null && removedIds.has(selectedMovieId)) {
         // Drop a detail answer that is still in flight for the deleted movie.
         detailRequestRef.current += 1;
         setSelectedMovieId(null);
         setDetail(null);
+        setDetailLibraryId(null);
         setFiles([]);
       }
       setSelectedIds((previous) => new Set([...previous].filter((id) => !removedIds.has(id))));
@@ -1031,7 +1074,7 @@ function App() {
       await Promise.all([refreshMovies(), refreshLibraries()]);
       setBusyAction(null);
     }
-  }, [deleteTargets, refreshLibraries, refreshMovies, selectedMovieId]);
+  }, [deleteTargets, refreshLibraries, refreshMovies, selectedId, selectedMovieId]);
 
   // Esc leaves batch-select mode, matching the toolbar toggle.
   useEffect(() => {
@@ -1094,7 +1137,11 @@ function App() {
   // only hand the sheet a detail that matches the current selection. Otherwise
   // the stale panel stays on screen and its buttons act on the wrong movie.
   const visibleDetail =
-    selectedMovieId !== null && detail?.id === selectedMovieId ? detail : null;
+    selectedMovieId !== null &&
+    detail?.id === selectedMovieId &&
+    detailLibraryId === selectedId
+      ? detail
+      : null;
 
   return (
     <TooltipProvider>
@@ -1258,6 +1305,7 @@ function App() {
             }
           }}
           onPlay={(movie) => void playMovie(movie.id)}
+          onPlayFile={(file) => void playMovieFile(file.id)}
           onScrape={(movie, force) => void scrapeOne(movie.id, movie.code, force)}
           onSaveMeta={saveMeta}
           startEditing={editIntent}
