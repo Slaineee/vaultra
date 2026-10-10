@@ -116,6 +116,7 @@ function App() {
     loading: moviesLoading,
     error: moviesError,
     refresh: refreshMovies,
+    invalidateAll: invalidateMovieCache,
     preload: preloadMovies,
     getCached: getCachedMovies,
   } = useMovies(selectedId, debouncedQuery);
@@ -592,6 +593,7 @@ function App() {
       setBusyAction("meta");
       try {
         await api.updateMovieMeta({ ...input, movie_id: detail.id });
+        invalidateMovieCache();
         toast.success("影片信息已保存。");
         await Promise.all([refreshMovies(), loadDetail(detail.id)]);
         return true;
@@ -602,7 +604,7 @@ function App() {
         setBusyAction(null);
       }
     },
-    [detail, loadDetail, refreshMovies],
+    [detail, invalidateMovieCache, loadDetail, refreshMovies],
   );
 
   const uploadCover = useCallback(
@@ -620,6 +622,7 @@ function App() {
         }
         setBusyAction(`cover-${kind}`);
         await api.setMovieCover(detail.id, kind, source);
+        invalidateMovieCache();
         refreshCoverImages();
         toast.success(kind === "portrait" ? "竖版封面已更新。" : "横版封面已更新。");
         await Promise.all([refreshMovies(), loadDetail(detail.id)]);
@@ -629,7 +632,13 @@ function App() {
         setBusyAction(null);
       }
     },
-    [detail, loadDetail, refreshCoverImages, refreshMovies],
+    [
+      detail,
+      invalidateMovieCache,
+      loadDetail,
+      refreshCoverImages,
+      refreshMovies,
+    ],
   );
 
   const clearCover = useCallback(
@@ -640,6 +649,7 @@ function App() {
       setBusyAction(`cover-${kind}`);
       try {
         await api.setMovieCover(detail.id, kind, null);
+        invalidateMovieCache();
         refreshCoverImages();
         toast.success("封面已移除。");
         await Promise.all([refreshMovies(), loadDetail(detail.id)]);
@@ -649,7 +659,13 @@ function App() {
         setBusyAction(null);
       }
     },
-    [detail, loadDetail, refreshCoverImages, refreshMovies],
+    [
+      detail,
+      invalidateMovieCache,
+      loadDetail,
+      refreshCoverImages,
+      refreshMovies,
+    ],
   );
 
   const createLibraryAndSelect = useCallback(
@@ -812,6 +828,7 @@ function App() {
           return;
         }
         setScrapeChoice(null);
+        invalidateMovieCache();
         if (outcome.cover_saved) {
           refreshCoverImages();
         }
@@ -845,7 +862,13 @@ function App() {
         setScrapeBusy(false);
       }
     },
-    [loadDetail, refreshCoverImages, refreshMovies, verifyJavLibrary],
+    [
+      invalidateMovieCache,
+      loadDetail,
+      refreshCoverImages,
+      refreshMovies,
+      verifyJavLibrary,
+    ],
   );
 
   const scrapeBatch = useCallback(
@@ -857,6 +880,7 @@ function App() {
       try {
         const stats = await api.scrapeLibrary(selectedId, onlyMissing, force);
         if (stats.succeeded > 0) {
+          invalidateMovieCache();
           refreshCoverImages();
         }
         if (stats.aborted) {
@@ -904,6 +928,7 @@ function App() {
     },
     [
       clearScrapeProgress,
+      invalidateMovieCache,
       refreshLibraries,
       refreshCoverImages,
       refreshMovies,
@@ -991,6 +1016,7 @@ function App() {
     try {
       const stats = await api.scrapeMovies(ids, false);
       if (stats.succeeded > 0) {
+        invalidateMovieCache();
         refreshCoverImages();
       }
       if (stats.aborted) {
@@ -1037,6 +1063,7 @@ function App() {
     }
   }, [
     clearScrapeProgress,
+    invalidateMovieCache,
     refreshCoverImages,
     refreshMovies,
     selectedIds,

@@ -44,6 +44,12 @@ export function useMovies(libraryId: number | null, search: string) {
   const searchRequest = useRef(0);
   const libraryCache = useRef(new Map<number, MovieSummary[]>());
   const libraryLoads = useRef(new Map<number, Promise<MovieSummary[]>>());
+  /**
+   * Shared movie metadata can be changed while another library's list is being
+   * prefetched. The epoch prevents that older request from repopulating the
+   * cache after all library caches were invalidated.
+   */
+  const cacheEpoch = useRef(0);
 
   const loadLibrary = useCallback((id: number) => {
     const cached = libraryCache.current.get(id);
@@ -54,18 +60,28 @@ export function useMovies(libraryId: number | null, search: string) {
     if (pending) {
       return pending;
     }
+    const epoch = cacheEpoch.current;
     const request = api
       .listMovies(id)
       .then((next) => {
-        libraryCache.current.set(id, next);
-        libraryLoads.current.delete(id);
+        if (cacheEpoch.current === epoch) {
+          libraryCache.current.set(id, next);
+        }
         return next;
-      })
-      .catch((cause) => {
-        libraryLoads.current.delete(id);
-        throw cause;
       });
     libraryLoads.current.set(id, request);
+    void request.then(
+      () => {
+        if (libraryLoads.current.get(id) === request) {
+          libraryLoads.current.delete(id);
+        }
+      },
+      () => {
+        if (libraryLoads.current.get(id) === request) {
+          libraryLoads.current.delete(id);
+        }
+      },
+    );
     return request;
   }, []);
 
@@ -77,10 +93,18 @@ export function useMovies(libraryId: number | null, search: string) {
     (id: number) => libraryCache.current.get(id) ?? null,
     [],
   );
+  const invalidateAll = useCallback(() => {
+    cacheEpoch.current += 1;
+    libraryCache.current.clear();
+    libraryLoads.current.clear();
+    libraryRequest.current += 1;
+    searchRequest.current += 1;
+  }, []);
 
   const refresh = useCallback(async () => {
     const request = libraryRequest.current + 1;
     libraryRequest.current = request;
+    const epoch = cacheEpoch.current;
 
     if (libraryId === null) {
       searchRequest.current += 1;
@@ -96,18 +120,18 @@ export function useMovies(libraryId: number | null, search: string) {
       const next = await api.listMovies(libraryId);
       // Only the newest request may write state: switching libraries leaves an
       // older answer in flight and it must not overwrite the new list.
-      if (libraryRequest.current === request) {
+      if (libraryRequest.current === request && cacheEpoch.current === epoch) {
         libraryCache.current.set(libraryId, next);
         setLibraryData({ libraryId, movies: next });
         setError(null);
       }
     } catch (cause) {
-      if (libraryRequest.current === request) {
+      if (libraryRequest.current === request && cacheEpoch.current === epoch) {
         setLibraryData({ libraryId, movies: [] });
         setError(describeListFailure(cause));
       }
     } finally {
-      if (libraryRequest.current === request) {
+      if (libraryRequest.current === request && cacheEpoch.current === epoch) {
         setLoading(false);
       }
     }
@@ -206,6 +230,7 @@ export function useMovies(libraryId: number | null, search: string) {
     loading: loadingCurrentLibrary,
     error: currentError,
     refresh,
+    invalidateAll,
     preload,
     getCached,
   };
