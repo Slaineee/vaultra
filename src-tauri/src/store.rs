@@ -149,10 +149,11 @@ CREATE INDEX IF NOT EXISTS idx_unmatched_files_library_id ON unmatched_files(lib
 /// not migrated. Advance this number only when a real migration is added on
 /// top of the baseline.
 ///
-/// v2 drops every video technical column (`files.size/mtime/codec/width/
-/// height/bitrate/duration` and the matching `unmatched_files` columns): the
-/// scanner no longer probes media, so those values are never written.
-const SCHEMA_VERSION: i64 = 2;
+/// The baseline no longer stores video technical columns
+/// (`files.size/mtime/codec/width/height/bitrate/duration` and the matching
+/// `unmatched_files` columns): the scanner never probes media, so those values
+/// are never written.
+const SCHEMA_VERSION: i64 = 1;
 
 /// SQLite caps how many variables a single statement may carry; the selection
 /// query batches well below that limit.
@@ -2504,14 +2505,14 @@ mod tests {
     }
 
     #[test]
-    fn baseline_v2_drops_video_technical_columns() {
+    fn baseline_drops_video_technical_columns() {
         let conn = Connection::open_in_memory().unwrap();
         migrate(&conn).unwrap();
 
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 2);
+        assert_eq!(version, SCHEMA_VERSION);
 
         let files = table_columns(&conn, "files");
         for expected in ["id", "movie_id", "library_id", "path", "is_primary"] {
@@ -2552,10 +2553,10 @@ mod tests {
     }
 
     #[test]
-    fn rejects_a_v1_database_without_touching_it() {
+    fn rejects_a_pre_baseline_database_without_touching_it() {
         let conn = Connection::open_in_memory().unwrap();
-        // The pre-rebuild v1 baseline stored video technical columns on `files`
-        // (it was written by the old media probe) and is not migrated.
+        // A database from the older migration chain stored video technical
+        // columns on `files`; it is a different baseline and is not migrated.
         conn.execute_batch(
             "CREATE TABLE files (
                  id INTEGER PRIMARY KEY,
@@ -2565,20 +2566,20 @@ mod tests {
                  width INTEGER,
                  height INTEGER
              );
-             PRAGMA user_version = 1;",
+             PRAGMA user_version = 6;",
         )
         .unwrap();
 
         let error = migrate(&conn).unwrap_err();
 
         assert!(
-            error.to_string().contains("v1"),
+            error.to_string().contains("v6"),
             "unexpected error: {error}"
         );
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 1, "rejected database must be left untouched");
+        assert_eq!(version, 6, "rejected database must be left untouched");
         assert!(
             table_columns(&conn, "files")
                 .iter()
