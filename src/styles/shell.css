@@ -38,21 +38,21 @@
   padding: 4px;
   background-color: var(--surface-raised);
 }
-.caption-buttons .caption-button, .rail-toggle, .create-library {
+.caption-buttons:not([data-glass-host]) .caption-button, .rail-toggle, .create-library {
   display: grid;
   place-items: center;
   color: var(--primary);
   border-radius: var(--radius-pill);
   transition: background-color var(--time-hover), color var(--time-hover);
 }
-.caption-buttons .caption-button { width: 36px; height: 32px; padding-inline: 0; }
+.caption-buttons:not([data-glass-host]) .caption-button { width: 36px; height: 32px; padding-inline: 0; }
 .caption-buttons:not([data-glass-host]) svg { width: 16px; height: 16px; }
-.caption-button:hover, .rail-toggle:hover, .create-library:hover {
+.caption-buttons:not([data-glass-host]) .caption-button:hover, .rail-toggle:hover, .create-library:hover {
   background: var(--input);
   color: var(--foreground);
 }
 .caption-button:focus-visible { outline-offset: -2px; }
-.caption-buttons .close-window:hover { background: #c42b3d; color: white; }
+.caption-buttons:not([data-glass-host]) .close-window:hover { background: #c42b3d; color: white; }
 .rail-toggle, .create-library { width: 28px; height: 28px; }
 
 .shell-nav {

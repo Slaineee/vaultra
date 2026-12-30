@@ -1,5 +1,7 @@
-import { memo } from "react";
+import { memo, useState, type ComponentProps, type SyntheticEvent } from "react";
 import { Check, Play } from "lucide-react";
+import { GlassButton } from "@/components/liquid-glass";
+import { useAppearance } from "@/hooks/use-motion-mode";
 import { CoverImage } from "./cover-image";
 import { coverPathFor } from "@/lib/covers";
 import { formatClock } from "@/lib/format";
@@ -43,8 +45,32 @@ export function SelectionCheck({ checked }: { checked: boolean }) {
   );
 }
 
+// Keep a real tab stop in every card. Mount the kit's contents only while
+// that card's actions are visible, including the fade back out.
+function PlayTarget({
+  active,
+  children,
+  ...props
+}: ComponentProps<"button"> & { active: boolean }) {
+  return <button {...props}>{active && children}</button>;
+}
+
 export const CoverCard = memo(function CoverCard(props: MovieItemProps) {
   const { movie, mode, index, checked, selected, selectionMode, actions } = props;
+  const { material } = useAppearance();
+  const [active, setActive] = useState(false);
+  const enter = () => setActive(true);
+  const leave = async ({ currentTarget }: SyntheticEvent<HTMLElement>) => {
+    const fades = currentTarget.querySelector(".cover-actions")?.getAnimations() ?? [];
+    await Promise.allSettled(fades.map((fade) => fade.finished));
+    if (currentTarget.isConnected && !currentTarget.matches(":hover, :focus-within")) {
+      setActive(false);
+    }
+  };
+  const play = {
+    "aria-label": "播放 " + movie.code,
+    onClick: () => actions.play(movie),
+  };
   const title = movie.title?.trim() || movie.code;
   const meta = [
     movie.title?.trim() && movie.code,
@@ -61,6 +87,10 @@ export const CoverCard = memo(function CoverCard(props: MovieItemProps) {
       data-selected={checked}
       data-detail={selected}
       data-selecting={selectionMode}
+      onPointerEnter={enter}
+      onPointerLeave={leave}
+      onFocus={enter}
+      onBlur={leave}
     >
       <div className="cover-frame" data-transition-cover>
         <CoverImage path={coverPathFor(movie, mode)} code={movie.code} />
@@ -70,14 +100,17 @@ export const CoverCard = memo(function CoverCard(props: MovieItemProps) {
         ) : (
           <div className="cover-actions">
             <span>{movie.duration ? formatClock(movie.duration) : ""}</span>
-            <button
-              type="button"
-              className="cover-play"
-              aria-label={"播放 " + movie.code}
-              onClick={() => actions.play(movie)}
-            >
-              <Play size={17} fill="currentColor" aria-hidden />
-            </button>
+            {material === "liquid" ? (
+              <GlassButton asChild className="cover-play w-10 !px-0" pull={false}>
+                <PlayTarget active={active} type="button" {...play}>
+                  <Play fill="currentColor" aria-hidden />
+                </PlayTarget>
+              </GlassButton>
+            ) : (
+              <button type="button" className="cover-play cover-play-solid" {...play}>
+                <Play size={16} fill="currentColor" aria-hidden />
+              </button>
+            )}
           </div>
         )}
       </div>

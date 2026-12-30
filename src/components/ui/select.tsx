@@ -1,149 +1,79 @@
-import {
-  Children,
-  cloneElement,
-  isValidElement,
-  useContext,
-  type ComponentProps,
-  type CSSProperties,
-  type ReactNode,
-} from "react";
 import * as SelectParts from "@ui-sdk/react/select";
 import { Check, ChevronDown } from "lucide-react";
-import {
-  GlassPopupAnchor,
-  GlassPopupContext,
-  GlassPopupSurface,
-  useGlassPopup,
-} from "@/components/liquid-glass/glass-popup";
+import { GlassSelect, type GlassSelectProps } from "@/components/liquid-glass/glass-select";
 import { useAppearance } from "@/hooks/use-motion-mode";
 import { cn } from "@/lib/utils";
 
-type SelectProps = {
-  children: ReactNode;
+type SelectProps = Pick<
+  GlassSelectProps,
+  "label" | "options" | "placeholder" | "disabled" | "className"
+> & {
   value: string;
   onValueChange: (value: string) => void;
-  disabled?: boolean;
+  hideLabel?: boolean;
 };
 
-/**
- * GlassSelect's public popup parts preserve the app's external field labels,
- * descriptions and dense filter rows. UI SDK manages the list and its focus
- * inside the enclosing dialog, including in solid mode.
- */
-export function Select({ children, value, onValueChange, disabled }: SelectProps) {
-  const { material, reduced } = useAppearance();
-  const glass = material === "liquid" && !reduced;
-  // Recreate the popup's canvas state on every return from the solid preview.
-  // The SDK field, its current value and its keyboard focus stay mounted.
-  const popup = useGlassPopup({ matchWidth: glass, opening: "grow" });
+export function Select({
+  label,
+  options,
+  placeholder,
+  disabled,
+  className,
+  value,
+  onValueChange,
+  hideLabel,
+}: SelectProps) {
+  const { material } = useAppearance();
+  const field = cn(
+    "min-w-0 [&_[data-slot=select-value]]:truncate",
+    hideLabel && "[&>[data-slot=select-label]]:sr-only",
+    className,
+  );
+  const props = {
+    value: value || null,
+    onValueChange: (next: string | null) => {
+      if (next !== null) onValueChange(next);
+    },
+    disabled,
+    placeholder,
+  };
+
+  if (material === "liquid") {
+    return <GlassSelect {...props} label={label} options={options} className={field} />;
+  }
+
   return (
-    <GlassPopupContext.Provider value={glass ? popup : null}>
-      <SelectParts.Select<string>
-        value={value === "" ? null : value}
-        disabled={disabled}
-        onValueChange={(next) => {
-          if (next !== null) onValueChange(next);
-        }}
+    <SelectParts.Select<string> {...props}>
+      <div className={cn("flex flex-col gap-2", field)}>
+        <SelectParts.SelectLabel className="text-sm font-medium">{label}</SelectParts.SelectLabel>
+        <SelectParts.SelectTrigger
+          className="popup-control popup-select w-full"
+          data-size="default"
+        >
+          <SelectParts.SelectValue />
+          <ChevronDown aria-hidden />
+        </SelectParts.SelectTrigger>
+      </div>
+      <SelectParts.SelectContent
+        className="menu-surface"
+        alignItemWithTrigger={false}
+        sideOffset={8}
       >
-        {children}
-      </SelectParts.Select>
-    </GlassPopupContext.Provider>
-  );
-}
-
-type TriggerProps = Omit<
-  ComponentProps<typeof SelectParts.SelectTrigger>,
-  "children" | "className" | "render"
-> & {
-  children: ReactNode;
-  className?: string;
-  size?: "sm" | "default";
-};
-
-export function SelectTrigger({ children, className, size = "default", ...props }: TriggerProps) {
-  const popup = useContext(GlassPopupContext);
-  return (
-    <SelectParts.SelectTrigger
-      data-slot="select-trigger"
-      data-glass-host={popup ? "" : undefined}
-      data-glass-fill={popup ? "" : undefined}
-      data-size={size}
-      className={cn("popup-control popup-select", className)}
-      {...props}
-    >
-      {popup && <GlassPopupAnchor popup={popup} />}
-      {children}
-      <ChevronDown aria-hidden />
-    </SelectParts.SelectTrigger>
-  );
-}
-
-export function SelectValue(props: ComponentProps<typeof SelectParts.SelectValue>) {
-  return <SelectParts.SelectValue data-slot="select-value" {...props} />;
-}
-
-type ContentProps = {
-  children: ReactNode;
-  className?: string;
-  align?: "start" | "center" | "end";
-  position?: "popper" | "item-aligned";
-};
-
-export function SelectContent({ children, className, align = "center", position }: ContentProps) {
-  const popup = useContext(GlassPopupContext);
-  return (
-    <SelectParts.SelectContent
-      data-slot="select-content"
-      data-glass-popup={popup ? "" : undefined}
-      data-glass-skip=""
-      className={cn("menu-surface", className)}
-      align={align}
-      alignItemWithTrigger={position === "item-aligned"}
-      sideOffset={12}
-    >
-      {popup && <GlassPopupSurface popup={popup} />}
-      <SelectParts.SelectList className="popup-list">{children}</SelectParts.SelectList>
-    </SelectParts.SelectContent>
-  );
-}
-
-export function SelectGroup({ children }: { children: ReactNode }) {
-  return (
-    <SelectParts.SelectGroup data-slot="select-group">
-      {Children.map(children, (item, index) =>
-        isValidElement<{ style?: CSSProperties }>(item)
-          ? cloneElement(item, {
-              style: { "--glass-i": index, ...item.props.style } as CSSProperties,
-            })
-          : item,
-      )}
-    </SelectParts.SelectGroup>
-  );
-}
-
-type ItemProps = {
-  value: string;
-  children: ReactNode;
-  disabled?: boolean;
-  style?: CSSProperties;
-};
-
-export function SelectItem({ children, ...props }: ItemProps) {
-  return (
-    <SelectParts.SelectItem
-      data-slot="select-item"
-      label={typeof children === "string" ? children : undefined}
-      {...props}
-    >
-      <span
-        className="min-w-0 truncate"
-        title={typeof children === "string" ? children : undefined}
-      >
-        {children}
-      </span>
-      <SelectParts.SelectItemIndicator className="ml-auto shrink-0">
-        <Check aria-hidden />
-      </SelectParts.SelectItemIndicator>
-    </SelectParts.SelectItem>
+        <SelectParts.SelectList className="popup-list">
+          {options.map((option) => (
+            <SelectParts.SelectItem
+              key={option.value}
+              value={option.value}
+              disabled={option.disabled}
+            >
+              {option.label}
+              <SelectParts.SelectItemIndicator className="ml-auto shrink-0">
+                <Check aria-hidden />
+              </SelectParts.SelectItemIndicator>
+            </SelectParts.SelectItem>
+          ))}
+        </SelectParts.SelectList>
+      </SelectParts.SelectContent>
+    </SelectParts.Select>
   );
 }

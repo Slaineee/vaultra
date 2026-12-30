@@ -1,5 +1,5 @@
 import { useEffect, useState, type Ref, type RefObject } from "react";
-import { GlassButton } from "@/components/liquid-glass/glass-button";
+import { GlassButton } from "@/components/liquid-glass";
 import { AppTitleBar } from "./app-title-bar";
 import {
   Archive,
@@ -38,7 +38,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Material } from "@/components/ui/Material";
 import { ColumnSlider, Segments } from "@/components/ui/LensControls";
 import { Progress } from "@/components/ui/progress";
 import { useAppearance } from "@/hooks/use-motion-mode";
@@ -104,7 +103,7 @@ const views = [
 ];
 const sorts = { added: "添加时间", code: "番号", title: "标题" };
 
-function ToolbarMaterial({ scrollRef }: Pick<LibraryHeaderProps, "scrollRef">) {
+function ToolbarEdge({ scrollRef }: Pick<LibraryHeaderProps, "scrollRef">) {
   const [scrolled, setScrolled] = useState(false);
   useEffect(() => {
     const host = scrollRef.current;
@@ -119,11 +118,7 @@ function ToolbarMaterial({ scrollRef }: Pick<LibraryHeaderProps, "scrollRef">) {
     host.addEventListener("scroll", check, { passive: true });
     return () => host.removeEventListener("scroll", check);
   }, [scrollRef]);
-  return (
-    <div className="toolbar-surface" data-scrolled={scrolled} aria-hidden>
-      <Material toolbar />
-    </div>
-  );
+  return <div className="scroll-edge toolbar-edge" data-scrolled={scrolled} aria-hidden />;
 }
 
 function LibraryActions({
@@ -146,11 +141,10 @@ function LibraryActions({
   const locked = scrapeBusy || processing;
   return (
     <>
-      <DropdownMenu>
+      <DropdownMenu actions>
         <DropdownMenuTrigger
           className="add-trigger"
           aria-label="添加"
-          data-glass-fill=""
           disabled={processing || scanning}
         >
           <Plus aria-hidden />
@@ -173,7 +167,7 @@ function LibraryActions({
         </DropdownMenuContent>
       </DropdownMenu>
       <DropdownMenu>
-        <DropdownMenuTrigger className="w-10 !px-0" aria-label="更多操作" title="更多操作">
+        <DropdownMenuTrigger iconOnly aria-label="更多操作" title="更多操作">
           <Ellipsis aria-hidden />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-60" collisionPadding={8}>
@@ -235,9 +229,9 @@ function ToolButton({
   disabled?: boolean;
   onClick: () => void;
 }) {
-  const { material, reduced } = useAppearance();
+  const { material } = useAppearance();
   const common = { "aria-label": name, title: name, "aria-pressed": active, disabled, onClick };
-  if (material === "liquid" && !reduced) {
+  if (material === "liquid") {
     return (
       <GlassButton
         {...common}
@@ -281,12 +275,11 @@ function ViewControls({
     <>
       <DropdownMenu>
         <DropdownMenuTrigger
-          className="sort-trigger"
+          iconOnly
           aria-label="排序"
           title={"排序 · " + sorts[settings.sort_key]}
         >
           <ArrowDownWideNarrow aria-hidden />
-          <span className="tool-label">排序</span>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-40">
           <DropdownMenuRadioGroup
@@ -304,7 +297,7 @@ function ViewControls({
       </DropdownMenu>
       <DropdownMenu>
         <DropdownMenuTrigger
-          className="w-10 !px-0"
+          iconOnly
           aria-label="视图设置"
           title={"视图设置 · " + COVER_MODES[mode].label}
         >
@@ -461,7 +454,7 @@ export function LibraryHeader(props: LibraryHeaderProps) {
 
   return (
     <header ref={ref} className="shell-toolbar @container">
-      <ToolbarMaterial scrollRef={scrollRef} />
+      <ToolbarEdge scrollRef={scrollRef} />
       <AppTitleBar>
         {entity ? (
           <EntityPageHeading

@@ -1,6 +1,7 @@
 import { AnimatePresence } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { Archive, FileText, Globe, Palette, RadioTower, Save, ShieldCheck } from "lucide-react";
+import * as FieldParts from "@ui-sdk/react/field";
 import { Tabs, TabsContent, TabsList } from "@/components/ui/tabs";
 import { LensSwitch, Segments } from "@/components/ui/LensControls";
 import { useAppearance } from "@/hooks/use-motion-mode";
@@ -18,14 +19,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { Select } from "@/components/ui/select";
 
 import type { MaterialMode, MotionMode, ScrapeSource, UiSettings } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -116,12 +110,16 @@ const MOTION_OPTIONS: Array<{
   {
     value: "reduced",
     label: "减少动效",
-    hint: "关闭移动和缩放过渡，保留操作反馈。",
+    hint: "关闭页面移动和缩放。玻璃控件的动效跟随 Windows 设置。",
   },
 ];
 
 const materials = [
-  { value: "liquid", label: "液态玻璃", hint: "透过面板看到柔和的背景色，控件随操作产生折射。" },
+  {
+    value: "liquid",
+    label: "液态玻璃",
+    hint: "搜索、按钮和选项使用液态玻璃，阅读区保留石墨色底。",
+  },
   { value: "solid", label: "实色", hint: "使用不透明的石墨色面板，关闭模糊和折射。" },
 ] as const;
 const materialChoices = materials.map(({ value, label }) => ({ value, label }));
@@ -293,23 +291,25 @@ export function SettingsDialog({
               </section>
               {appearance.material !== material && (
                 <p role="status" className="mb-2 text-xs text-warning">
-                  当前系统显示偏好或设备不支持折射，已暂时使用实色。
+                  已按系统的透明度或对比度设置暂时使用实色。
                 </p>
               )}
-              <section className="preference">
+              <FieldParts.Field className="preference">
                 <div className="flex min-w-0 flex-col gap-1">
-                  <Label className="text-sm font-semibold" htmlFor="motion-mode">
-                    动效
-                  </Label>
-                  <p
+                  <FieldParts.FieldLabel>动效</FieldParts.FieldLabel>
+                  <FieldParts.FieldDescription
                     className="text-xs leading-relaxed text-muted-foreground"
                     id="motion-mode-hint"
                   >
                     {MOTION_OPTIONS.find((option) => option.value === draft.motionMode)?.hint ??
                       MOTION_OPTIONS[0].hint}
-                  </p>
+                  </FieldParts.FieldDescription>
                 </div>
                 <Select
+                  label="动效"
+                  hideLabel
+                  className="w-48! shrink-0"
+                  options={MOTION_OPTIONS}
                   disabled={disabled}
                   value={draft.motionMode}
                   onValueChange={(value) =>
@@ -318,29 +318,12 @@ export function SettingsDialog({
                       motionMode: value as MotionMode,
                     }))
                   }
-                >
-                  <SelectTrigger
-                    aria-describedby="motion-mode-hint"
-                    className="w-full shrink-0 sm:w-36"
-                    id="motion-mode"
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent align="end" position="popper">
-                    <SelectGroup>
-                      {MOTION_OPTIONS.map((option) => (
-                        <SelectItem key={option.value} value={option.value}>
-                          {option.label}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-              </section>
+                />
+              </FieldParts.Field>
               <section className="preference">
                 <div>
                   <h3>详情页动态环境色</h3>
-                  <p>从当前封面取色，只调整详情页顶部背景。</p>
+                  <p>在详情封面周围显示取自图片的柔和色彩。</p>
                 </div>
                 <LensSwitch
                   label="详情页动态环境色"

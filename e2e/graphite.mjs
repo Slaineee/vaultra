@@ -66,7 +66,7 @@ async function checkMaterial(host, mode = "liquid") {
 }
 
 async function checkPopup(page, role) {
-  const popup = page.locator(".menu-surface[data-open][data-glass-popup]");
+  const popup = page.locator("[data-open][data-glass-popup]");
   await checkCanvas(popup);
   await expect(page.getByRole(role)).toHaveCSS("opacity", "1", drawTimeout);
   // The label can be fully opaque while the spring is still stretching the list.
@@ -74,7 +74,7 @@ async function checkPopup(page, role) {
     .poll(
       () =>
         popup.evaluate((el) => {
-          const list = el.querySelector("[data-glass-list], .popup-list");
+          const list = el.querySelector("[data-glass-list], [role=listbox]");
           return (
             !el.matches("[data-glass-off], [data-glass-arriving]") &&
             Number(el.style.getPropertyValue("--glass-out")) === 1 &&
@@ -413,12 +413,13 @@ async function checkCollection(page, api) {
     });
   await page.mouse.move(6, 16);
   await scrollSample(page, "grid");
-  const backdrop = page.locator(".toolbar-surface");
+  const backdrop = page.locator(".toolbar-edge");
   await expect(backdrop).toHaveAttribute("data-scrolled", "true");
   await expect(backdrop).toHaveCSS("opacity", "1");
-  const plane = backdrop.locator(".material-plane");
-  await checkMaterial(plane);
-  const coversBothRows = await plane.evaluate((el) => {
+  await expect(backdrop.locator("canvas")).toHaveCount(0);
+  await expect(backdrop).not.toHaveAttribute("data-glass-host");
+  const coversBothRows = await backdrop.evaluate((el) => {
+    if (!getComputedStyle(el, "::after").maskImage.includes("linear-gradient")) return false;
     const bounds = el.getBoundingClientRect();
     const controls = [
       ".library-heading",
@@ -437,7 +438,7 @@ async function checkCollection(page, api) {
       );
     });
   });
-  assert.ok(coversBothRows, "The scrolled glass must cover window controls and both toolbar rows");
+  assert.ok(coversBothRows, "The soft scroll edge must cover window controls and both toolbar rows");
   await review(page, "scrolled");
   const first = await firstVisible();
   assert.ok(first > 1);
@@ -484,7 +485,7 @@ async function checkCollection(page, api) {
   await expect(item(page, count)).toBeVisible();
   await button(page, "演员").click();
   await expect(page.getByRole("tab", { name: "演员" })).toHaveAttribute("aria-selected", "true");
-  await checkMaterial(page.locator(".directory-dialog"));
+  await checkMaterial(page.locator(".directory-dialog"), "solid");
   await review(page, "actors");
   await page
     .getByRole("dialog")
@@ -548,6 +549,8 @@ async function checkHover(page) {
       await expect(actions).toHaveCSS("opacity", "1");
       await play.hover();
       await expect(play).toHaveCSS("pointer-events", "auto");
+      await checkMaterial(play);
+      await expect(page.locator(".cover-card canvas")).toHaveCount(1);
       await settle(page);
       const visible = await fade.evaluate((state) => {
         cancelAnimationFrame(state.id);
@@ -555,21 +558,29 @@ async function checkHover(page) {
       });
       await fade.dispose();
       assert.ok(visible, "The play control faded out while entering or hovering the cover");
+      const target = await play.evaluate((node, before) => {
+        const r = node.getBoundingClientRect();
+        return {
+          same: node === before,
+          hit: node.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)),
+          box: [node.offsetWidth, node.offsetHeight],
+          width: r.width,
+          height: r.height,
+          radius: parseFloat(getComputedStyle(node).borderRadius),
+        };
+      }, original);
+      assert.ok(target.same && target.hit, JSON.stringify(target));
+      assert.deepEqual(target.box, [40, 40]);
+      // The kit scales the circular lens on hover. Separate viewport
+      // coordinates can round the two transformed axes a fraction of a px apart.
       assert.ok(
-        await play.evaluate((node, before) => {
-          const r = node.getBoundingClientRect();
-          return (
-            node === before &&
-            node.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) &&
-            r.width === r.height &&
-            parseFloat(getComputedStyle(node).borderRadius) >= r.height / 2
-          );
-        }, original),
-        "The same circular play target should stay in place throughout hover",
+        Math.abs(target.width - target.height) < 0.01 && target.radius >= target.height / 2,
+        JSON.stringify(target),
       );
       if (!i) await review(page, "hover");
       await page.locator(".library-heading").hover();
       await expect(actions).toHaveCSS("opacity", "0");
+      await expect(page.locator(".cover-card canvas")).toHaveCount(0);
     }
   } finally {
     await original.dispose();
@@ -589,13 +600,18 @@ async function checkDetailTransitions(page) {
   await checkHover(page);
   await page.evaluate(() => {
     const samples = new Set();
+    const source = document.querySelector('.cover-card[data-movie-id="2000"] img');
+    let hidden = 0;
     let maximum = 0;
     let start = 0;
     const read = () => {
       const ghosts = document.querySelectorAll("[data-cover-flight]");
       maximum = Math.max(maximum, ghosts.length);
-      if (ghosts.length) samples.add(Math.round(ghosts[0].getBoundingClientRect().x));
-      document.body.dataset.trajectory = JSON.stringify([maximum, samples.size]);
+      if (ghosts.length) {
+        samples.add(Math.round(ghosts[0].getBoundingClientRect().x));
+        if (!source?.checkVisibility({ opacityProperty: true, visibilityProperty: true })) hidden++;
+      }
+      document.body.dataset.trajectory = JSON.stringify([maximum, samples.size, hidden]);
       if (performance.now() - start < 900 && (!maximum || ghosts.length))
         requestAnimationFrame(read);
     };
@@ -611,10 +627,11 @@ async function checkDetailTransitions(page) {
   await origin.click();
   await expect(page.locator(".detail-ambient")).toHaveAttribute("data-active", "true");
   await expect(page.locator(".cover-flight")).toHaveCount(0);
-  const [copies, positions] = JSON.parse(
+  const [copies, positions, hidden] = JSON.parse(
     await page.locator("body").getAttribute("data-trajectory"),
   );
   assert.equal(copies, 1);
+  assert.equal(hidden, 0, "The original cover must stay visible underneath the transition");
   assert.ok(positions > 1, "The desktop cover should move between frames");
   const title = dialog.locator('[data-slot="sheet-title"]');
   const height = () => title.evaluate((node) => node.clientHeight);
@@ -638,6 +655,30 @@ async function checkDetailTransitions(page) {
   );
   assert.ok(rounded, "Detail tags and close control should have fully rounded corners");
   await review(page, "detail");
+  const edge = dialog.locator(".compact-heading .scroll-edge");
+  await expect(edge).toHaveCSS("opacity", "0");
+  await dialog.locator(".detail-scroll").evaluate((el) => {
+    const heading = el.querySelector('[data-slot="sheet-title"]').getBoundingClientRect();
+    el.scrollTop = Math.round(heading.top - el.getBoundingClientRect().top + heading.height / 2);
+  });
+  await settle(page);
+  await expect(title).toBeInViewport();
+  await expect(dialog.locator(".detail-scroll")).not.toHaveAttribute("data-scrolled");
+  const titleCleared = await dialog.locator(".detail-scroll").evaluate((el) => {
+    const heading = el.querySelector('[data-slot="sheet-title"]');
+    const top = el.getBoundingClientRect().top;
+    el.scrollTop += Math.ceil(heading.getBoundingClientRect().bottom - top + 12);
+    return heading.getBoundingClientRect().bottom < top;
+  });
+  assert.ok(titleCleared, "The original title must scroll off before testing the compact header");
+  await expect(edge).toHaveCSS("opacity", "1");
+  await expect(edge).not.toHaveAttribute("data-glass-host");
+  await expect(dialog.locator(".compact-title")).toHaveCSS("border-bottom-width", "0px");
+  await review(page, "detail-scrolled");
+  await dialog.locator(".detail-scroll").evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  await expect(edge).toHaveCSS("opacity", "0");
   // Removing the source from the virtual window while the sheet is open
   // should skip the reverse flight and return focus to the list itself.
   await scroll.evaluate((el) => {
@@ -694,12 +735,12 @@ async function interactions(page, cdp) {
     }
     await button(page, "组合筛选").click();
     await expect(dialog).toContainText("组合筛选");
-    await checkMaterial(page.locator(".filter-dialog"));
+    await checkMaterial(page.locator(".filter-dialog"), "solid");
     if (n === 0) await review(page, "filter");
     await close();
     await button(page, "设置").click();
     await expect(dialog).toContainText("界面材质");
-    await checkMaterial(page.locator(".settings-dialog"));
+    await checkMaterial(page.locator(".settings-dialog"), "solid");
     if (n === 0) {
       await review(page, "settings");
       const motion = page.getByRole("combobox", { name: "动效" });
@@ -758,13 +799,13 @@ async function changeMaterial(page, name, mode) {
   await view(page, name).click();
   await expect(view(page, name)).toBeChecked();
   await expect(page.locator("html")).toHaveAttribute("data-material", mode);
-  await checkMaterial(page.locator(".settings-dialog"), mode);
+  await checkMaterial(page.locator(".settings-dialog"), "solid");
   if (name === "实色") await review(page, "settings-solid");
   await button(page, "保存设置").click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.locator("html")).toHaveAttribute("data-material", mode);
   await button(page, "批量选择").click();
-  const plane = page.locator(".selection-bar .material-plane");
+  const plane = page.locator(".selection-bar > [aria-label]");
   await checkMaterial(plane, mode);
   await button(page, "退出批量选择").click();
   await expect(plane).toHaveCount(0);
@@ -852,7 +893,18 @@ export async function checkGraphite({ root, release, closeApp, launch }) {
     await expect(trigger).toBeFocused();
   }
   await checkCollection(page, api);
+  // On a tall display the short fixture fits almost entirely in the sheet.
+  // Exercise the real overflow at a supported laptop window size.
+  await cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 1280,
+    height: 720,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await settle(page);
   await checkDetailTransitions(page);
+  await cdp.send("Emulation.clearDeviceMetricsOverride");
+  await settle(page);
   await interactions(page, cdp);
   await changeMaterial(page, "实色", "solid");
   await checkSizes(page, cdp);
@@ -887,10 +939,14 @@ export async function checkGraphite({ root, release, closeApp, launch }) {
   const fallback = await launch(data, executable, "--disable-webgl");
   await waitForShell(fallback.page);
   await expect(item(fallback.page, count)).toBeVisible();
-  await expect(fallback.page.locator("html")).toHaveAttribute("data-material", "solid");
-  await checkMaterial(fallback.page.locator(".view-toggle"), "solid");
-  await checkMaterial(fallback.page.locator(".toolbar-surface .material-plane"), "solid");
-  await expect(fallback.page.locator(".shell-toolbar canvas")).toHaveCount(0);
+  await expect(fallback.page.locator("html")).toHaveAttribute("data-material", "liquid");
+  await expect(fallback.page.locator(".shell-toolbar [data-glass-ready]")).toHaveCount(0);
+  await expect(fallback.page.locator(".view-toggle")).toBeVisible();
+  await button(fallback.page, "视图设置").click();
+  await expect(fallback.page.getByRole("menuitemradio").first()).toBeVisible();
+  await expect(fallback.page.locator("[data-glass-popup]")).toHaveAttribute("data-glass-off");
+  await fallback.page.keyboard.press("Escape");
+  await expect(button(fallback.page, "视图设置")).toBeFocused();
   await expect(fallback.page.locator("#navigation")).toHaveCSS("width", "56px");
   await checkFrame(fallback.page, false);
   const stored = await fallback.api("getUiSettings");

@@ -1,13 +1,4 @@
-import { Trash2 } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { ConfirmAction } from "./ActionFeedback";
 import type { Library } from "@/lib/types";
 
 type DeleteLibraryDialogProps = {
@@ -23,35 +14,22 @@ export function DeleteLibraryDialog({
   onOpenChange,
   onConfirm,
 }: DeleteLibraryDialogProps) {
+  if (!library) return null;
   return (
-    <Dialog open={library !== null} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[460px]">
-        <DialogHeader>
-          <DialogTitle>删除影片库“{library?.name}”？</DialogTitle>
-          <DialogDescription className="space-y-2">
-            <span className="block">{library?.path}</span>
-            <span className="block">
-              会移除这个影片库和其中的文件记录。只有不再被其他库引用的作品资料和封面会被清理。
-              <span className="text-foreground"> 视频文件不会被删除</span>
-              ，之后仍可通过扫描重新入库。
-            </span>
-          </DialogDescription>
-        </DialogHeader>
-        <DialogFooter>
-          <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
-            取消
-          </Button>
-          <Button
-            disabled={busy || !library}
-            type="button"
-            variant="destructive"
-            onClick={onConfirm}
-          >
-            <Trash2 className="size-4" aria-hidden />
-            删除影片库
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <ConfirmAction
+      title="删除影片库？"
+      description={
+        <>
+          <span className="block">{library.name}</span>
+          <span className="block">{library.path}</span>
+          将移除这个影片库和其中的文件记录。其他库仍在引用的资料和封面会保留。视频文件不会被删除。
+        </>
+      }
+      busy={busy}
+      confirm="删除影片库"
+      danger
+      onClose={() => onOpenChange(false)}
+      onConfirm={onConfirm}
+    />
   );
 }

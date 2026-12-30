@@ -2,6 +2,8 @@ import { AnimatePresence } from "motion/react";
 import { useMemo, useRef, useState } from "react";
 import { BookmarkPlus, Check, Minus, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
+import { GlassButton } from "@/components/liquid-glass";
+import { GlassInput } from "@/components/liquid-glass/glass-input";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -13,14 +15,8 @@ import {
 } from "@/components/ui/dialog";
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { Select } from "@/components/ui/select";
+import { useAppearance } from "@/hooks/use-motion-mode";
 import { Spinner } from "@/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { api } from "@/lib/api";
@@ -67,23 +63,13 @@ function OptionField<K extends string>({
   onChange: (value: K) => void;
 }) {
   return (
-    <Field className="min-w-0 gap-1.5">
-      <FieldLabel htmlFor={"option-" + name}>{name}</FieldLabel>
-      <Select value={value} onValueChange={(v) => onChange(v as K)}>
-        <SelectTrigger className="w-full" size="sm" id={"option-" + name}>
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectGroup>
-            {Object.entries<string>(options).map(([key, label]) => (
-              <SelectItem key={key} value={key}>
-                {label}
-              </SelectItem>
-            ))}
-          </SelectGroup>
-        </SelectContent>
-      </Select>
-    </Field>
+    <Select
+      className="w-full! gap-1!"
+      label={name}
+      value={value}
+      options={Object.entries<string>(options).map(([value, label]) => ({ value, label }))}
+      onValueChange={(next) => onChange(next as K)}
+    />
   );
 }
 
@@ -190,6 +176,7 @@ function FacetPicker({
 }
 
 export function FilterDialog({ id, saved, facets, filter, query, group, onClose, onApply }: Props) {
+  const { material } = useAppearance();
   const [draft, set] = useState(filter);
   const [search, setSearch] = useState(query);
   const [scope, setScope] = useState(group);
@@ -242,6 +229,24 @@ export function FilterDialog({ id, saved, facets, filter, query, group, onClose,
     setName("");
     setChosen("");
   };
+  const deleteProps = {
+    ref: removePreset,
+    "aria-label": "删除方案",
+    disabled: busy || !chosen,
+    onClick: () => setPending("delete"),
+  };
+  const nameProps = {
+    ref: presetName,
+    placeholder: "方案名称",
+    "aria-label": "方案名称",
+    maxLength: 40,
+    value: name,
+  };
+  const saveProps = {
+    disabled: busy || !name.trim() || !!error || !saved.data,
+    onClick: () =>
+      entries.some((p) => p.name === name.trim()) ? setPending("save") : void update(false),
+  };
   return (
     <Dialog
       workspace="task"
@@ -259,65 +264,74 @@ export function FilterDialog({ id, saved, facets, filter, query, group, onClose,
         </DialogHeader>
         <div className="flex items-center gap-2">
           <Select
+            className="w-64 shrink-0"
+            label="已保存的方案"
+            hideLabel
             value={chosen}
             disabled={!entries.length || busy}
+            placeholder={saved.loading ? "读取方案中" : entries.length ? "选择方案" : "暂无方案"}
+            options={entries.map(({ name }) => ({
+              value: name,
+              label: (
+                <span className="truncate" title={name}>
+                  {name}
+                </span>
+              ),
+            }))}
             onValueChange={(value) => {
               const found = entries.find((e) => e.name === value);
               if (found) load(found);
             }}
-          >
-            <SelectTrigger aria-label="已保存的方案" className="w-48" size="sm">
-              <SelectValue
-                placeholder={
-                  saved.loading ? "读取方案中" : entries.length ? "选择方案" : "暂无方案"
-                }
-              />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                {entries.map((item) => (
-                  <SelectItem key={item.name} value={item.name}>
-                    {item.name}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            ref={removePreset}
-            aria-label="删除方案"
-            disabled={busy || !chosen}
-            onClick={() => setPending("delete")}
-          >
-            <Trash2 strokeWidth={1.5} aria-hidden />
-          </Button>
-          <Input
-            className="ml-auto h-8 max-w-56"
-            placeholder="方案名称"
-            ref={presetName}
-            aria-label="方案名称"
-            maxLength={40}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
           />
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={busy || !name.trim() || !!error || !saved.data}
-            onClick={() =>
-              entries.some((p) => p.name === name.trim()) ? setPending("save") : void update(false)
-            }
-          >
-            <BookmarkPlus data-icon="inline-start" aria-hidden strokeWidth={1.5} />
-            保存方案
-          </Button>
+          {material === "liquid" ? (
+            <>
+              <GlassButton
+                {...deleteProps}
+                material="tinted"
+                size="lg"
+                className="w-12 !px-0 bg-surface-raised text-primary"
+                icon={<Trash2 aria-hidden />}
+              />
+              <GlassInput
+                {...nameProps}
+                className="ml-auto min-w-0 bg-surface-raised text-foreground"
+                material="tinted"
+                size="lg"
+                clearLabel="清空名称"
+                onValueChange={setName}
+              />
+              <GlassButton
+                {...saveProps}
+                material="tinted"
+                size="lg"
+                className="bg-surface-raised text-primary"
+                icon={<BookmarkPlus aria-hidden />}
+                iconPosition="start"
+              >
+                保存方案
+              </GlassButton>
+            </>
+          ) : (
+            <>
+              <Button {...deleteProps} variant="ghost" size="icon-lg" className="size-12">
+                <Trash2 aria-hidden />
+              </Button>
+              <Input
+                {...nameProps}
+                className="ml-auto h-12 max-w-72"
+                onChange={(e) => setName(e.target.value)}
+              />
+              <Button {...saveProps} variant="secondary" size="lg" className="h-12">
+                <BookmarkPlus aria-hidden />
+                保存方案
+              </Button>
+            </>
+          )}
         </div>
         {saved.error && <ReadError message={saved.error} retry={saved.reload} />}
         <div className="filter-columns grid min-h-0 flex-1 grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)] gap-5 border-y py-4">
           <FacetPicker facets={facets} filter={draft} change={set} />
-          <FieldGroup className="min-h-0 gap-4 overflow-y-auto border-l py-1 pr-2 pl-5">
+          <FieldGroup className="min-h-0 gap-4 overflow-y-auto border-l pr-2 pl-5">
             <Field className="gap-1.5">
               <FieldLabel htmlFor="advanced-query">关键词</FieldLabel>
               <Input
@@ -328,12 +342,6 @@ export function FilterDialog({ id, saved, facets, filter, query, group, onClose,
                 placeholder="番号、演员、标题或路径"
               />
             </Field>
-            <OptionField
-              name="多选演员或类别时"
-              value={draft.match}
-              options={{ all: "全部符合", any: "任一符合" }}
-              onChange={(match) => set({ ...draft, match })}
-            />
             <div className="grid grid-cols-2 gap-3">
               {(["year", "minutes"] as const).map((key) => {
                 const label = key === "year" ? "发行年份" : "时长（分钟）";
@@ -371,7 +379,13 @@ export function FilterDialog({ id, saved, facets, filter, query, group, onClose,
               })}
             </div>
             {error && <FieldError>{error}</FieldError>}
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 gap-x-3 gap-y-2">
+              <OptionField
+                name="多选演员或类别时"
+                value={draft.match}
+                options={{ all: "全部符合", any: "任一符合" }}
+                onChange={(match) => set({ ...draft, match })}
+              />
               <OptionField
                 name="封面"
                 options={COVER_OPTIONS}
@@ -391,7 +405,7 @@ export function FilterDialog({ id, saved, facets, filter, query, group, onClose,
                 onChange={(files) => set({ ...draft, files })}
               />
             </div>
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap gap-1.5 empty:hidden">
               {scope.kind !== "all" && (
                 <Button
                   size="xs"

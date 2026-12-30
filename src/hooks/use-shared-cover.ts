@@ -68,7 +68,9 @@ export function useSharedCover(
     ghost.style.height = to.rect.height + "px";
     ghost.loading = "eager";
     document.body.append(ghost);
-    origin.dataset.flying = target.dataset.flying = "";
+    // The wall stays visible through the sheet's scrim. The travelling copy
+    // replaces only the detail poster, never the thumbnail underneath it.
+    target.dataset.flying = "";
     const place = (r: DOMRect) =>
       `translate3d(${r.left}px,${r.top}px,0) scale(${r.width / to.rect.width},${r.height / to.rect.height})`;
     const animation = animate(
@@ -87,7 +89,6 @@ export function useSharedCover(
       flight.current = null;
       animation.cancel();
       ghost.remove();
-      delete origin.dataset.flying;
       delete target.dataset.flying;
       window.removeEventListener("resize", finish);
       sheet.removeEventListener("scroll", finish, true);

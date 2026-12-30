@@ -30,12 +30,13 @@
   pointer-events: none;
   position: absolute;
   z-index: -1;
-  inset: 0 0 -48px;
+  inset: 0;
   opacity: 0;
-  mask-image: linear-gradient(to bottom, black 0%, transparent 100%);
+  /* Finish the colour wash inside the hero, before the reading surface. */
+  mask-image: radial-gradient(ellipse 62% 62% at 20% 35%, black, transparent);
   transition: opacity var(--time-ambient) ease-out;
 }
-.detail-ambient[data-active="true"] { opacity: .9; }
+.detail-ambient[data-active="true"] { opacity: .58; }
 .detail-poster {
   position: relative;
   flex: none;
@@ -57,7 +58,7 @@
   transform-origin: top left;
   box-shadow: var(--shadow-raised);
 }
-[data-flying] { opacity: 0 !important; }
+.detail-poster[data-flying] { opacity: 0; }
 .detail-heading, .detail-body { animation: shade var(--time-detail) var(--ease-out); }
 .detail-heading {
   flex: 1;
@@ -193,15 +194,21 @@
   .cover-preview[data-kind="landscape"] { width: 135px; }
 }
 
-.detail-scroll { scroll-padding-top: 56px; }
+.detail-scroll { scroll-padding-top: 80px; }
 .compact-heading { position: sticky; top: 0; height: 0; z-index: 4; pointer-events: none; }
 .compact-heading > div {
   opacity: 0;
-  background: var(--surface-panel);
-  border-bottom: 1px solid var(--border);
   transition: opacity var(--time-hover);
-  height: 56px;
-  line-height: 56px;
+  height: 64px;
+}
+.compact-heading .scroll-edge {
+  --edge-base: var(--surface-panel);
+  height: calc(64px + var(--edge-fade));
+}
+[data-material="solid"] .compact-heading .scroll-edge { height: 64px; }
+.compact-title {
+  line-height: 64px;
+  font-weight: 500;
   padding-inline: 24px 64px;
   overflow: hidden;
   white-space: nowrap;

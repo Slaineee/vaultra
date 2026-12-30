@@ -8,11 +8,6 @@ import { XIcon } from "lucide-react"
 import { Dialog as DialogPrimitive } from "radix-ui"
 
 import * as Sdk from "@ui-sdk/react/dialog"
-import { GlassDialog, GlassDialogContent } from "@/components/liquid-glass/glass-dialog"
-import { GlassLayer } from "@/components/liquid-glass/glass-layer"
-import { surfaceCard } from "@/components/liquid-glass/glass-popup"
-import { usePanelDark } from "@/components/liquid-glass/glass-surface"
-import { useAppearance } from "@/hooks/use-motion-mode"
 import { Button } from "@/components/ui/button"
 
 const FocusContext = React.createContext<ReturnType<typeof useReturnFocus> | undefined>(undefined)
@@ -22,7 +17,7 @@ type DialogProps = Pick<
   React.ComponentProps<typeof Sdk.Dialog>,
   "open" | "children" | "onOpenChange"
 >
-const TaskContext = React.createContext<"plain" | "preview" | "glass" | null>(null)
+const TaskContext = React.createContext(false)
 
 // A select and a nested confirmation must join the same modal stack as
 // the workspace that opened them. Small standalone prompts can also open
@@ -37,29 +32,24 @@ function Dialog({
   children?: React.ReactNode
 }) {
   const nested = React.useContext(TaskContext)
-  if (workspace || nested) return <TaskDialog workspace={workspace ?? "task"} {...props} />
+  if (workspace || nested) return <TaskDialog {...props} />
   return <Prompt {...props} />
 }
 
 function TaskDialog({
-  workspace,
   open,
   children,
   onOpenChange,
-}: DialogProps & { workspace: Workspace }) {
+}: DialogProps) {
   const [present, remove] = usePresence()
-  const { material, reduced } = useAppearance()
-  // Preferences swap just the material behind the same form. Keep its focus,
-  // draft values and scrolling element during an interactive preview.
-  const mode =
-    workspace === "preferences" ? "preview" : material === "liquid" && !reduced ? "glass" : "plain"
-  const Root = mode === "glass" ? GlassDialog : Sdk.Dialog
+  // A workspace is a reading surface. Keep the same focus scope, draft and
+  // scroll container while preferences swap the controls inside it.
   React.useEffect(() => {
     if (!present && !open) remove?.()
   }, [open, present, remove])
   return (
-    <TaskContext.Provider value={mode}>
-      <Root
+    <TaskContext.Provider value={true}>
+      <Sdk.Dialog
         open={present && open}
         onOpenChange={onOpenChange}
         onOpenChangeComplete={(visible) => {
@@ -67,7 +57,7 @@ function TaskDialog({
         }}
       >
         {children}
-      </Root>
+      </Sdk.Dialog>
     </TaskContext.Provider>
   )
 }
@@ -114,22 +104,6 @@ type ContentProps = React.HTMLAttributes<HTMLDivElement> & {
   finalFocus?: () => HTMLElement | null
 }
 
-// Reuse the startup toolbar's liquid-glass pass. A separate Card frame
-// would have to link synchronously if settings were opened at launch.
-const taskOptics = {
-  frame: false,
-  bendMode: "edge",
-  bendCurve: 12,
-  bendDepth: 0.7,
-  light: 0.18,
-  cursorLight: false,
-  dispersion: 0,
-  frostMix: 1,
-  borderColor: "#ffffff",
-  borderAlpha: 0.12,
-  borderWidth: 1,
-} as const
-
 const closeButton =
   "absolute top-4 right-4 grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-selected hover:text-foreground"
 const closeIcon = (
@@ -147,66 +121,28 @@ function DialogContent({
   finalFocus,
   ...props
 }: ContentProps) {
-  const mode = React.useContext(TaskContext)
-  const { material } = useAppearance()
-  const dark = usePanelDark()
-  const pane = React.useMemo(() => {
-    const card = surfaceCard(dark)
-    return {
-      ...card,
-      optics: {
-        ...card.optics,
-        ...taskOptics,
-        dark: { ...card.optics.dark, borderAlpha: taskOptics.borderAlpha },
-      },
-    }
-  }, [dark])
-  if (!mode) {
+  if (!React.useContext(TaskContext)) {
     return (
       <PromptContent {...props} showCloseButton={showCloseButton} className={className}>
         {children}
       </PromptContent>
     )
   }
-  const body = (
-    <>
-      {children}
-      {showCloseButton && <Sdk.DialogClose className={closeButton}>{closeIcon}</Sdk.DialogClose>}
-    </>
-  )
-  const layout = cn(
-    "task-pane flex flex-col gap-4 p-6 text-left outline-none sm:max-w-lg",
-    className,
-  )
-  if (mode === "glass") {
-    return (
-      <GlassDialogContent
-        {...props}
-        optics={taskOptics}
-        initialFocus={initialFocus}
-        finalFocus={finalFocus}
-        data-slot="dialog-content"
-        className={layout}
-      >
-        {body}
-      </GlassDialogContent>
-    )
-  }
-  const preview = mode === "preview" && material === "liquid"
   return (
     <>
-      <Sdk.DialogBackdrop data-glass-skip="" className="task-backdrop" />
+      <Sdk.DialogBackdrop data-slot="dialog-backdrop" className="task-backdrop" />
       <Sdk.DialogContent
         {...props}
         initialFocus={initialFocus}
         finalFocus={finalFocus}
         data-slot="dialog-content"
-        data-glass-host={preview ? "" : undefined}
-        data-glass-skip=""
-        className={cn("task-surface h-fit", layout, preview && "overflow-visible")}
+        className={cn(
+          "task-pane task-surface flex h-fit flex-col gap-4 p-6 text-left outline-none sm:max-w-lg",
+          className,
+        )}
       >
-        {preview && <GlassLayer {...pane} swell={false} />}
-        {body}
+        {children}
+        {showCloseButton && <Sdk.DialogClose className={closeButton}>{closeIcon}</Sdk.DialogClose>}
       </Sdk.DialogContent>
     </>
   )

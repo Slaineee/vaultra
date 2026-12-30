@@ -1,6 +1,6 @@
 import type { ComponentProps, ReactNode } from "react";
 import { Tabs as Primitive } from "radix-ui";
-import { GlassLens } from "@/components/liquid-glass/glass-lens";
+import { GlassLens } from "@/components/liquid-glass";
 import { cn } from "@/lib/utils";
 import { LensOption, useGlassControls } from "./LensControls";
 
@@ -29,7 +29,7 @@ function TabsList({
       data-glass-host={glass ? "" : undefined}
       {...props}
     >
-      {glass && <GlassLens value={value} disabled={disabled} surface="liquid" />}
+      {glass && <GlassLens value={value} disabled={disabled} />}
       {items.map((item) => (
         <Primitive.Trigger
           key={item.value}

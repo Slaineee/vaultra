@@ -96,8 +96,8 @@ test("select, search, delete and scrape use one visible set", async ({ page }) =
   await expect(button(page, "取消选择 ABP-902")).toHaveCount(0);
   await expect(page.getByText("已选 1 部")).toBeVisible();
   await button(page, "删除").click();
-  await expect(dialog(page)).toContainText("删除这部影片");
-  await dialog(page).getByRole("button", { name: "取消" }).click();
+  await expect(page.getByRole("alertdialog")).toContainText("删除这部影片");
+  await page.getByRole("alertdialog").getByRole("button", { name: "取消" }).click();
   await expect(button(page, "退出批量选择")).toBeVisible();
   await button(page, "刮削信息").click();
   await expect(page.getByText(/成功 1 \/ 1/)).toBeVisible();
@@ -162,8 +162,8 @@ test("scan rules, backup, restore confirmation and root preview", async ({ page 
   await page.getByRole("tab", { name: "迁移与备份" }).click();
   await button(page, "立即备份").click();
   await button(page, "恢复").click();
-  await expect(dialog(page)).toContainText("自动备份当前资料");
-  await dialog(page).getByRole("button", { name: "取消" }).click();
+  await expect(page.getByRole("alertdialog")).toContainText("自动备份当前资料");
+  await page.getByRole("alertdialog").getByRole("button", { name: "取消" }).click();
   await button(page, "选择新根目录").click();
   await expect(dialog(page)).toContainText("确认更新影片库路径");
   await dialog(page).getByRole("button", { name: "取消" }).click();

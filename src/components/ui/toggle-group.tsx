@@ -3,7 +3,7 @@ import { type VariantProps } from "class-variance-authority"
 import { cn } from "cn"
 import { ToggleGroup as ToggleGroupPrimitive } from "radix-ui"
 
-import { GlassLens } from "@/components/liquid-glass/glass-lens"
+import { GlassLens } from "@/components/liquid-glass"
 import { LensOption, useGlassControls } from "./LensControls"
 import { toggleVariants } from "@/components/ui/toggle"
 
@@ -47,7 +47,7 @@ function ToggleGroup({
       )}
       {...props}
     >
-      {glass && <GlassLens value={selected} disabled={props.disabled} surface="liquid" />}
+      {glass && <GlassLens value={selected} disabled={props.disabled} />}
       <ToggleGroupContext.Provider value={{ variant, size, spacing, selected }}>
         {children}
       </ToggleGroupContext.Provider>

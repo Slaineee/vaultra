@@ -1,7 +1,12 @@
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
-import { CheckCheck, Sparkles, Trash2, X } from "lucide-react";
+import { CheckCheck, ListX, Sparkles, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Material } from "@/components/ui/Material";
+import {
+  GlassButtonGroup,
+  GlassButtonGroupItem,
+  GlassButtonGroupSeparator,
+  GlassButtonGroupText,
+} from "@/components/liquid-glass";
 import { useAppearance } from "@/hooks/use-motion-mode";
 import { duration, ease, spring } from "@/lib/motion";
 
@@ -33,58 +38,59 @@ function SelectionActions({
   onDelete,
   onExit,
 }: SelectionProps) {
-  const { reduced } = useAppearance();
+  const { material, reduced } = useAppearance();
   const present = useIsPresent();
+  const choices = [
+    {
+      name: "全选当前结果",
+      icon: CheckCheck,
+      disabled: total === 0 || count === total,
+      action: onAll,
+    },
+    { name: "清空选择", icon: ListX, disabled: !count, action: onClear },
+    { name: "刮削信息", icon: Sparkles, disabled: disabled || !canScrape, action: onScrape },
+    { name: "删除", icon: Trash2, disabled: disabled || !count, action: onDelete },
+    { name: "退出批量选择", icon: X, disabled: false, action: onExit },
+  ];
+  const glass = material === "liquid";
+  const Group = glass ? GlassButtonGroup : "div";
+  const Item = glass ? GlassButtonGroupItem : Button;
+  const Count = glass ? GlassButtonGroupText : "span";
   return (
     <motion.div
-      role="group"
-      aria-label="批量操作"
       inert={!present}
-      initial={reduced ? false : { y: 28, scale: 0.92 }}
-      animate={{ y: 0, scale: 1 }}
+      initial={reduced ? false : { y: 28 }}
+      animate={{ y: 0 }}
       exit={{
         y: reduced ? 0 : 24,
-        scale: reduced ? 1 : 0.94,
         transition: { duration: reduced ? 0 : duration.dismiss, ease },
       }}
       transition={reduced ? { duration: 0 } : spring}
       className="selection-bar"
     >
-      <Material />
-      <span className="selection-count" aria-live="polite">
-        已选 {count} 部
-      </span>
-      <Button variant="ghost" size="sm" disabled={total === 0 || count === total} onClick={onAll}>
-        <CheckCheck aria-hidden />
-        全选当前结果
-      </Button>
-      <Button variant="ghost" size="sm" disabled={!count} onClick={onClear}>
-        清空选择
-      </Button>
-      <span className="tool-divider" />
-      <Button variant="ghost" size="sm" disabled={disabled || !canScrape} onClick={onScrape}>
-        <Sparkles aria-hidden />
-        刮削信息
-      </Button>
-      <Button
-        variant="ghost"
-        size="sm"
-        className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-        disabled={disabled || !count}
-        onClick={onDelete}
+      <Group
+        aria-label="批量操作"
+        {...(glass ? {} : { role: "group" })}
+        className={glass ? "bg-surface-raised text-foreground" : "selection-plain"}
       >
-        <Trash2 aria-hidden />
-        删除
-      </Button>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label="退出批量选择"
-        title="退出批量选择 (Esc)"
-        onClick={onExit}
-      >
-        <X aria-hidden />
-      </Button>
+        <Count className="selection-count" aria-live="polite">
+          已选 {count} 部
+        </Count>
+        {glass && <GlassButtonGroupSeparator />}
+        {choices.map(({ name, disabled, icon: Icon, action }) => (
+          <Item
+            key={name}
+            title={Icon === X ? "退出批量选择 (Esc)" : name}
+            aria-label={name}
+            disabled={disabled}
+            onClick={action}
+            className={Icon === Trash2 ? "text-destructive" : undefined}
+            {...(glass ? {} : { variant: "ghost" as const, size: "icon-sm" as const })}
+          >
+            <Icon aria-hidden />
+          </Item>
+        ))}
+      </Group>
     </motion.div>
   );
 }

@@ -7,7 +7,7 @@
 }
 
 /* Workspace tasks share the SDK's modal stack with menus, selects and
-   nested confirmations. Their content scrolls; the glass rim stays still. */
+   nested confirmations. Only their content scrolls. */
 [data-slot="dialog-content"].task-pane {
   width: calc(100% - 32px);
   border-radius: var(--radius-panel);
@@ -15,8 +15,9 @@
   font-size: 14px;
   --muted-foreground: #c8c8d0;
   --subtle: #b8b8c0;
-}
-.task-pane:not([data-glass-host]) {
+  /* The search lens reserves extra pixels for its shadow. Unlike hidden,
+     clip keeps the panel itself from panning into those margins on focus. */
+  overflow: clip;
   background-color: var(--surface-panel);
   border: 1px solid var(--input);
 }
@@ -33,12 +34,13 @@
   max-height: calc(100dvh - 32px);
   transition: opacity var(--time-dialog) var(--ease-out), transform var(--time-dialog) var(--ease-out);
 }
+/* A clear control samples its ancestors as soon as it mounts. Keep the
+   reading surface opaque on entry, including the first animation frame. */
+.task-surface[data-ending-style] { opacity: 0; }
 .task-surface[data-starting-style], .task-surface[data-ending-style] {
-  opacity: 0;
   transform: scale(.975);
 }
 .task-backdrop[data-starting-style], .task-backdrop[data-ending-style] { opacity: 0; }
-.task-surface[data-glass-host] { background-color: var(--surface-panel); }
 [data-reduce-motion="true"] .task-surface { transform: none; }
 [data-slot="tabs-trigger"] svg { width: 16px; height: 16px; }
 [data-slot="tabs-trigger"]:disabled { opacity: .6; }
@@ -111,6 +113,7 @@
   border-radius: var(--radius-panel);
   text-align: center;
 }
+.drop-notice:not([data-glass-host]) { background: var(--surface-panel); }
 .empty-collection {
   margin: clamp(28px, 9vh, 108px) auto;
   text-align: center;

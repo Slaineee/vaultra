@@ -4,7 +4,7 @@ import { Copy, Minus, Square, X } from "lucide-react";
 import {
   GlassButtonGroup,
   GlassButtonGroupItem,
-} from "@/components/liquid-glass/glass-button-group";
+} from "@/components/liquid-glass";
 import { useAppearance } from "@/hooks/use-motion-mode";
 import { isDemoMode } from "@/lib/api";
 
@@ -42,8 +42,8 @@ export function WindowBrand() {
 /** The title and unoccupied areas share the native drag region. Only explicit
  * caption targets handle a double press. Inputs and glass buttons stay interactive. */
 export function AppTitleBar({ children }: { children?: ReactNode }) {
-  const { material, reduced } = useAppearance();
-  const glass = material === "liquid" && !reduced;
+  const { material } = useAppearance();
+  const glass = material === "liquid";
   const [maximized, setMaximized] = useState(false);
 
   useEffect(() => {
@@ -110,7 +110,7 @@ export function AppTitleBar({ children }: { children?: ReactNode }) {
     <>
       <Item
         type="button"
-        className="caption-button"
+        className="caption-button w-9 !px-0"
         aria-label="最小化"
         title="最小化"
         onClick={() => runWindowAction("minimize")}
@@ -119,7 +119,7 @@ export function AppTitleBar({ children }: { children?: ReactNode }) {
       </Item>
       <Item
         type="button"
-        className="caption-button"
+        className="caption-button w-9 !px-0"
         aria-label={maximized ? "还原" : "最大化"}
         title={maximized ? "还原" : "最大化"}
         onClick={() => runWindowAction("maximize")}
@@ -128,7 +128,7 @@ export function AppTitleBar({ children }: { children?: ReactNode }) {
       </Item>
       <Item
         type="button"
-        className="caption-button close-window"
+        className="caption-button close-window w-9 !px-0"
         aria-label="关闭"
         title="关闭"
         onClick={() => runWindowAction("close")}

@@ -186,7 +186,12 @@ async function checkLibraryAndUpgrade() {
   await expect(firstSettings).toBeVisible();
   const panelMs = Math.round(performance.now() - settingsStart);
   if ((await page.locator("html").getAttribute("data-material")) === "liquid") {
-    await expect(firstSettings).toHaveAttribute("data-glass-ready", "", { timeout: 30000 });
+    await expect(firstSettings).not.toHaveAttribute("data-glass-host");
+    await expect(firstSettings.getByRole("combobox", { name: "动效" })).toHaveAttribute(
+      "data-glass-ready",
+      "",
+      { timeout: 30000 },
+    );
   }
   const drawnMs = Math.round(performance.now() - settingsStart);
   await page.getByRole("tab", { name: "刮削来源" }).click();
@@ -208,6 +213,10 @@ async function checkLibraryAndUpgrade() {
   await page.locator("#library-name").fill("便携测试");
   await page.locator("#library-path").fill(media);
   await button("创建").click();
+  // Focus returns at the start of the exit animation. The SDK still blocks
+  // click-through until the closing modal has left the top layer.
+  await expect(page.locator("#library-name")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "便携测试", exact: true })).toBeVisible();
   const menuStart = performance.now();
   await button("添加").click();
   const scan = page.getByRole("menuitem", { name: "扫描文件夹" });
@@ -340,7 +349,10 @@ async function checkLibraryAndUpgrade() {
   await page.reload();
   await waitForShell();
   api = await bindApi();
-  console.log("WebView2: restored shell after navigation (ms)", Math.round(performance.now() - reloadStart));
+  console.log(
+    "WebView2: restored shell after navigation (ms)",
+    Math.round(performance.now() - reloadStart),
+  );
   await expect(button("打开 QA-001 详情")).toBeVisible();
   await expect(page.locator('.cover-frame img[alt="QA-001 封面"]').first()).toBeVisible();
   await expect

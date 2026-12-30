@@ -1,8 +1,9 @@
-import { Children, useContext, type ComponentProps, type ReactElement } from "react";
+import { createContext, useContext, type ComponentProps } from "react";
 import { Menu, MenuContent, MenuTrigger, type MenuProps } from "@ui-sdk/react/menu";
 import {
   GlassMenu,
   GlassMenuContent,
+  GlassMenuTrigger,
   GlassMenuGroup,
   GlassMenuItem,
   GlassMenuLabel,
@@ -14,73 +15,90 @@ import {
   type GlassMenuRadioItemProps,
   type GlassMenuTriggerProps,
 } from "@/components/liquid-glass/glass-menu";
-import { GlassPopupAnchor, GlassPopupContext } from "@/components/liquid-glass/glass-popup";
+import { GlassButtonGroup, GlassButtonGroupItem } from "@/components/liquid-glass";
+import {
+  GlassDropdownMenu,
+  GlassDropdownMenuTrigger,
+  GlassDropdownMenuContent,
+  GlassDropdownMenuItem,
+  GlassDropdownMenuSeparator,
+} from "@/components/liquid-glass/glass-dropdown-menu";
 import { useAppearance } from "@/hooks/use-motion-mode";
 import { cn } from "@/lib/utils";
 
-/** Share the same grow animation and shader with every header action and list.
- * UI SDK owns the positioning, focus and key handling in both appearances. */
-export function DropdownMenu({ children, ...props }: MenuProps) {
-  const { material, reduced } = useAppearance();
-  if (material === "liquid" && !reduced) return <GlassMenu {...props}>{children}</GlassMenu>;
+// Simple actions stretch. Grouped choices use the full menu. Both share
+// the same 40px toolbar anchor and keep their own built-in transitions.
+const MenuKind = createContext<"plain" | "actions" | "choices">("plain");
+
+export function DropdownMenu({ actions, ...props }: MenuProps & { actions?: boolean }) {
+  const { material } = useAppearance();
+  const kind = material === "solid" ? "plain" : actions ? "actions" : "choices";
+  const Root = kind === "plain" ? Menu : kind === "actions" ? GlassDropdownMenu : GlassMenu;
   return (
-    <Menu {...props}>
-      <GlassPopupContext.Provider value={null}>{children}</GlassPopupContext.Provider>
-    </Menu>
+    <MenuKind.Provider value={kind}>
+      <Root {...props} />
+    </MenuKind.Provider>
   );
 }
 
-/**
- * The header and inspector have different control sizes. Each standalone trigger
- * is the popup's own anchor. Inside a button group, the group provides it.
- */
 export function DropdownMenuTrigger({
-  asChild,
-  size = "md",
+  iconOnly = false,
   className,
   children,
   ...props
-}: GlassMenuTriggerProps & { size?: "sm" | "md" | "lg" }) {
-  const popup = useContext(GlassPopupContext);
-  if (asChild) {
+}: Omit<GlassMenuTriggerProps, "asChild"> & { iconOnly?: boolean }) {
+  const kind = useContext(MenuKind);
+  if (kind === "plain") {
     return (
       <MenuTrigger
         data-slot="dropdown-menu-trigger"
-        render={Children.only(children) as ReactElement}
-        className={className}
+        className={cn("popup-control", iconOnly && "w-10 !px-0", className)}
         {...props}
-      />
+      >
+        {children}
+      </MenuTrigger>
     );
   }
+  // The kit expands the group's tinted surface into the menu. The item
+  // remains a plain button even above bright artwork.
+  const Trigger = kind === "actions" ? GlassDropdownMenuTrigger : GlassMenuTrigger;
   return (
-    <MenuTrigger
-      data-slot="dropdown-menu-trigger"
-      data-glass-host={popup ? "" : undefined}
-      data-size={size}
-      className={cn("popup-control popup-button", className)}
-      {...props}
+    <GlassButtonGroup
+      aria-label={props["aria-label"]}
+      material="tinted"
+      className={cn("bg-surface-raised text-primary", className)}
     >
-      {popup && <GlassPopupAnchor popup={popup} />}
-      <span className="inline-flex items-center gap-[inherit]">{children}</span>
-    </MenuTrigger>
+      <Trigger asChild data-slot="dropdown-menu-trigger" {...props}>
+        <GlassButtonGroupItem className={iconOnly ? "!px-0" : undefined}>
+          {children}
+        </GlassButtonGroupItem>
+      </Trigger>
+    </GlassButtonGroup>
   );
 }
 
 export function DropdownMenuContent({ className, children, ...props }: GlassMenuContentProps) {
-  const popup = useContext(GlassPopupContext);
+  const kind = useContext(MenuKind);
   const classes = cn("menu-surface", className);
-  if (!popup) {
+  if (kind === "plain") {
     return (
       <MenuContent data-slot="dropdown-menu-content" className={classes} sideOffset={8} {...props}>
         <div className="popup-list">{children}</div>
       </MenuContent>
     );
   }
+  const Content = kind === "actions" ? GlassDropdownMenuContent : GlassMenuContent;
   return (
-    <GlassMenuContent data-slot="dropdown-menu-content" className={classes} {...props}>
+    <Content data-slot="dropdown-menu-content" className={classes} {...props}>
       {children}
-    </GlassMenuContent>
+    </Content>
   );
+}
+
+export function DropdownMenuSeparator(props: ComponentProps<typeof GlassDropdownMenuSeparator>) {
+  const Separator =
+    useContext(MenuKind) === "actions" ? GlassDropdownMenuSeparator : GlassMenuSeparator;
+  return <Separator {...props} />;
 }
 
 export function DropdownMenuItem({
@@ -88,8 +106,9 @@ export function DropdownMenuItem({
   onSelect,
   ...props
 }: GlassMenuItemProps & { variant?: "default" | "destructive" }) {
+  const Item = useContext(MenuKind) === "actions" ? GlassDropdownMenuItem : GlassMenuItem;
   return (
-    <GlassMenuItem
+    <Item
       data-slot="dropdown-menu-item"
       destructive={variant === "destructive"}
       // Native file pickers and scans track their own pending state. Let the
@@ -110,8 +129,4 @@ export function DropdownMenuLabel(props: ComponentProps<typeof GlassMenuLabel>) 
   return <GlassMenuLabel data-slot="dropdown-menu-label" {...props} />;
 }
 
-export {
-  GlassMenuGroup as DropdownMenuGroup,
-  GlassMenuRadioGroup as DropdownMenuRadioGroup,
-  GlassMenuSeparator as DropdownMenuSeparator,
-};
+export { GlassMenuGroup as DropdownMenuGroup, GlassMenuRadioGroup as DropdownMenuRadioGroup };

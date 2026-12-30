@@ -1,14 +1,5 @@
 /* Ordinary controls and the flat fallback use the same outline as a lens.
    Liquid Glass UI owns the rendering and motion of its own hosts. */
-.material-plane {
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  border-radius: inherit;
-  background: var(--surface-panel);
-  box-shadow: inset 0 0 0 1px var(--input), var(--shadow-floating);
-}
 [data-slot="button"]:not([data-glass-host]) {
   border-radius: var(--radius-pill);
   transition-property: color, background-color, border-color, box-shadow, scale, transform;

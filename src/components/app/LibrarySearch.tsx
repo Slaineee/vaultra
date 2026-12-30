@@ -16,7 +16,7 @@ export function LibrarySearch({
 }) {
   const directory = directoryPlaceholder !== undefined;
   const clearLabel = directory ? "清空名称搜索" : "清空搜索";
-  const { material, reduced } = useAppearance();
+  const { material } = useAppearance();
   const composing = useRef(false);
   const [preedit, setPreedit] = useState<string | null>(null);
   const change = (text: string) => {
@@ -24,7 +24,7 @@ export function LibrarySearch({
     else onChange(text);
   };
   const value = preedit ?? query;
-  const icon = <Search size={16} aria-hidden />;
+  const icon = <Search aria-hidden />;
   const trailing = value ? (
     <button
       type="button"
@@ -67,7 +67,7 @@ export function LibrarySearch({
   };
   return (
     <div className={directory ? "directory-search" : "library-search"}>
-      {material === "liquid" && !reduced ? (
+      {material === "liquid" ? (
         <GlassInput
           {...props}
           type="search"
@@ -75,7 +75,8 @@ export function LibrarySearch({
           clearLabel={clearLabel}
           start={icon}
           end={value ? undefined : trailing}
-          className="w-full"
+          material="tinted"
+          className="w-full bg-surface-raised text-foreground"
           onValueChange={change}
         />
       ) : (

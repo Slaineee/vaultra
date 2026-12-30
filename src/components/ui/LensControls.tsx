@@ -3,15 +3,14 @@ import { Switch as SwitchPrimitive } from "radix-ui";
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import { RangeSlider } from "@/components/liquid-glass/controls/RangeSlider";
 import { Switch } from "@/components/liquid-glass/controls/Switch";
-import { GlassLens } from "@/components/liquid-glass/glass-lens";
-import { GlassTabs, type GlassTabOption } from "@/components/liquid-glass/glass-tabs";
+import { GlassLens, GlassTabs, type GlassTabOption } from "@/components/liquid-glass";
 import { useAppearance } from "@/hooks/use-motion-mode";
 import { cn } from "@/lib/utils";
 
-// The SDK follows the operating system. Vaultra can also reduce motion locally.
+// Motion within the controls belongs to the kit.
 export function useGlassControls() {
-  const { material, reduced } = useAppearance();
-  return material === "liquid" && !reduced;
+  const { material } = useAppearance();
+  return material === "liquid";
 }
 
 // GlassLens measures the selected option's resting highlight. Put the label in
@@ -65,7 +64,7 @@ export function Segments({
       className={cn("lens-track", className)}
       data-glass-host={glass ? "" : undefined}
     >
-      {glass && <GlassLens value={value} surface="liquid" />}
+      {glass && <GlassLens value={value} />}
       {options.map((item) => (
         <SegmentedControlItem key={item.value} value={item.value} aria-label={item["aria-label"]}>
           <LensOption selected={value === item.value}>

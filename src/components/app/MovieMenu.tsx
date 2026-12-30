@@ -92,7 +92,7 @@ export function MovieMenu({
               </ContextMenuSubContent>
             </ContextMenuSub>
             <ContextMenuSeparator />
-            <ContextMenuItem variant="destructive" onSelect={() => actions.remove(movie)}>
+            <ContextMenuItem variant="destructive" onSelectAfterClose={() => actions.remove(movie)}>
               <Trash2 aria-hidden />
               删除
             </ContextMenuItem>

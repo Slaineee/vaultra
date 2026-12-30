@@ -17,23 +17,6 @@ function useMedia(query: string) {
   );
 }
 
-let capable: boolean | undefined;
-function supportsLens() {
-  if (capable !== undefined) return capable;
-  // Check once, only when liquid glass was requested. Release the probe context
-  // immediately. Avoid allocating refracting layers on software-only GPUs.
-  try {
-    const gl = document.createElement("canvas").getContext("webgl2", {
-      failIfMajorPerformanceCaveat: true,
-    });
-    capable = !!gl;
-    gl?.getExtension("WEBGL_lose_context")?.loseContext();
-  } catch {
-    capable = false;
-  }
-  return capable;
-}
-
 type Appearance = { material: MaterialMode; reduced: boolean };
 export const AppearanceContext = createContext<Appearance>({ material: "solid", reduced: true });
 export const useAppearance = () => useContext(AppearanceContext);
@@ -42,8 +25,7 @@ export function useMotionMode({ material_mode, motion_mode }: UiSettings): Appea
   const prefersReduced = useMedia(reducedMotion);
   const needsOpaque = useMedia(opaque);
   const reduced = motion_mode === "reduced" || (motion_mode === "system" && prefersReduced);
-  const material =
-    !needsOpaque && material_mode === "liquid" && supportsLens() ? "liquid" : "solid";
+  const material = needsOpaque ? "solid" : material_mode;
 
   useLayoutEffect(() => {
     const html = document.documentElement;
@@ -58,13 +40,10 @@ export function useMotionMode({ material_mode, motion_mode }: UiSettings): Appea
     // neither a scrolling toolbar nor a column slider has mounted yet.
     getGlassEngine()?.prepare(["pass"]);
     announceGlass("frame", "bend", "pass");
-    if (!reduced) {
-      // This starts the same singleton used by RangeSlider and Switch.
-      // The kit handles a failed context in each control's fallback.
-      void import("@/components/liquid-glass/controls/glass/runtime")
-        .then(({ getGlassRuntime }) => getGlassRuntime())
-        .catch(() => {});
-    }
-  }, [material, reduced]);
+    announceGlass("frame", "blob");
+    void import("@/components/liquid-glass/controls/glass/runtime")
+      .then(({ getGlassRuntime }) => getGlassRuntime())
+      .catch(() => {});
+  }, [material]);
   return useMemo(() => ({ material, reduced }), [material, reduced]);
 }

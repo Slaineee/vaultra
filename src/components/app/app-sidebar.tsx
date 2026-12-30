@@ -1,6 +1,7 @@
 import {
   type ReactNode,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -43,7 +44,7 @@ import {
 import { useAppearance } from "@/hooks/use-motion-mode";
 import { FACETS, GROUP_LABELS, type GroupKey, type Preset } from "@/lib/filters";
 import { duration, ease } from "@/lib/motion";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import type { Library, ManagementTab } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { WindowBrand } from "./app-title-bar";
@@ -114,6 +115,39 @@ function Highlight({ library = false, moving = true }: { library?: boolean; movi
   );
 }
 
+function SidebarTooltip({
+  collapsed,
+  content,
+  side = "right",
+  children,
+}: {
+  collapsed: boolean;
+  content: ReactNode;
+  side?: "right" | "top";
+  children: ReactNode;
+}) {
+  // Ctrl+B can move a trigger under a stationary pointer. Reset only the
+  // popup so it can't finish its exit at the new position or steal focus.
+  const layout = collapsed ? "icons" : "labels";
+  const enabled = !!content;
+  const [openIn, setOpenIn] = useState<typeof layout | null>(null);
+  useLayoutEffect(() => setOpenIn(null), [layout, enabled]);
+
+  return (
+    <Tooltip
+      open={enabled && openIn === layout}
+      onOpenChange={(open) => setOpenIn(enabled && open ? layout : null)}
+    >
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      {enabled && (
+        <TooltipContent key={layout} side={side}>
+          {content}
+        </TooltipContent>
+      )}
+    </Tooltip>
+  );
+}
+
 function NavButton({
   icon: Icon,
   label,
@@ -130,23 +164,20 @@ function NavButton({
   onClick: () => void;
 }) {
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <button
-          type="button"
-          className="nav-row"
-          aria-label={label}
-          aria-current={active ? "page" : undefined}
-          disabled={disabled}
-          onClick={onClick}
-        >
-          {active && <Highlight />}
-          <Icon aria-hidden />
-          <span className="nav-label">{label}</span>
-        </button>
-      </TooltipTrigger>
-      {collapsed && <TooltipContent side="right">{label}</TooltipContent>}
-    </Tooltip>
+    <SidebarTooltip collapsed={collapsed} content={collapsed && label}>
+      <button
+        type="button"
+        className="nav-row"
+        aria-label={label}
+        aria-current={active ? "page" : undefined}
+        disabled={disabled}
+        onClick={onClick}
+      >
+        {active && <Highlight />}
+        <Icon aria-hidden />
+        <span className="nav-label">{label}</span>
+      </button>
+    </SidebarTooltip>
   );
 }
 
@@ -436,7 +467,7 @@ export function AppSidebar({
     />
   );
 
-  return (
+  const rail = (
     <aside className="shell-nav" id="navigation" data-collapsed={collapsed} aria-label="侧栏">
       <WindowBrand />
       <LayoutGroup id="navigation">
@@ -444,19 +475,16 @@ export function AppSidebar({
           <NavGroup
             name="影片库"
             action={
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    className="create-library"
-                    type="button"
-                    aria-label="新建影片库"
-                    onClick={onCreate}
-                  >
-                    <Plus size={17} aria-hidden />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="right">新建影片库</TooltipContent>
-              </Tooltip>
+              <SidebarTooltip collapsed={collapsed} content="新建影片库">
+                <button
+                  className="create-library"
+                  type="button"
+                  aria-label="新建影片库"
+                  onClick={onCreate}
+                >
+                  <Plus size={17} aria-hidden />
+                </button>
+              </SidebarTooltip>
             }
           >
             <ul ref={listRef} className="nav-libraries">
@@ -530,33 +558,38 @@ export function AppSidebar({
                 return (
                   <li key={library.id}>
                     <ContextMenu>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <ContextMenuTrigger asChild>{button}</ContextMenuTrigger>
-                        </TooltipTrigger>
-                        {draggedId === null && (
-                          <TooltipContent side="right">
-                            <span className="block">
-                              {library.name} · {library.movie_count} 部
-                            </span>
-                            <span className="block text-primary">{library.path}</span>
-                            {libraries.length > 1 && (
-                              <span className="mt-1 block">拖动或按 Alt + ↑ / ↓ 排序</span>
-                            )}
-                          </TooltipContent>
-                        )}
-                      </Tooltip>
+                      <SidebarTooltip
+                        collapsed={collapsed}
+                        content={
+                          draggedId === null && (
+                            <>
+                              <span className="block">
+                                {library.name} · {library.movie_count} 部
+                              </span>
+                              <span className="block text-primary">{library.path}</span>
+                              {libraries.length > 1 && (
+                                <span className="mt-1 block">拖动或按 Alt + ↑ / ↓ 排序</span>
+                              )}
+                            </>
+                          )
+                        }
+                      >
+                        <ContextMenuTrigger asChild>{button}</ContextMenuTrigger>
+                      </SidebarTooltip>
                       <ContextMenuContent
                         aria-labelledby={"library-" + library.id}
                         className="w-44"
                       >
                         <ContextMenuGroup>
-                          <ContextMenuItem onSelect={() => onRename(library)}>
+                          <ContextMenuItem onSelectAfterClose={() => onRename(library)}>
                             <PencilLine aria-hidden />
                             重命名
                           </ContextMenuItem>
                           <ContextMenuSeparator />
-                          <ContextMenuItem variant="destructive" onSelect={() => onDelete(library)}>
+                          <ContextMenuItem
+                            variant="destructive"
+                            onSelectAfterClose={() => onDelete(library)}
+                          >
                             <Trash2 aria-hidden />
                             删除
                           </ContextMenuItem>
@@ -611,24 +644,24 @@ export function AppSidebar({
         )}
         <div className="nav-utilities">
           <NavButton icon={Settings} label="设置" collapsed={collapsed} onClick={onOpenSettings} />
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <button
-                className="rail-toggle"
-                type="button"
-                aria-label={toggleLabel}
-                aria-expanded={!collapsed}
-                aria-controls="navigation"
-                aria-keyshortcuts="Control+b"
-                onClick={onToggle}
-              >
-                <CollapseIcon size={17} aria-hidden />
-              </button>
-            </TooltipTrigger>
-            <TooltipContent side="top">{toggleLabel} · Ctrl+B</TooltipContent>
-          </Tooltip>
+          <SidebarTooltip collapsed={collapsed} content={toggleLabel + " · Ctrl+B"} side="top">
+            <button
+              className="rail-toggle"
+              type="button"
+              aria-label={toggleLabel}
+              aria-expanded={!collapsed}
+              aria-controls="navigation"
+              aria-keyshortcuts="Control+b"
+              onClick={onToggle}
+            >
+              <CollapseIcon size={17} aria-hidden />
+            </button>
+          </SidebarTooltip>
         </div>
       </div>
     </aside>
   );
+
+  // Hovering a labelled row must not prime the next icon for an instant hint.
+  return <TooltipProvider skipDelayDuration={0}>{rail}</TooltipProvider>;
 }

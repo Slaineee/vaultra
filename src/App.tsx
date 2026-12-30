@@ -696,7 +696,7 @@ function App() {
                   libraryName={selected?.name ?? ""}
                   busy={busyAction === "delete"}
                   movies={deleteTargets}
-                  open
+                  inSheet={selectedMovieId !== null}
                   onConfirm={() => void confirmDelete()}
                   onOpenChange={(open) => {
                     if (!open) {

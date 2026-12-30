@@ -1,9 +1,7 @@
-import type { ComponentProps } from "react";
+import { createContext, useContext, useRef, type ComponentProps, type RefObject } from "react";
 import { ChevronRight } from "lucide-react";
 import { ContextMenu as Primitive } from "radix-ui";
-import { GlassCard } from "@/components/liquid-glass/glass-card";
-import { surfaceCard } from "@/components/liquid-glass/glass-popup";
-import { usePanelDark } from "@/components/liquid-glass/glass-surface";
+import { GlassCard } from "@/components/liquid-glass";
 import { useAppearance } from "@/hooks/use-motion-mode";
 import { cn } from "@/lib/utils";
 
@@ -11,6 +9,10 @@ export const ContextMenu = Primitive.Root;
 export const ContextMenuGroup = Primitive.Group;
 export const ContextMenuSub = Primitive.Sub;
 export const ContextMenuSeparator = Primitive.Separator;
+
+// A dialog needs a durable opener. Wait for Radix to release its focus trap
+// and return to the library or movie before the new modal takes focus.
+const AfterClose = createContext<RefObject<(() => void) | undefined> | null>(null);
 
 export function ContextMenuTrigger(props: ComponentProps<typeof Primitive.Trigger>) {
   return <Primitive.Trigger data-slot="context-menu-trigger" {...props} />;
@@ -22,12 +24,11 @@ export function ContextMenuTrigger(props: ComponentProps<typeof Primitive.Trigge
  */
 function ContextPanel({ className, children, ...props }: ComponentProps<"div">) {
   const { material } = useAppearance();
-  const dark = usePanelDark();
   const classes = cn("menu-surface context-surface", className);
   const list = <div className="popup-list">{children}</div>;
   if (material === "liquid") {
     return (
-      <GlassCard {...surfaceCard(dark)} data-glass-skip="" className={classes} {...props}>
+      <GlassCard className={classes} {...props}>
         {list}
       </GlassCard>
     );
@@ -41,12 +42,26 @@ function ContextPanel({ className, children, ...props }: ComponentProps<"div">) 
 
 export function ContextMenuContent({
   children,
+  onCloseAutoFocus,
   ...props
 }: ComponentProps<typeof Primitive.Content>) {
+  const pending = useRef<(() => void) | undefined>(undefined);
   return (
     <Primitive.Portal>
-      <Primitive.Content data-slot="context-menu-content" {...props} asChild>
-        <ContextPanel>{children}</ContextPanel>
+      <Primitive.Content
+        data-slot="context-menu-content"
+        {...props}
+        onCloseAutoFocus={(event) => {
+          onCloseAutoFocus?.(event);
+          const action = pending.current;
+          pending.current = undefined;
+          if (action) queueMicrotask(action);
+        }}
+        asChild
+      >
+        <ContextPanel>
+          <AfterClose.Provider value={pending}>{children}</AfterClose.Provider>
+        </ContextPanel>
       </Primitive.Content>
     </Primitive.Portal>
   );
@@ -79,12 +94,20 @@ export function ContextMenuSubTrigger({
 
 export function ContextMenuItem({
   variant = "default",
+  onSelectAfterClose,
   ...props
-}: ComponentProps<typeof Primitive.Item> & { variant?: "default" | "destructive" }) {
+}: ComponentProps<typeof Primitive.Item> & {
+  variant?: "default" | "destructive";
+  onSelectAfterClose?: () => void;
+}) {
+  const pending = useContext(AfterClose);
   return (
     <Primitive.Item
       data-slot="context-menu-item"
       data-destructive={variant === "destructive" ? "" : undefined}
+      onSelect={() => {
+        if (pending) pending.current = onSelectAfterClose;
+      }}
       {...props}
     />
   );

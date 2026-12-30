@@ -17,7 +17,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { GlassButton } from "@/components/liquid-glass/glass-button";
+import { GlassButton } from "@/components/liquid-glass";
 import { openDialog } from "@/lib/overlays";
 import { useAppearance } from "@/hooks/use-motion-mode";
 import { Input } from "@/components/ui/input";
@@ -25,7 +25,6 @@ import { Label } from "@/components/ui/label";
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
@@ -164,6 +163,25 @@ function FilmTitle({ title }: { title: string }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const [expanded, setExpanded] = useState(false);
   const [clipped, setClipped] = useState(false);
+  // A multi-line title can still be readable after its first line has left.
+  // Observe the entire heading so reflow and resizing also update the bar.
+  useLayoutEffect(() => {
+    const node = heading.current;
+    const scroll = node?.closest(".detail-scroll");
+    if (!node || !scroll) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[entries.length - 1];
+        scroll.toggleAttribute("data-scrolled", !entry.isIntersecting);
+      },
+      { root: scroll },
+    );
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+      scroll.removeAttribute("data-scrolled");
+    };
+  }, []);
   useLayoutEffect(() => {
     const node = heading.current;
     if (!node || expanded) return;
@@ -205,22 +223,25 @@ function DetailAction({
   disabled: boolean;
   onClick: () => void;
 }) {
-  const { material, reduced } = useAppearance();
-  return material === "liquid" && !reduced ? (
+  const { material } = useAppearance();
+  return material === "liquid" ? (
     <GlassButton
-      size="sm"
+      size="md"
       icon={icon}
-      iconPosition="start"
+      aria-label={children}
+      title={children}
       material="tinted"
-      className={primary ? "bg-primary text-primary-foreground" : "bg-selected text-foreground"}
+      className={
+        primary
+          ? "w-10 !px-0 bg-primary text-primary-foreground"
+          : "w-10 !px-0 bg-selected text-foreground"
+      }
       disabled={disabled}
       onClick={onClick}
-    >
-      {children}
-    </GlassButton>
+    />
   ) : (
     <Button
-      size="sm"
+      size="lg"
       variant={primary ? "default" : "secondary"}
       disabled={disabled}
       onClick={onClick}
@@ -245,42 +266,34 @@ function DetailMenu({
   onOpenChange: (open: boolean) => void;
 }) {
   return (
-    <DropdownMenu open={open} onOpenChange={onOpenChange}>
-      <DropdownMenuTrigger
-        size="sm"
-        aria-label="影片操作"
-        title="影片操作"
-        className="w-8 !px-0"
-        disabled={busy}
-      >
+    <DropdownMenu actions open={open} onOpenChange={onOpenChange}>
+      <DropdownMenuTrigger aria-label="影片操作" title="影片操作" iconOnly disabled={busy}>
         <Ellipsis aria-hidden />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-44">
-        <DropdownMenuGroup>
-          <DropdownMenuItem onSelect={() => actions.revealLocation(summary)}>
-            <FolderOpen aria-hidden />
-            打开位置
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            disabled={!summary.cover_portrait}
-            onSelect={() => actions.openCover(summary, "portrait")}
-          >
-            <Image aria-hidden />
-            查看竖版封面
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            disabled={!summary.cover_landscape}
-            onSelect={() => actions.openCover(summary, "landscape")}
-          >
-            <Image aria-hidden />
-            查看横版封面
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem variant="destructive" onSelect={() => actions.remove(summary)}>
-            <Trash2 aria-hidden />
-            删除影片
-          </DropdownMenuItem>
-        </DropdownMenuGroup>
+        <DropdownMenuItem onSelect={() => actions.revealLocation(summary)}>
+          <FolderOpen aria-hidden />
+          打开位置
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          disabled={!summary.cover_portrait}
+          onSelect={() => actions.openCover(summary, "portrait")}
+        >
+          <Image aria-hidden />
+          查看竖版封面
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          disabled={!summary.cover_landscape}
+          onSelect={() => actions.openCover(summary, "landscape")}
+        >
+          <Image aria-hidden />
+          查看横版封面
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem variant="destructive" onSelect={() => actions.remove(summary)}>
+          <Trash2 aria-hidden />
+          删除影片
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -581,17 +594,10 @@ function DetailContents({
 
   const path = coverPathFor(movie, mode);
   return (
-    <div
-      className="detail-scroll"
-      onScroll={({ currentTarget }) => {
-        const scrolled = currentTarget.scrollTop > 56;
-        if (scrolled !== currentTarget.hasAttribute("data-scrolled")) {
-          currentTarget.toggleAttribute("data-scrolled", scrolled);
-        }
-      }}
-    >
+    <div className="detail-scroll">
       <div className="compact-heading" aria-hidden>
-        <div>
+        <div className="scroll-edge" />
+        <div className="compact-title">
           <span>{movie.code}</span> {movie.title}
         </div>
       </div>
@@ -757,6 +763,7 @@ function DetailContents({
               {remove && (
                 <ConfirmAction
                   key="remove-cover"
+                  inSheet
                   title="移除这张封面？"
                   description="将同时移除该作品在各影片库中共享的封面，只删除应用管理的副本。"
                   confirm="移除"

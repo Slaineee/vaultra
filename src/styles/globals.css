@@ -179,8 +179,9 @@ html[data-maximized] { --radius-window: 0px; }
 
 /* The component kit honours the OS preference. Honour the app's own
    reduced setting for ordinary controls and portals as well. */
-html[data-reduce-motion="true"] *, html[data-reduce-motion="true"] *::before,
-html[data-reduce-motion="true"] *::after {
+html[data-reduce-motion="true"] :not(
+  [data-glass-host], [data-glass-host] *, [data-glass-popup], [data-glass-popup] *
+) {
   animation-duration: 0.01ms !important;
   animation-iteration-count: 1 !important;
   animation-delay: 0s !important;

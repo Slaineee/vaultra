@@ -1,15 +1,8 @@
 import { useEffect, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { FolderOpen, Plus } from "lucide-react";
+import { FolderOpen } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { ShortFormDialog } from "@/components/ui/ShortFormDialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api, isDemoMode } from "@/lib/api";
@@ -22,12 +15,7 @@ type LibraryDialogProps = {
   onSubmit: (name: string, path: string) => Promise<void>;
 };
 
-export function LibraryDialog({
-  open,
-  busy,
-  onOpenChange,
-  onSubmit,
-}: LibraryDialogProps) {
+export function LibraryDialog({ open, busy, onOpenChange, onSubmit }: LibraryDialogProps) {
   const [name, setName] = useState("");
   const [path, setPath] = useState("");
   const [dragActive, setDragActive] = useState(false);
@@ -110,9 +98,15 @@ export function LibraryDialog({
   }, [open]);
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="relative overflow-hidden sm:max-w-[520px]">
-        {dragActive ? (
+    <ShortFormDialog
+      open={open}
+      title="新建影片库"
+      description="选择或拖入一个本地文件夹。Vaultra 只读取其中的视频，不会修改或移动文件。"
+      submit="创建"
+      valid={!!name.trim() && !!path.trim()}
+      onSubmit={() => onSubmit(name.trim(), path.trim())}
+      overlay={
+        dragActive ? (
           <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center rounded-[inherit] bg-background/94">
             <div className="flex flex-col items-center gap-2 text-center">
               <span className="grid size-10 place-items-center rounded-full bg-primary/15 text-primary">
@@ -121,80 +115,54 @@ export function LibraryDialog({
               <span className="text-sm font-medium">松开以填入文件夹</span>
             </div>
           </div>
+        ) : null
+      }
+      busy={busy}
+      onOpenChange={onOpenChange}
+    >
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="library-name">名称</Label>
+        <Input
+          id="library-name"
+          placeholder="例如：本机影片库"
+          required
+          value={name}
+          onChange={(event) => setName(event.currentTarget.value)}
+        />
+      </div>
+
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="library-path">文件夹</Label>
+        <div className="flex gap-2">
+          <Input
+            id="library-path"
+            placeholder="F:\\媒体\\影片"
+            required
+            value={path}
+            onChange={(event) => setPath(event.currentTarget.value)}
+          />
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={async () => {
+              const picked = await pickFolder();
+              if (picked) {
+                setPath(picked);
+                if (!name.trim()) {
+                  const segments = picked.split(/[\\/]/).filter(Boolean);
+                  setName(segments[segments.length - 1] ?? "");
+                }
+              }
+            }}
+          >
+            <FolderOpen className="size-4" aria-hidden />
+            浏览
+          </Button>
+        </div>
+        {dropError ? (
+          <p className="text-[11px] leading-relaxed text-destructive">{dropError}</p>
         ) : null}
-
-        <DialogHeader>
-          <DialogTitle>新建影片库</DialogTitle>
-          <DialogDescription>
-            指向一个本地文件夹，或直接把文件夹拖进来。Vaultra 只读取其中的视频文件，
-            不会修改或移动它们。
-          </DialogDescription>
-        </DialogHeader>
-
-          <form
-          autoComplete="off"
-          className="flex flex-col gap-4"
-          onSubmit={async (event) => {
-            event.preventDefault();
-            await onSubmit(name.trim(), path.trim());
-          }}
-        >
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="library-name">名称</Label>
-            <Input
-              autoFocus
-              id="library-name"
-              placeholder="例如：本机影片库"
-              required
-              value={name}
-              onChange={(event) => setName(event.currentTarget.value)}
-            />
-          </div>
-
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="library-path">文件夹</Label>
-            <div className="flex gap-2">
-              <Input
-                id="library-path"
-                placeholder="F:\\媒体\\影片"
-                required
-                value={path}
-                onChange={(event) => setPath(event.currentTarget.value)}
-              />
-              <Button
-                type="button"
-                variant="secondary"
-                onClick={async () => {
-                  const picked = await pickFolder();
-                  if (picked) {
-                    setPath(picked);
-                    if (!name.trim()) {
-                      const segments = picked.split(/[\\/]/).filter(Boolean);
-                      setName(segments[segments.length - 1] ?? "");
-                    }
-                  }
-                }}
-              >
-                <FolderOpen className="size-4" aria-hidden />
-                浏览
-              </Button>
-            </div>
-            {dropError ? (
-              <p className="text-[11px] leading-relaxed text-destructive">{dropError}</p>
-            ) : null}
-          </div>
-
-          <DialogFooter className="mt-2">
-            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
-              取消
-            </Button>
-            <Button disabled={busy || !name.trim() || !path.trim()} type="submit">
-              <Plus className="size-4" aria-hidden />
-              创建
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+      </div>
+    </ShortFormDialog>
   );
 }
