@@ -15,54 +15,14 @@ pub fn open_movie(
 ) -> Result<String, String> {
     let conn = store::open_app()?;
     let files = store::get_movie_files(&conn, movie_id, library_id)?;
-    if files.is_empty() {
-        return Err("该影片没有已入库的视频文件".to_string());
-    }
-
-    let mut opened = 0;
-    let mut missing = Vec::new();
-    let mut failed = Vec::new();
-
-    for file in &files {
-        let path = Path::new(&file.path);
-        if !path.exists() {
-            missing.push(file.path.clone());
-            continue;
-        }
-        // The row comes from the database, so it is not trusted to be a video:
-        // handing an arbitrary path to the shell would launch it as a program.
-        if !crate::scanner::is_video_path(path) {
-            crate::logger::warn(&format!(
-                "refusing to open a path that is not a video: {}",
-                file.path
-            ));
-            failed.push(file.path.clone());
-            continue;
-        }
-        match app.opener().open_path(file.path.clone(), None::<&str>) {
-            Ok(()) => opened += 1,
-            Err(error) => {
-                crate::logger::warn(&format!("opening the system player failed: {error}"));
-                failed.push(file.path.clone());
-            }
-        }
-    }
-
-    if opened == 0 {
-        if !missing.is_empty() {
-            return Err(format!("以下文件不存在：{}", missing.join("、")));
-        }
-        return Err(format!("无法启动系统播放器：{}", failed.join("、")));
-    }
-
-    if !missing.is_empty() {
-        crate::logger::warn(&format!(
-            "{} file(s) of movie {movie_id} are missing",
-            missing.len()
-        ));
-    }
-
-    Ok(format!("已打开 {opened} 个文件"))
+    let file = files.first().ok_or("该影片没有已入库的视频文件")?;
+    // A title can own several editions. Opening a title starts exactly the
+    // chosen default. A missing default must never open an unexpected edition.
+    let path = resolve_playable_file(&conn, file.id, library_id)?;
+    app.opener()
+        .open_path(path, None::<&str>)
+        .map_err(|e| format!("无法启动系统播放器。{e}"))?;
+    Ok("已打开默认文件".into())
 }
 
 /// Open exactly one library-scoped file.
@@ -90,7 +50,7 @@ fn resolve_playable_file(
     let file = store::get_movie_file(conn, file_id, library_id)?
         .ok_or_else(|| "当前影片库中找不到该文件".to_string())?;
     let path = Path::new(&file.path);
-    if !path.exists() {
+    if !path.is_file() {
         return Err(format!("文件不存在：{}", file.path));
     }
     if !crate::scanner::is_video_path(path) {

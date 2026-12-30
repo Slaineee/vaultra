@@ -1,4 +1,6 @@
+mod rules;
 use regex::Regex;
+pub use rules::{Matcher, ScanRules};
 use serde::Serialize;
 use std::ffi::OsStr;
 use std::fmt;
@@ -27,6 +29,7 @@ pub struct ScanReport {
     pub files: Vec<ScannedFile>,
     pub complete: bool,
     pub skipped_entries: usize,
+    pub excluded: usize,
     pub skipped_reasons: Vec<String>,
 }
 
@@ -36,6 +39,7 @@ impl ScanReport {
             files: Vec::new(),
             complete: true,
             skipped_entries: 0,
+            excluded: 0,
             skipped_reasons: Vec::new(),
         }
     }
@@ -197,8 +201,11 @@ fn parse_generic_code(stem: &str) -> Option<VideoCode> {
 /// length, so the slice stays on a char boundary.
 fn detect_part(stem: &str, code: &str) -> Option<u8> {
     let upper = stem.to_ascii_uppercase();
-    let code_start = upper.find(code)?;
-    let remainder = &upper[code_start + code.len()..];
+    let end = upper.find(code).map(|n| n + code.len()).or_else(|| {
+        let compact = code.replace('-', "");
+        upper.find(&compact).map(|n| n + compact.len())
+    })?;
+    let remainder = &upper[end..];
 
     PART_MARKER
         .captures(remainder)
@@ -217,7 +224,11 @@ fn is_ignored_prefix(prefix: &str) -> bool {
 /// The walk reads only paths and names: it opens no media and reads no file
 /// metadata, so scanning never touches a video's bytes. Persisting the result
 /// into `movies`/`files` rows is layered on top by the store.
+#[cfg(test)]
 pub fn scan_directory(root: &str) -> Result<ScanReport, String> {
+    scan_with_rules(root, &ScanRules::default().compile()?)
+}
+pub fn scan_with_rules(root: &str, rules: &Matcher) -> Result<ScanReport, String> {
     let root_path = PathBuf::from(root);
     if !root_path.is_dir() {
         return Err(format!("目录不存在或不可访问：{root}"));
@@ -228,10 +239,20 @@ pub fn scan_directory(root: &str) -> Result<ScanReport, String> {
     // folders and report a permission error for each. Pruning them from the
     // walk keeps the result complete and never asks for access.
     let root_is_volume = is_volume_root(&root_path);
+    let mut excluded_dirs = 0;
     let walker = WalkDir::new(&root_path)
         .follow_links(false)
         .into_iter()
-        .filter_entry(|entry| !is_protected_volume_entry(entry, root_is_volume));
+        .filter_entry(|entry| {
+            if is_protected_volume_entry(entry, root_is_volume) {
+                return false;
+            }
+            if rules.skip_folder(entry) {
+                excluded_dirs += 1;
+                return false;
+            }
+            true
+        });
     for entry in walker {
         let entry = match entry {
             Ok(entry) => entry,
@@ -251,9 +272,14 @@ pub fn scan_directory(root: &str) -> Result<ScanReport, String> {
             continue;
         }
 
-        report.files.push(scan_file_entry(entry.path()));
+        if rules.skip_file(entry.path()) {
+            report.excluded += 1;
+            continue;
+        }
+        report.files.push(rules.entry(entry.path()));
     }
 
+    report.excluded += excluded_dirs;
     report.files.sort_by(|left, right| {
         left.file_name
             .to_ascii_lowercase()
@@ -262,28 +288,19 @@ pub fn scan_directory(root: &str) -> Result<ScanReport, String> {
     Ok(report)
 }
 
+#[cfg(test)]
 pub fn scan_file(path: &str) -> Result<ScannedFile, String> {
-    let file_path = PathBuf::from(path);
-    if !file_path.is_file() {
-        return Err(format!("视频文件不存在：{path}"));
-    }
-
-    Ok(scan_file_entry(&file_path))
+    scan_selected(path, &ScanRules::default().compile()?)
 }
 
-fn scan_file_entry(path: &Path) -> ScannedFile {
-    let file_name = path
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned();
-    let code = parse_video_code(&file_name);
-
-    ScannedFile {
-        path: path.to_string_lossy().into_owned(),
-        file_name,
-        code,
+pub fn scan_selected(path: &str, matcher: &Matcher) -> Result<ScannedFile, String> {
+    let file = std::fs::canonicalize(path)
+        .map(crate::strip_verbatim_prefix)
+        .map_err(|e| format!("视频文件不可用。{e}"))?;
+    if !file.is_file() || !is_video_path(&file) {
+        return Err(format!("请选择支持的视频文件。{path}"));
     }
+    Ok(matcher.entry(&file))
 }
 
 #[cfg(test)]

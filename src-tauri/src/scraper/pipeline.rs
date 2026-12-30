@@ -1,18 +1,17 @@
-//! Orchestration: cache → provider chain → cover download → persistence.
-
-use std::fs;
-use std::path::Path;
+//! Orchestration: cache → selected provider → cover download → persistence.
 
 use reqwest::Client;
 
 use super::http::{self, HttpConfig};
 use super::{configured_source, javbus, javlibrary, ScrapeError, ScrapedMovie, Source};
-use crate::{media, store};
+use crate::{artwork, store};
 
 #[derive(Debug, Clone)]
 pub struct ScrapeSettings {
     pub source: String,
     pub base_javbus: String,
+    pub base_javdb: String,
+    pub base_jav321: String,
     pub base_javlibrary: String,
     /// Cloudflare clearance cookie for JavLibrary, harvested from the app's
     /// verification window (`cf_clearance=...`); empty until the user verifies.
@@ -28,6 +27,8 @@ impl Default for ScrapeSettings {
         Self {
             source: "javbus".to_string(),
             base_javbus: Source::Javbus.default_base().to_string(),
+            base_javdb: Source::Javdb.default_base().into(),
+            base_jav321: Source::Jav321.default_base().into(),
             base_javlibrary: Source::Javlibrary.default_base().to_string(),
             cookie_javlibrary: String::new(),
             proxy: None,
@@ -44,6 +45,8 @@ impl ScrapeSettings {
         Ok(Self {
             source: stored.scrape_source,
             base_javbus: stored.scrape_base_javbus,
+            base_javdb: stored.scrape_base_javdb,
+            base_jav321: stored.scrape_base_jav321,
             base_javlibrary: stored.scrape_base_javlibrary,
             cookie_javlibrary: stored.scrape_cookie_javlibrary,
             proxy: Some(stored.scrape_proxy).filter(|value| !value.trim().is_empty()),
@@ -66,6 +69,8 @@ impl ScrapeSettings {
     pub fn base_for(&self, source: Source) -> &str {
         match source {
             Source::Javbus => self.base_javbus.trim(),
+            Source::Javdb => self.base_javdb.trim(),
+            Source::Jav321 => self.base_jav321.trim(),
             Source::Javlibrary => self.base_javlibrary.trim(),
         }
     }
@@ -117,7 +122,10 @@ pub async fn fetch_metadata(
     // A user-picked candidate is always fetched fresh: the cache is keyed by
     // code only and cannot tell two works with the same code apart.
     if chosen_url.is_none() && use_cache {
-        if let Some(movie) = cache_lookup(code, source, settings.cache_days) {
+        if let Some(movie) = cache_lookup(code, source, settings.cache_days).filter(|m| {
+            super::codes_match(code, &m.code)
+                && super::site_url(settings.base_for(source), &m.source_url).is_some()
+        }) {
             return Ok(FetchedMetadata {
                 movie,
                 from_cache: true,
@@ -126,11 +134,18 @@ pub async fn fetch_metadata(
     }
 
     let base = settings.base_for(source);
+    if let Some(url) = chosen_url {
+        if super::site_url(base, url).is_none() {
+            return Err(ScrapeError::failed("候选链接与所选来源不一致，请重新搜索"));
+        }
+    }
     let result = match source {
         Source::Javbus => match chosen_url {
             Some(url) => javbus::fetch_detail_url(client, base, code, url).await,
             None => javbus::fetch_movie(client, base, code).await,
         },
+        Source::Javdb => super::javdb::fetch_movie(client, base, code, chosen_url).await,
+        Source::Jav321 => super::jav321::fetch_movie(client, base, code).await,
         Source::Javlibrary => match chosen_url {
             Some(url) => {
                 javlibrary::fetch_detail_url(client, base, code, url, settings.clearance()).await
@@ -141,8 +156,22 @@ pub async fn fetch_metadata(
 
     match result {
         Ok(mut movie) => {
+            if !super::codes_match(&movie.code, code) {
+                return Err(ScrapeError::failed("来源返回了其他番号，已跳过"));
+            }
+            movie.code = code.to_owned();
             movie.source = source.id().to_string();
-            if chosen_url.is_none() {
+            if let Some(url) = chosen_url {
+                // Jav321 looks up by code, with no stable "fetch by URL" endpoint.
+                // Refuse a changed result instead of silently rebinding it.
+                if matches!(source, Source::Jav321)
+                    && super::site_url(base, &movie.source_url) != super::site_url(base, url)
+                {
+                    return Err(ScrapeError::failed("来源的作品链接已变更，请重新核对"));
+                }
+                movie.source_url = url.to_string();
+            }
+            if chosen_url.is_none() && settings.cache_days > 0 {
                 cache_store(code, source, &movie);
             }
             Ok(FetchedMetadata {
@@ -177,49 +206,18 @@ pub async fn fetch_metadata(
 pub async fn download_cover(
     client: &Client,
     movie: &ScrapedMovie,
+    movie_id: i64,
     kind: store::CoverKind,
     url: &str,
-) -> std::result::Result<String, String> {
+) -> Result<artwork::Staged, String> {
     let referer = Some(movie.source_url.as_str()).filter(|value| !value.is_empty());
     let bytes = http::fetch_bytes(client, url, 12 * 1024 * 1024, referer).await?;
-
-    // A source that answers with an HTML error page, or with anything else that
-    // is not an image, must not end up on disk as a cover: the bytes are
-    // validated before anything is written.
-    if image::guess_format(&bytes).is_err() {
-        return Err("下载的内容不是图片".to_string());
-    }
-
-    let covers_dir = store::app_data_dir()?.join("covers");
-    fs::create_dir_all(&covers_dir).map_err(|error| error.to_string())?;
-
-    let extension = Path::new(url)
-        .extension()
-        .and_then(|value| value.to_str())
-        .map(|value| value.to_ascii_lowercase())
-        .filter(|value| matches!(value.as_str(), "jpg" | "jpeg" | "png" | "webp"))
-        .unwrap_or_else(|| "jpg".to_string());
-    let stem = format!(
-        "{}_{}",
-        crate::sanitize_file_stem(&movie.code),
-        kind.suffix()
-    );
-    let path = covers_dir.join(format!("{stem}.{extension}"));
-    fs::write(&path, &bytes).map_err(|error| format!("写入封面失败：{error}"))?;
-
-    // A source that answers with an absurd image must not end up in the
-    // library: this check is not best effort.
-    if let Err(error) = media::check_cover_size(&path) {
-        let _ = fs::remove_file(&path);
-        return Err(error);
-    }
-
-    let path_text = path
-        .to_str()
-        .ok_or_else(|| "封面路径不是有效文本".to_string())?
-        .to_string();
-
-    Ok(path_text)
+    let root = store::app_data_dir()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        artwork::Staged::from_bytes(&root, movie_id, kind, &bytes)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Map a scraped record onto the storage layer.
@@ -227,18 +225,23 @@ pub fn persist(
     conn: &rusqlite::Connection,
     movie_id: i64,
     movie: &ScrapedMovie,
+    confirmed_url: Option<&str>,
     cover_landscape: Option<&str>,
     cover_portrait: Option<&str>,
     force: bool,
 ) -> std::result::Result<store::ApplySummary, String> {
     let meta = store::ScrapedMeta {
         source: &movie.source,
+        // The persistent URL is a user's disambiguation decision. A unique
+        // search hit today is not consent to use it after a later code clash.
+        source_url: confirmed_url.unwrap_or_default(),
+        code: &movie.code,
         title: movie.title.as_deref(),
         release_date: movie.release_date.as_deref(),
         duration_secs: movie.duration_secs,
         director: movie.director.as_deref(),
         maker: movie.studio.as_deref(),
-        studio: movie.label.as_deref().or(movie.studio.as_deref()),
+        studio: movie.label.as_deref(),
         series: movie.series.as_deref(),
         genres: &movie.genres,
         actors: &movie.actors,
@@ -265,6 +268,60 @@ mod tests {
             0x00, 0x1F, 0x15, 0xC4, 0x89,
         ];
         assert!(image::guess_format(png).is_ok());
+    }
+
+    #[test]
+    fn leaves_missing_distributor_empty_instead_of_copying_the_maker() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        store::migrate(&conn).unwrap();
+        conn.execute("INSERT INTO movies (code) VALUES ('TEST-001')", [])
+            .unwrap();
+        let id = conn.last_insert_rowid();
+        let mut movie = ScrapedMovie {
+            studio: Some("synthetic maker".to_string()),
+            ..ScrapedMovie::default()
+        };
+        persist(&conn, id, &movie, None, None, None, false).unwrap();
+        let stored = store::get_movie(&conn, id).unwrap();
+        assert_eq!(stored.maker.as_deref(), Some("synthetic maker"));
+        assert!(stored.studio.is_none());
+        movie.label = Some("synthetic distributor".to_string());
+        persist(&conn, id, &movie, None, None, None, false).unwrap();
+        assert_eq!(
+            store::get_movie(&conn, id).unwrap().studio.as_deref(),
+            Some("synthetic distributor")
+        );
+    }
+
+    #[test]
+    fn only_confirmed_choices_persist_as_batch_bindings() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        store::migrate(&conn).unwrap();
+        conn.execute("INSERT INTO movies (code) VALUES ('TEST-005')", [])
+            .unwrap();
+        let id = conn.last_insert_rowid();
+        let movie = ScrapedMovie {
+            source: "javdb".into(),
+            code: "TEST-005".into(),
+            source_url: "https://example.invalid/v/1".into(),
+            ..Default::default()
+        };
+        persist(&conn, id, &movie, None, None, None, false).unwrap();
+        assert!(store::get_movie(&conn, id).unwrap().source_url.is_none());
+        persist(
+            &conn,
+            id,
+            &movie,
+            Some(&movie.source_url),
+            None,
+            None,
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            store::get_movie(&conn, id).unwrap().source_url.as_deref(),
+            Some(movie.source_url.as_str())
+        );
     }
 
     #[test]
@@ -311,6 +368,74 @@ mod tests {
             .is_none());
     }
 
+    #[test]
+    #[ignore = "network: hits configured public providers with a single lookup each"]
+    fn live_more_providers() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let client = http::build_client(&HttpConfig::default()).unwrap();
+        for source in [Source::Javdb, Source::Jav321] {
+            let base = source.default_base();
+            let code = "SSIS-455";
+            let result = rt.block_on(async {
+                match source {
+                    Source::Javdb => {
+                        super::super::javdb::fetch_movie(&client, base, code, None).await
+                    }
+                    Source::Jav321 => super::super::jav321::fetch_movie(&client, base, code).await,
+                    _ => unreachable!(),
+                }
+            });
+            match result {
+                Ok(m) => {
+                    assert!(crate::scraper::codes_match(&m.code, code));
+                    for (portrait, url) in [
+                        (true, m.cover_url_portrait.as_deref()),
+                        (false, m.cover_url_landscape.as_deref()),
+                    ] {
+                        let Some(url) = url else { continue };
+                        let size = rt
+                            .block_on(http::fetch_bytes(
+                                &client,
+                                url,
+                                12 * 1024 * 1024,
+                                Some(&m.source_url),
+                            ))
+                            .ok()
+                            .and_then(|bytes| image::load_from_memory(&bytes).ok())
+                            .map(|image| (image.width(), image.height()))
+                            .unwrap_or_default();
+                        println!(
+                            "{} expected_portrait={portrait} width={} height={}",
+                            source.id(),
+                            size.0,
+                            size.1
+                        );
+                    }
+                    println!(
+                        "{} title={} actors={} tags={} portrait={} landscape={}",
+                        source.id(),
+                        m.title.is_some(),
+                        m.actors.len(),
+                        m.genres.len(),
+                        m.cover_url_portrait.is_some(),
+                        m.cover_url_landscape.is_some()
+                    );
+                }
+                Err(e) => println!(
+                    "{} blocked={} transient={} not_found={} choices={}",
+                    source.id(),
+                    e.blocked,
+                    e.transient,
+                    e.not_found,
+                    e.candidates.len()
+                ),
+            }
+        }
+    }
+
     /// Live smoke test (ignored by default): `cargo test -- --ignored --nocapture`.
     /// Only counts and booleans are printed, never scraped content.
     #[test]
@@ -330,8 +455,8 @@ mod tests {
             Ok(movie) => movie,
             Err(error) => {
                 println!(
-                    "javbus live error: not_found={} message={}",
-                    error.not_found, error.message
+                    "javbus live error: not_found={} blocked={} transient={}",
+                    error.not_found, error.blocked, error.transient
                 );
                 panic!("javbus fetch failed");
             }
@@ -369,20 +494,20 @@ mod tests {
             .build()
             .unwrap();
         let client = http::build_client(&HttpConfig::default()).unwrap();
-        let error = runtime
-            .block_on(javbus::fetch_movie(
-                &client,
-                Source::Javbus.default_base(),
-                "ANX-001",
-            ))
-            .expect_err("several works share this code");
+        let Err(error) = runtime.block_on(javbus::fetch_movie(
+            &client,
+            Source::Javbus.default_base(),
+            "ANX-001",
+        )) else {
+            panic!("several works share this code")
+        };
+        assert!(error.candidates.len() >= 2, "expected several candidates");
         println!(
             "ambiguous code: candidates={} first_has_date={} first_has_thumb={}",
             error.candidates.len(),
             error.candidates[0].release_date.is_some(),
             error.candidates[0].thumb_url.is_some(),
         );
-        assert!(error.candidates.len() >= 2, "expected several candidates");
         assert!(
             error
                 .candidates
@@ -420,8 +545,8 @@ mod tests {
                 movie.cover_url_portrait.is_some(),
             ),
             Err(error) => println!(
-                "javlibrary live unavailable: not_found={} message={}",
-                error.not_found, error.message
+                "javlibrary live unavailable: not_found={} needs_verification={}",
+                error.not_found, error.needs_verification
             ),
         }
     }
@@ -431,11 +556,7 @@ mod tests {
     #[test]
     #[ignore = "network: hits javbus.com and writes to a temp data dir"]
     fn live_scrape_end_to_end() {
-        let data_dir = std::env::temp_dir().join(format!("vaultra-scrape-{}", std::process::id()));
-        std::fs::create_dir_all(&data_dir).unwrap();
-        // Safe here: this ignored test runs alone.
-        std::env::set_var("VAULTRA_DATA_DIR", &data_dir);
-
+        let root = store::TestRoot::create();
         let conn = store::open_app().unwrap();
         conn.execute(
             "INSERT INTO movies (code, title) VALUES ('SSIS-455', NULL)",
@@ -478,6 +599,7 @@ mod tests {
             .block_on(download_cover(
                 &client,
                 &fetched.movie,
+                target.id,
                 store::CoverKind::Landscape,
                 &landscape_url,
             ))
@@ -491,20 +613,22 @@ mod tests {
             .block_on(download_cover(
                 &client,
                 &fetched.movie,
+                target.id,
                 store::CoverKind::Portrait,
                 &portrait_url,
             ))
             .expect("portrait download should succeed");
         assert!(
-            portrait.contains("_portrait"),
+            portrait.key().contains("_portrait"),
             "portrait is stored in its own slot"
         );
         let summary = persist(
             &conn,
             target.id,
             &fetched.movie,
-            Some(&cover),
-            Some(&portrait),
+            None,
+            Some(cover.key()),
+            Some(portrait.key()),
             false,
         )
         .unwrap();
@@ -515,7 +639,7 @@ mod tests {
             summary.filled.len(),
             summary.tags,
             summary.actors,
-            Path::new(&portrait).exists(),
+            artwork::exists(portrait.key()),
             detail.title.is_some(),
             detail.release_date.is_some(),
             detail.actors.is_some(),
@@ -526,16 +650,20 @@ mod tests {
         assert!(detail.actors.is_some(), "actors written");
         assert!(!summary.filled.is_empty(), "summary records fills");
         let cover_path = detail.cover_landscape.expect("cover path stored");
-        assert!(Path::new(&cover_path).exists(), "cover file exists on disk");
+        assert!(artwork::exists(&cover_path), "cover file exists on disk");
         let portrait_path = detail.cover_portrait.expect("portrait path stored");
         assert!(
-            Path::new(&portrait_path).exists(),
+            artwork::exists(&portrait_path),
             "derived portrait exists on disk"
         );
         assert!(detail.scraped_at.is_some(), "scraped_at stamped");
         assert!(detail.scrape_error.is_none(), "no error recorded");
 
+        cover.publish();
+        portrait.publish();
         drop(conn);
-        let _ = fs::remove_dir_all(&data_dir);
+        let path = root.0.clone();
+        drop(root);
+        assert!(!path.exists(), "the temporary library must be removed");
     }
 }

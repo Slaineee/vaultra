@@ -98,14 +98,14 @@ fn page_error(stage: &str, error: http::FetchError) -> ScrapeError {
             "JavLibrary {stage}需要人机验证（{error}），请在设置里点击「验证」"
         ))
     } else {
-        ScrapeError::failed(format!("JavLibrary {stage}：{error}"))
+        super::public_page_error(error)
     }
 }
 
 /// DMM publishes the same jacket twice and both sizes match this app's slots
 /// exactly: `<name>ps.jpg` is 147x200 (portrait), `<name>pl.jpg` is 800x535
 /// (landscape). JavLibrary links one of them, so the other is derived.
-fn dmm_cover_pair(src: &str) -> (Option<String>, Option<String>) {
+pub(super) fn dmm_cover_pair(src: &str) -> (Option<String>, Option<String>) {
     let lower = src.to_ascii_lowercase();
     if lower.ends_with("ps.jpg") {
         let stem = &src[..src.len() - "ps.jpg".len()];
@@ -127,6 +127,10 @@ pub fn parse_detail(html: &str, page_url: &str, code: &str) -> Option<ScrapedMov
     let title =
         first_text(&document, "#video_title h3").or_else(|| first_text(&document, "#video_title"));
 
+    let id_text = first_text(&document, "#video_id .text")?;
+    if !codes_match(&id_text, code) {
+        return None;
+    }
     let mut scraped = ScrapedMovie {
         source: "javlibrary".to_string(),
         source_url: page_url.to_string(),
@@ -135,9 +139,6 @@ pub fn parse_detail(html: &str, page_url: &str, code: &str) -> Option<ScrapedMov
         ..ScrapedMovie::default()
     };
 
-    if let Some(id_text) = first_text(&document, "#video_id .text") {
-        scraped.code = normalize_code(&id_text);
-    }
     if let Some(date) = first_text(&document, "#video_date .text") {
         scraped.release_date = normalize_date(&date);
     }
@@ -240,7 +241,7 @@ pub fn parse_search(html: &str, page_url: &str, code: &str) -> Vec<SearchHit> {
                     .find(|part| codes_match(part, code))
                     .map(str::to_string)
             })
-            .unwrap_or_else(|| code.to_string());
+            .unwrap_or_default();
 
         hits.push(SearchHit {
             code: normalize_code(&hit_code),
@@ -356,6 +357,9 @@ pub async fn fetch_detail_url(
     clearance: Option<&str>,
 ) -> std::result::Result<ScrapedMovie, ScrapeError> {
     let cookie = cookie_header(clearance);
+    if super::site_url(base, url).is_none() {
+        return Err(ScrapeError::failed("详情页域名与设置不一致"));
+    }
     let detail_html = fetch_page(client, url, base, &cookie)
         .await
         .map_err(|error| page_error("详情页", error))?;
@@ -420,6 +424,12 @@ mod tests {
             scraped.cover_url_landscape.as_deref(),
             Some("https://pics.dmm.co.jp/mono/movie/adult/1test001/1test001pl.jpg")
         );
+    }
+
+    #[test]
+    fn ignores_non_detail_pages_and_unrelated_ids() {
+        assert!(parse_detail(r#"<div id="video_title">No ID</div>"#, PAGE, "TEST-001").is_none());
+        assert!(parse_detail(DETAIL_LANDSCAPE, PAGE, "TEST-002").is_none());
     }
 
     #[test]
@@ -554,7 +564,8 @@ mod tests {
             },
         );
         assert!(!missing.needs_verification);
-        assert!(!missing.not_found);
+        assert!(missing.not_found);
+        assert!(!missing.transient);
     }
 
     /// Live probe (ignored): prints the size of the DMM jacket pair, which is
@@ -582,12 +593,11 @@ mod tests {
                 .map(|image| (image.width(), image.height()))
                 .unwrap_or((0, 0));
             println!(
-                "cover probe: {} bytes={} size={}x{} ratio={:.3}",
-                url.rsplit('/').next().unwrap_or(url),
+                "cover probe: bytes={} width={} height={} portrait={}",
                 bytes.len(),
                 size.0,
                 size.1,
-                size.0 as f32 / size.1.max(1) as f32
+                size.0 < size.1
             );
         }
     }
@@ -614,8 +624,8 @@ mod tests {
                     movie.cover_url_landscape.is_some()
                 ),
                 Err(error) => println!(
-                    "javlibrary live blocked: needs_verification={} not_found={} message={}",
-                    error.needs_verification, error.not_found, error.message
+                    "javlibrary live blocked: needs_verification={} not_found={}",
+                    error.needs_verification, error.not_found
                 ),
             }
         });

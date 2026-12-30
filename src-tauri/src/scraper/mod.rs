@@ -1,4 +1,4 @@
-//! Metadata scraping for javbus / javlibrary.
+//! Configured public metadata providers.
 //!
 //! Network access lives in Rust only. Providers are split into pure parsing
 //! functions (unit tested against synthetic fixtures) and a thin fetch layer,
@@ -10,7 +10,9 @@ use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 
 pub mod http;
+pub mod jav321;
 pub mod javbus;
+pub mod javdb;
 pub mod javlibrary;
 pub mod pipeline;
 
@@ -19,6 +21,8 @@ pub mod pipeline;
 #[serde(rename_all = "lowercase")]
 pub enum Source {
     Javbus,
+    Javdb,
+    Jav321,
     Javlibrary,
 }
 
@@ -26,6 +30,8 @@ impl Source {
     pub fn id(&self) -> &'static str {
         match self {
             Self::Javbus => "javbus",
+            Self::Javdb => "javdb",
+            Self::Jav321 => "jav321",
             Self::Javlibrary => "javlibrary",
         }
     }
@@ -33,6 +39,8 @@ impl Source {
     pub fn label(&self) -> &'static str {
         match self {
             Self::Javbus => "JavBus",
+            Self::Javdb => "JavDB",
+            Self::Jav321 => "Jav321",
             Self::Javlibrary => "JavLibrary",
         }
     }
@@ -40,6 +48,8 @@ impl Source {
     pub fn default_base(&self) -> &'static str {
         match self {
             Self::Javbus => "https://www.javbus.com",
+            Self::Javdb => "https://javdb.com",
+            Self::Jav321 => "https://www.jav321.com",
             Self::Javlibrary => "https://www.javlibrary.com",
         }
     }
@@ -75,12 +85,14 @@ pub struct SearchHit {
     pub thumb_url: Option<String>,
 }
 
-/// A code with no usable result from any configured source.
+/// A failed or ambiguous lookup on the selected source.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScrapeError {
     pub message: String,
-    /// True when every source answered but none knew the code.
+    /// True when the selected source returned no matching work.
     pub not_found: bool,
+    pub blocked: bool,
+    pub transient: bool,
     /// Several works share the requested code: the user has to pick one.
     pub candidates: Vec<SearchHit>,
     /// The source demanded a browser check (Cloudflare) instead of the page,
@@ -89,9 +101,23 @@ pub struct ScrapeError {
 }
 
 impl ScrapeError {
+    pub fn blocked(message: impl Into<String>) -> Self {
+        Self {
+            blocked: true,
+            ..Self::failed(message)
+        }
+    }
+    pub fn transient(message: impl Into<String>) -> Self {
+        Self {
+            transient: true,
+            ..Self::failed(message)
+        }
+    }
     pub fn not_found(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
+            blocked: false,
+            transient: false,
             not_found: true,
             candidates: Vec::new(),
             needs_verification: false,
@@ -101,6 +127,8 @@ impl ScrapeError {
     pub fn failed(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
+            blocked: false,
+            transient: false,
             not_found: false,
             candidates: Vec::new(),
             needs_verification: false,
@@ -111,6 +139,8 @@ impl ScrapeError {
     pub fn ambiguous(message: impl Into<String>, candidates: Vec<SearchHit>) -> Self {
         Self {
             message: message.into(),
+            blocked: false,
+            transient: false,
             not_found: false,
             candidates,
             needs_verification: false,
@@ -122,6 +152,8 @@ impl ScrapeError {
     pub fn challenge(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
+            blocked: false,
+            transient: false,
             not_found: false,
             candidates: Vec::new(),
             needs_verification: true,
@@ -133,9 +165,41 @@ impl ScrapeError {
 /// a failure is reported so the user can retry or change the setting.
 pub fn configured_source(setting: &str) -> Source {
     match setting {
+        "javdb" => Source::Javdb,
+        "jav321" => Source::Jav321,
         "javlibrary" => Source::Javlibrary,
         _ => Source::Javbus,
     }
+}
+
+fn public_page_error(err: http::FetchError) -> ScrapeError {
+    match err.status {
+        Some(403 | 429 | 401) => ScrapeError::blocked(err.message),
+        Some(404 | 410) => ScrapeError::not_found(err.message),
+        None | Some(500..=599) => ScrapeError::transient(err.message),
+        _ => ScrapeError::failed(err.message),
+    }
+}
+
+pub fn site_url(base: &str, target: &str) -> Option<reqwest::Url> {
+    let base = reqwest::Url::parse(base).ok()?;
+    let url = base.join(target.trim()).ok()?;
+    (matches!(url.scheme(), "https" | "http")
+        && url.origin() == base.origin()
+        && url.username().is_empty()
+        && url.password().is_none())
+    .then_some(url)
+}
+
+fn image_link(base: &str, path: &str) -> Option<String> {
+    if path.trim().is_empty() {
+        return None;
+    }
+    let url = reqwest::Url::parse(base).ok()?.join(path.trim()).ok()?;
+    (matches!(url.scheme(), "https" | "http")
+        && url.username().is_empty()
+        && url.password().is_none())
+    .then(|| url.to_string())
 }
 
 /// Trim, drop empties and de-duplicate while keeping the source order.
@@ -322,7 +386,8 @@ pub fn normalize_code(value: &str) -> String {
 }
 
 pub fn codes_match(left: &str, right: &str) -> bool {
-    normalize_code(left) == normalize_code(right)
+    let code = normalize_code(left);
+    !code.is_empty() && code == normalize_code(right)
 }
 
 #[cfg(test)]
@@ -405,6 +470,7 @@ mod tests {
         assert!(codes_match("abc-123", "ABC-123"));
         assert!(codes_match("ssis 455", "SSIS-455"));
         assert!(!codes_match("SSIS-455", "SSIS-456"));
+        assert!(!codes_match("-", "?"));
     }
 
     #[test]

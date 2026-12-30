@@ -4943,8 +4943,9 @@ dependencies = [
 
 [[package]]
 name = "vaultra"
-version = "0.6.6"
+version = "0.7.0"
 dependencies = [
+ "encoding_rs",
  "image",
  "regex",
  "reqwest",
@@ -4959,6 +4960,8 @@ dependencies = [
  "tokio",
  "urlencoding",
  "walkdir",
+ "webview2-com",
+ "windows",
 ]
 
 [[package]]
