@@ -14,17 +14,7 @@ export async function pickFolder(): Promise<string | null> {
   return typeof selected === "string" ? selected : null;
 }
 
-const VIDEO_EXTENSIONS = [
-  "mp4",
-  "mkv",
-  "avi",
-  "wmv",
-  "ts",
-  "mov",
-  "flv",
-  "webm",
-  "m2ts",
-];
+export const VIDEO_EXTENSIONS = ["mp4", "mkv", "avi", "wmv", "ts", "mov", "flv", "webm", "m2ts"];
 
 const IMAGE_EXTENSIONS = ["jpg", "jpeg", "png", "webp", "bmp"];
 
@@ -50,6 +40,16 @@ export async function pickCoverImage(kind: "portrait" | "landscape"): Promise<st
     multiple: false,
     title: kind === "portrait" ? "选择竖版封面" : "选择横版封面",
     filters: [{ name: "图片", extensions: IMAGE_EXTENSIONS }],
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
+export async function pickVideoFile(): Promise<string | null> {
+  if (isDemoMode) return "F:\\演示影片库\\已重新定位.mp4";
+  const selected = await open({
+    multiple: false,
+    title: "重新定位视频文件",
+    filters: [{ name: "视频文件", extensions: VIDEO_EXTENSIONS }],
   });
   return typeof selected === "string" ? selected : null;
 }

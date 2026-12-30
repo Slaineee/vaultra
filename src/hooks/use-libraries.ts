@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
 import type { Library, LibraryDeleteSummary } from "@/lib/types";
@@ -8,9 +8,12 @@ export function useLibraries() {
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
 
+  const latest = useRef(0);
   const refresh = useCallback(async () => {
+    const request = ++latest.current;
     try {
       const next = await api.listLibraries();
+      if (request !== latest.current) return;
       setLibraries(next);
       setSelectedId((current) =>
         current !== null && next.some((library) => library.id === current)
@@ -18,9 +21,9 @@ export function useLibraries() {
           : (next[0]?.id ?? null),
       );
     } catch (error) {
-      toast.error(`读取影片库失败：${error}`);
+      if (request === latest.current) toast.error(`读取影片库失败：${error}`);
     } finally {
-      setLoading(false);
+      if (request === latest.current) setLoading(false);
     }
   }, []);
 
@@ -45,9 +48,7 @@ export function useLibraries() {
         throw new Error("影片库名称不能为空");
       }
       setLibraries((previous) =>
-        previous.map((library) =>
-          library.id === id ? { ...library, name: trimmed } : library,
-        ),
+        previous.map((library) => (library.id === id ? { ...library, name: trimmed } : library)),
       );
       try {
         await api.renameLibrary(id, trimmed);

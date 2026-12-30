@@ -1,4 +1,5 @@
 import {
+  type ReactNode,
   useEffect,
   useRef,
   useState,
@@ -6,30 +7,65 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { flushSync } from "react-dom";
+import { LayoutGroup, motion } from "motion/react";
 import {
-  FolderPlus,
+  Bookmark,
+  Building2,
+  Clapperboard,
+  ClipboardList,
+  DatabaseZap,
+  Film,
+  FolderClosed,
+  FolderOpen,
   GripVertical,
-  Library as LibraryIcon,
+  HeartPulse,
+  Inbox,
+  ListVideo,
   LoaderCircle,
   PencilLine,
-  Settings2,
+  Plus,
+  Settings,
+  Tags,
   Trash2,
+  UsersRound,
+  type LucideIcon,
 } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import {
   ContextMenu,
   ContextMenuContent,
+  ContextMenuGroup,
   ContextMenuItem,
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
-import { ScrollArea } from "@/components/ui/scroll-area";
+import { useAppearance } from "@/hooks/use-motion-mode";
+import { FACETS, GROUP_LABELS, type GroupKey, type Preset } from "@/lib/filters";
+import { duration, ease } from "@/lib/motion";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import type { Library } from "@/lib/types";
+import type { Library, ManagementTab } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
+const icons: Record<GroupKey, LucideIcon> = {
+  actor: UsersRound,
+  series: ListVideo,
+  maker: Clapperboard,
+  studio: Building2,
+  category: Tags,
+};
+const tools = [
+  ["pending", "待处理", Inbox],
+  ["jobs", "刮削任务", ClipboardList],
+  ["health", "健康检查", HeartPulse],
+] as const;
+
 type AppSidebarProps = {
+  collapsed: boolean;
+  section: GroupKey | "all";
+  presets: Preset[];
+  activePreset?: string;
+  onBrowse: (key: GroupKey | "all") => void;
+  onPreset: (preset: Preset) => void;
+  onManage: (tab: ManagementTab) => void;
   libraries: Library[];
   selectedId: number | null;
   pendingId: number | null;
@@ -53,8 +89,91 @@ type LibraryDragSession = {
   centers: Map<number, number>;
 };
 
-/** The sidebar only creates, orders and switches libraries. */
+function Highlight({ library = false, moving = true }: { library?: boolean; moving?: boolean }) {
+  const { reduced } = useAppearance();
+  const className = cn("nav-highlight", library && "library-highlight");
+  if (reduced || !moving) return <span aria-hidden className={className} />;
+  return (
+    <motion.span
+      aria-hidden
+      className={className}
+      layoutId={library ? "library" : "section"}
+      transition={{ duration: duration.navigation, ease }}
+    >
+      <motion.span
+        className="nav-glint"
+        initial={{ scaleX: 0.94, scaleY: 1.08 }}
+        animate={{ scaleX: 1, scaleY: 1 }}
+        transition={{ duration: duration.navigation, ease }}
+      />
+    </motion.span>
+  );
+}
+
+function NavButton({
+  icon: Icon,
+  label,
+  active,
+  collapsed,
+  disabled,
+  onClick,
+}: {
+  icon: LucideIcon;
+  label: string;
+  active?: boolean;
+  collapsed: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          className="nav-row"
+          aria-label={label}
+          aria-current={active ? "page" : undefined}
+          disabled={disabled}
+          onClick={onClick}
+        >
+          {active && <Highlight />}
+          <Icon aria-hidden />
+          <span className="nav-label">{label}</span>
+        </button>
+      </TooltipTrigger>
+      {collapsed && <TooltipContent side="right">{label}</TooltipContent>}
+    </Tooltip>
+  );
+}
+
+function NavGroup({
+  name,
+  action,
+  children,
+}: {
+  name: string;
+  action?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <section className="nav-group" aria-label={name}>
+      <div className="nav-heading">
+        <h2>{name}</h2>
+        {action}
+      </div>
+      {children}
+    </section>
+  );
+}
+
 export function AppSidebar({
+  collapsed,
+  section,
+  presets,
+  activePreset,
+  onBrowse,
+  onPreset,
+  onManage,
   libraries,
   selectedId,
   pendingId,
@@ -67,6 +186,7 @@ export function AppSidebar({
   onDelete,
   onReorder,
 }: AppSidebarProps) {
+  const { reduced } = useAppearance();
   const [draggedId, setDraggedId] = useState<number | null>(null);
   const [settlingId, setSettlingId] = useState<number | null>(null);
   const [previewOrder, setPreviewOrder] = useState<number[] | null>(null);
@@ -110,15 +230,8 @@ export function AppSidebar({
     setPreviewOrder(nextOrder);
   };
 
-  const beginLibraryDrag = (
-    event: ReactPointerEvent<HTMLButtonElement>,
-    libraryId: number,
-  ) => {
-    if (
-      event.button !== 0 ||
-      settlingId !== null ||
-      pendingId === libraryId
-    ) {
+  const beginLibraryDrag = (event: ReactPointerEvent<HTMLButtonElement>, libraryId: number) => {
+    if (event.button !== 0 || settlingId !== null || pendingId === libraryId) {
       return;
     }
     resetDragState();
@@ -207,9 +320,7 @@ export function AppSidebar({
       const actualIndex = libraryIds.indexOf(session.libraryId);
       const finalIndex = finalOrder.indexOf(session.libraryId);
       const finalOffset =
-        actualIndex >= 0 && finalIndex >= 0
-          ? (finalIndex - actualIndex) * session.pitch
-          : 0;
+        actualIndex >= 0 && finalIndex >= 0 ? (finalIndex - actualIndex) * session.pitch : 0;
 
       flushSync(() => {
         setDraggedId(null);
@@ -246,13 +357,7 @@ export function AppSidebar({
         }, 0);
       };
 
-      const motionMode = document.documentElement.dataset.motion;
-      const reducedMotion =
-        motionMode === "reduced" ||
-        (motionMode !== "full" &&
-          window.matchMedia("(prefers-reduced-motion: reduce)").matches);
-
-      if (reducedMotion || typeof element.animate !== "function") {
+      if (reduced || typeof element.animate !== "function") {
         commitDrop();
         return;
       }
@@ -265,8 +370,8 @@ export function AppSidebar({
           { transform: `translate3d(0, ${finalOffset}px, 0)` },
         ],
         {
-          duration: 220,
-          easing: "cubic-bezier(0.16, 1, 0.3, 1)",
+          duration: duration.navigation * 1000,
+          easing: "cubic-bezier(" + ease.join(",") + ")",
           fill: "both",
         },
       );
@@ -294,15 +399,11 @@ export function AppSidebar({
     event: ReactKeyboardEvent<HTMLButtonElement>,
     libraryId: number,
   ) => {
-    if (
-      !event.altKey ||
-      (event.key !== "ArrowUp" && event.key !== "ArrowDown")
-    ) {
+    if (!event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) {
       return;
     }
     const index = libraries.findIndex((library) => library.id === libraryId);
-    const targetIndex =
-      event.key === "ArrowUp" ? index - 1 : index + 1;
+    const targetIndex = event.key === "ArrowUp" ? index - 1 : index + 1;
     if (index < 0 || targetIndex < 0 || targetIndex >= libraries.length) {
       return;
     }
@@ -316,223 +417,191 @@ export function AppSidebar({
   const visualOrder = previewOrder ?? libraryIds;
   const dragPitch = dragSessionRef.current?.pitch ?? 0;
 
+  const browse = (key: GroupKey | "all") => (
+    <NavButton
+      key={key}
+      icon={key === "all" ? Film : icons[key]}
+      label={key === "all" ? "全部影片" : GROUP_LABELS[key]}
+      disabled={selectedId === null}
+      active={selectedId !== null && activePreset === undefined && section === key}
+      collapsed={collapsed}
+      onClick={() => onBrowse(key)}
+    />
+  );
+
   return (
-    <aside className="shell-nav flex h-full w-[264px] shrink-0 flex-col border-y-0 border-l-0 border-r">
-      <div className="px-3 pt-3">
-        <Button
-          className="w-full justify-start gap-2 border-primary/20 bg-primary/12 text-foreground hover:bg-primary/18"
-          size="sm"
-          variant="outline"
-          onClick={onCreate}
-        >
-          <FolderPlus className="size-4" aria-hidden />
-          新建影片库
-        </Button>
-      </div>
-
-      <div className="flex items-baseline justify-between px-5 pt-4 pb-2">
-        <span className="text-[11px] font-medium text-muted-foreground">影片库</span>
-        <span className="text-[11px] tabular-nums text-muted-foreground">
-          {libraries.length}
-        </span>
-      </div>
-
-      <ScrollArea className="min-h-0 flex-1 px-3">
-        {libraries.length === 0 ? (
-          <p className="rounded-lg border border-dashed border-border px-3 py-3 text-[11px] leading-relaxed text-muted-foreground">
-            还没有影片库。指定一个本地文件夹即可开始，Vaultra 不会修改其中的文件。
-          </p>
-        ) : (
-          <ul ref={listRef} className="flex flex-col gap-1 pb-3">
-            {libraries.map((library) => {
-              const active = library.id === selectedId;
-              const actualIndex = libraries.findIndex(
-                (item) => item.id === library.id,
-              );
-              const visualIndex = visualOrder.indexOf(library.id);
-              const offset =
-                actualIndex >= 0 && visualIndex >= 0
-                  ? (visualIndex - actualIndex) * dragPitch
-                  : 0;
-              const dragging = draggedId === library.id;
-              const settling = settlingId === library.id;
-              const pending = pendingId === library.id;
-              const lifted = dragging || settling;
-              const transform = dragging
-                ? "translate3d(0, var(--drag-y, 0px), 0)"
-                : settling
+    <aside className="shell-nav" id="navigation" data-collapsed={collapsed} aria-label="侧栏">
+      <LayoutGroup id="navigation">
+        <nav className="nav-scroll" aria-label="资料库导航">
+          <NavGroup
+            name="影片库"
+            action={
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    className="create-library"
+                    type="button"
+                    aria-label="新建影片库"
+                    onClick={onCreate}
+                  >
+                    <Plus size={17} aria-hidden />
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent side="right">新建影片库</TooltipContent>
+              </Tooltip>
+            }
+          >
+            <ul ref={listRef} className="nav-libraries">
+              {libraries.map((library, index) => {
+                const active = library.id === selectedId;
+                const offset = (visualOrder.indexOf(library.id) - index) * dragPitch;
+                const lifted = draggedId === library.id || settlingId === library.id;
+                const pending = pendingId === library.id;
+                const Icon = active ? FolderOpen : FolderClosed;
+                const transform = lifted
                   ? "translate3d(0, var(--drag-y, 0px), 0)"
-                  : offset !== 0
+                  : offset
                     ? `translate3d(0, ${offset}px, 0)`
                     : undefined;
-              const button = (
-                <button
-                  type="button"
-                  aria-busy={pending}
-                  aria-current={active ? "true" : undefined}
-                  aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
-                  data-library-id={library.id}
-                  onClick={() => {
-                    if (suppressClickRef.current === library.id) {
-                      suppressClickRef.current = null;
-                      return;
-                    }
-                    onSelect(library.id);
-                  }}
-                  onClickCapture={(event) => {
-                    if (suppressClickRef.current === library.id) {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      suppressClickRef.current = null;
-                    }
-                  }}
-                  onKeyDown={(event) =>
-                    handleLibraryKeyDown(event, library.id)
-                  }
-                  onFocus={() => onPrefetch(library.id)}
-                  onPointerCancel={resetDragState}
-                  onPointerDown={(event) =>
-                    beginLibraryDrag(event, library.id)
-                  }
-                  onPointerEnter={() => onPrefetch(library.id)}
-                  onPointerMove={moveLibraryDrag}
-                  onPointerUp={endLibraryDrag}
-                  style={transform ? { transform } : undefined}
-                  className={cn(
-                    "group/library w-full touch-none rounded-lg px-2.5 py-2.5 text-left transition-[transform,background-color,border-color,box-shadow,opacity] duration-200 ease-out focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:outline-none",
-                    !lifted &&
-                      (active
-                        ? "bg-primary/12 shadow-[inset_0_1px_0_rgb(255_255_255_/_5%)] hover:bg-primary/16"
-                        : "hover:bg-accent/55"),
-                    dragging &&
-                      "relative z-10 cursor-grabbing select-none bg-popover text-foreground shadow-[inset_0_1px_0_rgb(255_255_255_/_7%),inset_0_0_0_1px_rgb(95_192_221_/_22%)] transition-none",
-                    settling &&
-                      "relative z-10 bg-popover text-foreground shadow-[inset_0_1px_0_rgb(255_255_255_/_5%),inset_0_0_0_1px_rgb(95_192_221_/_14%)] transition-none",
-                    lifted && "opacity-100",
-                  )}
-                >
-                  <span className="flex items-start gap-2.5">
-                    <span
-                      className={cn(
-                        "grid size-8 shrink-0 place-items-center rounded-md border transition-[color,background-color,border-color,box-shadow] duration-200",
-                        active
-                          ? "border-transparent bg-primary text-primary-foreground shadow-[0_7px_18px_rgb(95_192_221_/_18%)]"
-                          : "border-border/70 bg-background/35 text-muted-foreground group-hover/library:text-foreground",
-                      )}
-                    >
-                      <LibraryIcon className="size-4" aria-hidden />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="flex min-w-0 items-center gap-2">
-                        <span
-                          className={cn(
-                            "min-w-0 flex-1 truncate text-[13px]",
-                            active ? "font-semibold text-foreground" : "font-medium",
-                          )}
-                        >
-                          {library.name}
-                        </span>
-                        <Badge
-                          className={cn(
-                            "h-5 min-w-6 justify-center px-1.5 text-[10px] tabular-nums",
-                            active
-                              ? "border-primary/20 bg-primary/14 text-primary"
-                              : "border-border/70 bg-background/35",
-                          )}
-                          variant="outline"
-                        >
-                          {library.movie_count}
-                        </Badge>
-                      </span>
-                      <span className="mt-1 block truncate text-[11px] text-muted-foreground/90">
-                        {library.path}
-                      </span>
-                    </span>
-                    <span
-                      className={cn(
-                        "grid size-7 shrink-0 place-items-center rounded-md transition-[color,background-color,opacity,transform] duration-200 group-hover/library:bg-background/45 group-hover/library:opacity-100",
-                        pending
-                          ? "text-primary"
-                          : active
-                          ? "text-primary/70 group-hover/library:text-primary"
-                          : "text-muted-foreground/35 group-hover/library:text-muted-foreground",
-                      )}
-                      title={
-                        pending
-                          ? "正在读取影片库"
-                          : "拖拽排序；Alt + 上/下也可调整顺序"
+                const button = (
+                  <button
+                    type="button"
+                    className={cn("nav-row library-row", lifted && "is-lifted")}
+                    aria-busy={pending}
+                    aria-label={library.name + " " + library.movie_count + " 部"}
+                    aria-current={active ? "true" : undefined}
+                    aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+                    id={"library-" + library.id}
+                    data-library-id={library.id}
+                    onContextMenu={(event) => event.currentTarget.focus({ preventScroll: true })}
+                    onClick={() => {
+                      if (suppressClickRef.current === library.id) {
+                        suppressClickRef.current = null;
+                        return;
                       }
-                    >
+                      onSelect(library.id);
+                    }}
+                    onClickCapture={(event) => {
+                      if (suppressClickRef.current === library.id) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        suppressClickRef.current = null;
+                      }
+                    }}
+                    onKeyDown={(event) => handleLibraryKeyDown(event, library.id)}
+                    onFocus={() => onPrefetch(library.id)}
+                    onPointerCancel={resetDragState}
+                    onPointerDown={(event) => beginLibraryDrag(event, library.id)}
+                    onPointerEnter={() => onPrefetch(library.id)}
+                    onPointerMove={moveLibraryDrag}
+                    onPointerUp={endLibraryDrag}
+                    style={transform ? { transform } : undefined}
+                  >
+                    {active && <Highlight library moving={!previewOrder} />}
+                    <span className="library-symbol" aria-hidden>
                       {pending ? (
-                        <LoaderCircle
-                          className="size-4 animate-spin"
-                          strokeWidth={1.5}
-                          aria-hidden
-                        />
+                        <LoaderCircle className="animate-spin" />
                       ) : (
-                        <GripVertical
-                          className="size-4 cursor-grab active:cursor-grabbing"
-                          aria-hidden
-                        />
+                        <>
+                          {collapsed ? (
+                            <span className="library-monogram">
+                              {Array.from(library.name)[0]}
+                              <sup>{index + 1}</sup>
+                            </span>
+                          ) : (
+                            <Icon />
+                          )}
+                          {libraries.length > 1 && <GripVertical className="drag-handle" />}
+                        </>
                       )}
                     </span>
-                  </span>
-                </button>
-              );
-
-              return (
-                <li key={library.id}>
-                  <ContextMenu>
-                    <ContextMenuTrigger asChild>{button}</ContextMenuTrigger>
-                    <ContextMenuContent className="w-44">
-                      <ContextMenuItem onSelect={() => onRename(library)}>
-                        <PencilLine className="size-4" aria-hidden />
-                        重命名
-                      </ContextMenuItem>
-                      <ContextMenuSeparator />
-                      <ContextMenuItem
-                        variant="destructive"
-                        onSelect={() => onDelete(library)}
+                    <span className="nav-label">{library.name}</span>
+                    <span className="nav-count">{library.movie_count.toLocaleString()}</span>
+                  </button>
+                );
+                return (
+                  <li key={library.id}>
+                    <ContextMenu>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <ContextMenuTrigger asChild>{button}</ContextMenuTrigger>
+                        </TooltipTrigger>
+                        {draggedId === null && (
+                          <TooltipContent side="right">
+                            <span className="block">
+                              {library.name} · {library.movie_count} 部
+                            </span>
+                            <span className="block text-primary">{library.path}</span>
+                            {libraries.length > 1 && (
+                              <span className="mt-1 block">拖动或按 Alt + ↑ / ↓ 排序</span>
+                            )}
+                          </TooltipContent>
+                        )}
+                      </Tooltip>
+                      <ContextMenuContent
+                        aria-labelledby={"library-" + library.id}
+                        className="w-44"
                       >
-                        <Trash2 className="size-4" aria-hidden />
-                        删除
-                      </ContextMenuItem>
-                    </ContextMenuContent>
-                  </ContextMenu>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </ScrollArea>
-
-      <div className="mt-auto flex items-center gap-2 border-t border-border/70 px-3 py-2.5">
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <span className="inline-flex items-center gap-1.5 px-2 text-[11px] text-muted-foreground">
-              <span
-                className={cn(
-                  "size-1.5 rounded-full",
-                  dbReady ? "bg-success" : "bg-destructive",
-                )}
-                aria-hidden
+                        <ContextMenuGroup>
+                          <ContextMenuItem onSelect={() => onRename(library)}>
+                            <PencilLine aria-hidden />
+                            重命名
+                          </ContextMenuItem>
+                          <ContextMenuSeparator />
+                          <ContextMenuItem variant="destructive" onSelect={() => onDelete(library)}>
+                            <Trash2 aria-hidden />
+                            删除
+                          </ContextMenuItem>
+                        </ContextMenuGroup>
+                      </ContextMenuContent>
+                    </ContextMenu>
+                  </li>
+                );
+              })}
+            </ul>
+          </NavGroup>
+          <NavGroup name="浏览">
+            {browse("all")}
+            {FACETS.map(browse)}
+          </NavGroup>
+          {!!presets.length && (
+            <NavGroup name="已保存的筛选">
+              {presets.map((preset) => (
+                <NavButton
+                  key={preset.name}
+                  label={preset.name}
+                  icon={Bookmark}
+                  collapsed={collapsed}
+                  active={activePreset === preset.name}
+                  onClick={() => onPreset(preset)}
+                />
+              ))}
+            </NavGroup>
+          )}
+          <NavGroup name="管理">
+            {tools.map(([key, label, icon]) => (
+              <NavButton
+                key={key}
+                label={label}
+                icon={icon}
+                collapsed={collapsed}
+                disabled={selectedId === null}
+                onClick={() => onManage(key)}
               />
-              {dbReady ? "数据库正常" : "数据库异常"}
-            </span>
-          </TooltipTrigger>
-          <TooltipContent>
-            {dbReady ? "本地数据库已就绪" : "数据库无法写入，请检查日志"}
-          </TooltipContent>
-        </Tooltip>
-        <Button
-          className="ml-auto gap-1.5"
-          size="xs"
-          variant="ghost"
-          onClick={onOpenSettings}
-        >
-          <Settings2 className="size-3.5" aria-hidden />
-          设置
-        </Button>
+            ))}
+          </NavGroup>
+        </nav>
+      </LayoutGroup>
+      <div className="nav-footer">
+        {!dbReady && (
+          <NavButton
+            icon={DatabaseZap}
+            label="数据库异常，查看设置"
+            collapsed={collapsed}
+            onClick={onOpenSettings}
+          />
+        )}
+        <NavButton icon={Settings} label="设置" collapsed={collapsed} onClick={onOpenSettings} />
       </div>
     </aside>
   );

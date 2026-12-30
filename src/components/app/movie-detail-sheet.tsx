@@ -1,9 +1,34 @@
-import { useEffect, useState } from "react";
-import { Clock, Film, Pencil, Play, Sparkles, X } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { AnimatePresence } from "motion/react";
+import {
+  ChevronDown,
+  Clock,
+  CalendarDays,
+  Ellipsis,
+  Film,
+  FolderOpen,
+  Image,
+  Pencil,
+  Play,
+  Sparkles,
+  Trash2,
+  X,
+  ShieldCheck,
+  RefreshCw,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Separator } from "@/components/ui/separator";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { DetailPoster } from "./DetailPoster";
+import { coverPathFor } from "@/lib/covers";
 import {
   Sheet,
   SheetContent,
@@ -15,15 +40,34 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { CoverSlot } from "@/components/app/cover-slot";
 import { formatDate, formatDuration } from "@/lib/format";
-import type { CoverKind, MovieDetail, MovieFile, MovieMetaInput } from "@/lib/types";
+import type {
+  CoverKind,
+  MovieDetail,
+  MovieFile,
+  MovieMetaInput,
+  MovieSummary,
+  MovieActions,
+} from "@/lib/types";
 
+import { ProtectionDialog } from "./ProtectionDialog";
+import { VersionList } from "./VersionList";
+import { ConfirmAction } from "./ActionFeedback";
+import { GROUP_LABELS, FACETS, type Entity } from "@/lib/filters";
+import { taskTime } from "@/lib/jobs";
 type MovieDetailSheetProps = {
+  summary: MovieSummary | null;
+  actions: MovieActions;
+  mode: CoverKind;
+  ambient: boolean;
+  libraryId: number;
+  refresh: () => Promise<void>;
+  onNavigate: (entity: Entity) => void;
   open: boolean;
   busyAction: string | null;
   detail: MovieDetail | null;
   files: MovieFile[];
   loading: boolean;
-  coverRevision: string | number;
+
   /** One-shot request to open directly in edit mode (context menu → 修改信息). */
   startEditing: boolean;
   onStartEditingConsumed: () => void;
@@ -73,27 +117,193 @@ function formFrom(detail: MovieDetail): MetaForm {
  */
 function detailRows(detail: MovieDetail): Array<[string, string]> {
   const rows: Array<[string, string | null]> = [
-    ["番号", detail.code],
-    ["标题", detail.title],
     ["演员", detail.actors],
     ["导演", detail.director],
     ["制作商", detail.maker],
     ["发行商", detail.studio],
     ["系列", detail.series],
     ["类别", detail.category],
-    ["发行日期", formatDate(detail.release_date)],
-    ["时长", detail.duration && detail.duration > 0 ? formatDuration(detail.duration) : null],
   ];
   return rows.filter((row): row is [string, string] => Boolean(row[1]?.trim()));
 }
 
-export function MovieDetailSheet({
+function MetadataValue({
+  label,
+  value,
+  onNavigate,
+}: {
+  label: string;
+  value: string;
+  onNavigate: (entity: Entity) => void;
+}) {
+  const kind = FACETS.find((k) => GROUP_LABELS[k] === label);
+  if (!kind) return value;
+  const entries =
+    kind === "actor" || kind === "category"
+      ? value
+          .split(/[,，、]/)
+          .map((v) => v.trim())
+          .filter(Boolean)
+      : [value];
+  return (
+    <div className="entity-links" data-tag={kind === "category"}>
+      {Array.from(new Set(entries)).map((name) => (
+        <Button
+          key={name}
+          className="h-auto max-w-full justify-start p-0 text-left leading-6 whitespace-normal"
+          variant="link"
+          onClick={() => onNavigate({ kind, value: name })}
+        >
+          <span className="break-all">{name}</span>
+        </Button>
+      ))}
+    </div>
+  );
+}
+
+/** Keep the primary actions in reach even with a very long mixed-script title. */
+function FilmTitle({ title }: { title: string }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [clipped, setClipped] = useState(false);
+  useLayoutEffect(() => {
+    const node = heading.current;
+    if (!node || expanded) return;
+    const measure = () => setClipped(node.scrollHeight > node.clientHeight + 1);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [title, expanded]);
+  return (
+    <>
+      <SheetTitle ref={heading} title={title} data-expanded={expanded}>
+        {title}
+      </SheetTitle>
+      {(clipped || expanded) && (
+        <button
+          className="expand-title"
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded ? "收起片名" : "展开片名"} <ChevronDown size={14} aria-hidden />
+        </button>
+      )}
+    </>
+  );
+}
+
+function DetailMenu({
+  summary,
+  actions,
+  busy,
+}: {
+  summary: MovieSummary;
+  actions: MovieActions;
+  busy: boolean;
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button size="icon-sm" variant="ghost" aria-label="影片操作" disabled={busy}>
+          <Ellipsis aria-hidden />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-44">
+        <DropdownMenuGroup>
+          <DropdownMenuItem onSelect={() => actions.revealLocation(summary)}>
+            <FolderOpen aria-hidden />
+            打开位置
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            disabled={!summary.cover_portrait}
+            onSelect={() => actions.openCover(summary, "portrait")}
+          >
+            <Image aria-hidden />
+            查看竖版封面
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            disabled={!summary.cover_landscape}
+            onSelect={() => actions.openCover(summary, "landscape")}
+          >
+            <Image aria-hidden />
+            查看横版封面
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem variant="destructive" onSelect={() => actions.remove(summary)}>
+            <Trash2 aria-hidden />
+            删除影片
+          </DropdownMenuItem>
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+export function MovieDetailSheet(props: MovieDetailSheetProps) {
+  const { open, onOpenChange } = props;
+  const panel = useRef<HTMLDivElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  // Radix leaves the dialog mounted for its exit. Hold only that movie's
+  // presentation data until close autofocus, never expose it to a new open.
+  const last = useRef<Pick<MovieDetailSheetProps, "detail" | "files" | "summary"> | null>(null);
+  useLayoutEffect(() => {
+    if (open) last.current = { detail: props.detail, files: props.files, summary: props.summary };
+  }, [open, props.detail, props.files, props.summary]);
+  const current = open ? props : (last.current ?? props);
+  const id = current.detail?.id ?? current.summary?.id;
+  return (
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent
+        ref={panel}
+        className="movie-detail"
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          const origin = document.querySelector<HTMLElement>(`[data-movie-id="${id}"]`);
+          const active = document.activeElement;
+          opener.current =
+            active instanceof HTMLElement && origin?.contains(active)
+              ? active
+              : (origin?.querySelector<HTMLElement>("[data-open]") ?? null);
+          (panel.current?.querySelector<HTMLInputElement>("#meta-code") ?? panel.current)?.focus({
+            preventScroll: true,
+          });
+        }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          last.current = null;
+          const previous = opener.current;
+          opener.current = null;
+          if (document.querySelector('[role="dialog"][data-state="open"]')) return;
+          const destination = previous?.isConnected
+            ? previous
+            : (document.querySelector<HTMLElement>(`[data-open="${id}"]`) ??
+              document.querySelector<HTMLElement>(".collection-scroll"));
+          destination?.focus({ preventScroll: true });
+        }}
+      >
+        <DetailContents
+          key={id}
+          {...props}
+          detail={current.detail}
+          files={current.files}
+          summary={current.summary}
+        />
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+function DetailContents({
+  libraryId,
+  refresh,
+  onNavigate,
   open,
   busyAction,
   detail,
   files,
   loading,
-  coverRevision,
   startEditing,
   onStartEditingConsumed,
   onOpenChange,
@@ -103,17 +313,26 @@ export function MovieDetailSheet({
   onUploadCover,
   onClearCover,
   onScrape,
+  mode,
+  ambient,
+  summary,
+  actions,
 }: MovieDetailSheetProps) {
-  const [editing, setEditing] = useState(false);
-  const [form, setForm] = useState<MetaForm | null>(null);
+  const [protect, setProtect] = useState(false);
+  const [remove, setRemove] = useState<CoverKind | null>(null);
+  const [editing, setEditing] = useState(startEditing);
+  const [form, setForm] = useState<MetaForm | null>(() =>
+    startEditing && detail ? formFrom(detail) : null,
+  );
+  const [hasEdited, setHasEdited] = useState(startEditing);
+  const busy = busyAction !== null;
+  const movie = detail ?? summary;
+  // Replacing a cover or returning from edit must not replay the opening
+  // flight. The reverse flight still uses the latest matching wall image.
+  const [initialCover] = useState(() => summary && coverPathFor(summary, mode));
+  const rows = detail ? detailRows(detail) : [];
 
   useEffect(() => {
-    setEditing(false);
-    setForm(detail ? formFrom(detail) : null);
-  }, [detail]);
-
-  useEffect(() => {
-    // A retained detail for the same movie may still be on screen during reload.
     if (startEditing && detail && !loading) {
       setForm(formFrom(detail));
       setEditing(true);
@@ -121,338 +340,372 @@ export function MovieDetailSheet({
     }
   }, [startEditing, detail, loading, onStartEditingConsumed]);
 
-  const busy = busyAction !== null;
+  if (editing && form && detail)
+    return (
+      <div className="detail-scroll">
+        <SheetHeader className="editor-header">
+          <SheetTitle>编辑资料</SheetTitle>
+          <SheetDescription>{detail.code} · 手动修改的字段将受刮削保护</SheetDescription>
+        </SheetHeader>
+        <form
+          className="metadata-editor"
+          onSubmit={async (event) => {
+            event.preventDefault();
+            const minutes = Number(form.durationMinutes);
+            const saved = await onSaveMeta({
+              title: form.title,
+              code: form.code,
+              description: form.description,
+              category: form.category,
+              series: form.series,
+              studio: form.studio,
+              release_date: form.releaseDate,
+              duration:
+                form.durationMinutes.trim() && Number.isFinite(minutes)
+                  ? Math.max(0, Math.round(minutes * 60))
+                  : null,
+              director: form.director,
+              maker: form.maker,
+              actors: form.actors,
+            });
+            if (saved) {
+              setEditing(false);
+            }
+          }}
+        >
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-1.5">
+              <Label htmlFor="meta-code">番号</Label>
+              <Input
+                id="meta-code"
+                autoFocus
+                required
+                value={form.code}
+                onChange={(event) => setForm({ ...form, code: event.target.value })}
+              />
+            </div>
+            <div className="grid gap-1.5">
+              <Label htmlFor="meta-duration">时长（分钟）</Label>
+              <Input
+                id="meta-duration"
+                inputMode="numeric"
+                min="0"
+                type="number"
+                value={form.durationMinutes}
+                onChange={(event) => setForm({ ...form, durationMinutes: event.target.value })}
+              />
+            </div>
+          </div>
 
+          <div className="grid gap-1.5">
+            <Label htmlFor="meta-title">标题</Label>
+            <Input
+              id="meta-title"
+              value={form.title}
+              onChange={(event) => setForm({ ...form, title: event.target.value })}
+            />
+          </div>
+
+          <div className="grid gap-1.5">
+            <Label htmlFor="meta-actors">演员</Label>
+            <Input
+              id="meta-actors"
+              placeholder="用逗号分隔多个演员"
+              value={form.actors}
+              onChange={(event) => setForm({ ...form, actors: event.target.value })}
+            />
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-1.5">
+              <Label htmlFor="meta-director">导演</Label>
+              <Input
+                id="meta-director"
+                value={form.director}
+                onChange={(event) => setForm({ ...form, director: event.target.value })}
+              />
+            </div>
+            <div className="grid gap-1.5">
+              <Label htmlFor="meta-maker">制作商</Label>
+              <Input
+                id="meta-maker"
+                value={form.maker}
+                onChange={(event) => setForm({ ...form, maker: event.target.value })}
+              />
+            </div>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-1.5">
+              <Label htmlFor="meta-studio">发行商</Label>
+              <Input
+                id="meta-studio"
+                value={form.studio}
+                onChange={(event) => setForm({ ...form, studio: event.target.value })}
+              />
+            </div>
+            <div className="grid gap-1.5">
+              <Label htmlFor="meta-series">系列</Label>
+              <Input
+                id="meta-series"
+                value={form.series}
+                onChange={(event) => setForm({ ...form, series: event.target.value })}
+              />
+            </div>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-1.5">
+              <Label htmlFor="meta-category">类别</Label>
+              <Input
+                id="meta-category"
+                placeholder="用逗号分隔多个类别"
+                value={form.category}
+                onChange={(event) => setForm({ ...form, category: event.target.value })}
+              />
+            </div>
+            <div className="grid gap-1.5">
+              <Label htmlFor="meta-release">发行日期</Label>
+              <Input
+                id="meta-release"
+                placeholder="2024-05-01"
+                value={form.releaseDate}
+                onChange={(event) => setForm({ ...form, releaseDate: event.target.value })}
+              />
+            </div>
+          </div>
+
+          <div className="grid gap-1.5">
+            <Label htmlFor="meta-description">简介</Label>
+            <Textarea
+              id="meta-description"
+              rows={4}
+              value={form.description}
+              onChange={(event) => setForm({ ...form, description: event.target.value })}
+            />
+          </div>
+
+          <div className="editor-footer">
+            <Button disabled={busy} type="submit">
+              保存
+            </Button>
+            <Button
+              disabled={busy}
+              type="button"
+              variant="ghost"
+              onClick={() => {
+                setEditing(false);
+                setForm(formFrom(detail));
+              }}
+            >
+              <X data-icon="inline-start" strokeWidth={1.5} aria-hidden />
+              取消
+            </Button>
+          </div>
+        </form>
+      </div>
+    );
+
+  if (!movie || (editing && !detail))
+    return (
+      <div className="grid gap-4 p-6">
+        <SheetTitle>影片详情</SheetTitle>
+        <SheetDescription>{loading ? "读取影片信息…" : "没有可显示的影片。"}</SheetDescription>
+        {loading && <Skeleton className="h-44 w-full" />}
+      </div>
+    );
+
+  const path = coverPathFor(movie, mode);
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className="w-full overflow-y-auto p-0 sm:max-w-[560px]">
-        {detail ? (
+    <div
+      className="detail-scroll"
+      onScroll={({ currentTarget }) => {
+        const scrolled = currentTarget.scrollTop > 56;
+        if (scrolled !== currentTarget.hasAttribute("data-scrolled")) {
+          currentTarget.toggleAttribute("data-scrolled", scrolled);
+        }
+      }}
+    >
+      <div className="compact-heading" aria-hidden>
+        <div>
+          <span>{movie.code}</span> {movie.title}
+        </div>
+      </div>
+      <SheetHeader className="detail-hero">
+        <DetailPoster
+          key={path ?? movie.id}
+          id={movie.id}
+          code={movie.code}
+          path={path}
+          shared={
+            (!open || (!hasEdited && path === initialCover)) &&
+            !!summary &&
+            coverPathFor(summary, mode) === path
+          }
+          open={open}
+          ambient={ambient}
+          mode={mode}
+        />
+        <div className="detail-heading">
+          <FilmTitle title={movie.title?.trim() || "未命名影片"} />
+          <SheetDescription>
+            <span className="detail-code">{movie.code}</span>
+            {movie.release_date && (
+              <span>
+                <CalendarDays aria-hidden />
+                {formatDate(movie.release_date)}
+              </span>
+            )}
+            <span>
+              <Clock aria-hidden />
+              {formatDuration(movie.duration)}
+            </span>
+            <span>
+              <Film aria-hidden />
+              {detail ? files.length : summary?.file_count} 个文件
+            </span>
+          </SheetDescription>
+          <div className="detail-actions">
+            <Button size="sm" disabled={busy || !detail} onClick={() => detail && onPlay(detail)}>
+              <Play fill="currentColor" aria-hidden />
+              播放
+            </Button>
+            <Button
+              size="sm"
+              disabled={busy || !detail}
+              variant="secondary"
+              onClick={() => {
+                if (!detail) return;
+                setForm(formFrom(detail));
+                setHasEdited(true);
+                setEditing(true);
+              }}
+            >
+              <Pencil aria-hidden />
+              编辑资料
+            </Button>
+            {summary && <DetailMenu summary={summary} actions={actions} busy={busy || !detail} />}
+          </div>
+        </div>
+      </SheetHeader>
+      <div className="detail-body">
+        {!detail ? (
+          loading ? (
+            <Skeleton className="h-32 w-full" />
+          ) : (
+            <p role="alert">未能读取影片资料，请关闭后重试。</p>
+          )
+        ) : (
           <>
-            <SheetHeader className="gap-2 border-b border-border/60 px-5 pt-5 pb-4">
-              <p className="font-mono text-[11px] tracking-[0.08em] text-primary">
-                {detail.code}
-              </p>
-              <SheetTitle className="font-display text-[22px] leading-snug tracking-[-0.015em]">
-                {detail.title?.trim() || "未命名影片"}
-              </SheetTitle>
-              <SheetDescription className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                <span className="inline-flex items-center gap-1">
-                  <Clock className="size-3.5" aria-hidden />
-                  {formatDuration(detail.duration)}
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <Film className="size-3.5" aria-hidden />
-                  {files.length} 个文件
-                </span>
-              </SheetDescription>
-            </SheetHeader>
-
-            <div className="flex flex-col gap-5 px-5 pb-7">
-              <section className="grid gap-3 sm:grid-cols-[150px_minmax(0,1fr)]">
-                <CoverSlot
-                  busy={busy}
-                  code={detail.code}
-                  kind="portrait"
-                  path={detail.cover_portrait}
-                  revision={coverRevision}
-                  onClear={() => onClearCover("portrait")}
-                  onUpload={() => onUploadCover("portrait")}
-                />
-                <CoverSlot
-                  busy={busy}
-                  code={detail.code}
-                  kind="landscape"
-                  path={detail.cover_landscape}
-                  revision={coverRevision}
-                  onClear={() => onClearCover("landscape")}
-                  onUpload={() => onUploadCover("landscape")}
-                />
-              </section>
-
-              <div className="flex flex-wrap gap-2">
-                <Button disabled={busy} onClick={() => onPlay(detail)}>
-                  <Play className="size-4" aria-hidden />
-                  播放
-                </Button>
-                <Button
-                  disabled={busy || editing}
-                  variant="secondary"
-                  onClick={() => onScrape(detail, false)}
-                >
-                  <Sparkles className="size-4" aria-hidden />
-                  刮削元数据
-                </Button>
-                <Button
-                  disabled={busy || editing}
-                  variant="ghost"
-                  onClick={() => {
-                    setForm(formFrom(detail));
-                    setEditing(true);
-                  }}
-                >
-                  <Pencil className="size-4" aria-hidden />
-                  编辑
-                </Button>
-              </div>
-
-              <Separator />
-
-              {editing && form ? (
-                <form
-                  className="grid gap-3"
-                  onSubmit={async (event) => {
-                    event.preventDefault();
-                    const minutes = Number(form.durationMinutes);
-                    const saved = await onSaveMeta({
-                      title: form.title,
-                      code: form.code,
-                      description: form.description,
-                      category: form.category,
-                      series: form.series,
-                      studio: form.studio,
-                      release_date: form.releaseDate,
-                      duration:
-                        form.durationMinutes.trim() && Number.isFinite(minutes)
-                          ? Math.max(0, Math.round(minutes * 60))
-                          : null,
-                      director: form.director,
-                      maker: form.maker,
-                      actors: form.actors,
-                    });
-                    if (saved) {
-                      setEditing(false);
-                    }
-                  }}
-                >
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div className="grid gap-1.5">
-                      <Label htmlFor="meta-code">番号</Label>
-                      <Input
-                        id="meta-code"
-                        required
-                        value={form.code}
-                        onChange={(event) =>
-                          setForm({ ...form, code: event.currentTarget.value })
-                        }
-                      />
-                    </div>
-                    <div className="grid gap-1.5">
-                      <Label htmlFor="meta-duration">时长（分钟）</Label>
-                      <Input
-                        id="meta-duration"
-                        inputMode="numeric"
-                        min="0"
-                        type="number"
-                        value={form.durationMinutes}
-                        onChange={(event) =>
-                          setForm({ ...form, durationMinutes: event.currentTarget.value })
-                        }
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid gap-1.5">
-                    <Label htmlFor="meta-title">标题</Label>
-                    <Input
-                      id="meta-title"
-                      value={form.title}
-                      onChange={(event) =>
-                        setForm({ ...form, title: event.currentTarget.value })
-                      }
-                    />
-                  </div>
-
-                  <div className="grid gap-1.5">
-                    <Label htmlFor="meta-actors">演员</Label>
-                    <Input
-                      id="meta-actors"
-                      placeholder="用逗号分隔多个演员"
-                      value={form.actors}
-                      onChange={(event) =>
-                        setForm({ ...form, actors: event.currentTarget.value })
-                      }
-                    />
-                  </div>
-
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div className="grid gap-1.5">
-                      <Label htmlFor="meta-director">导演</Label>
-                      <Input
-                        id="meta-director"
-                        value={form.director}
-                        onChange={(event) =>
-                          setForm({ ...form, director: event.currentTarget.value })
-                        }
-                      />
-                    </div>
-                    <div className="grid gap-1.5">
-                      <Label htmlFor="meta-maker">制作商</Label>
-                      <Input
-                        id="meta-maker"
-                        value={form.maker}
-                        onChange={(event) =>
-                          setForm({ ...form, maker: event.currentTarget.value })
-                        }
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div className="grid gap-1.5">
-                      <Label htmlFor="meta-studio">发行商</Label>
-                      <Input
-                        id="meta-studio"
-                        value={form.studio}
-                        onChange={(event) =>
-                          setForm({ ...form, studio: event.currentTarget.value })
-                        }
-                      />
-                    </div>
-                    <div className="grid gap-1.5">
-                      <Label htmlFor="meta-series">系列</Label>
-                      <Input
-                        id="meta-series"
-                        value={form.series}
-                        onChange={(event) =>
-                          setForm({ ...form, series: event.currentTarget.value })
-                        }
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div className="grid gap-1.5">
-                      <Label htmlFor="meta-category">类别</Label>
-                      <Input
-                        id="meta-category"
-                        placeholder="用逗号分隔多个类别"
-                        value={form.category}
-                        onChange={(event) =>
-                          setForm({ ...form, category: event.currentTarget.value })
-                        }
-                      />
-                    </div>
-                    <div className="grid gap-1.5">
-                      <Label htmlFor="meta-release">发行日期</Label>
-                      <Input
-                        id="meta-release"
-                        placeholder="2024-05-01"
-                        value={form.releaseDate}
-                        onChange={(event) =>
-                          setForm({ ...form, releaseDate: event.currentTarget.value })
-                        }
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid gap-1.5">
-                    <Label htmlFor="meta-description">简介</Label>
-                    <Textarea
-                      id="meta-description"
-                      rows={4}
-                      value={form.description}
-                      onChange={(event) =>
-                        setForm({ ...form, description: event.currentTarget.value })
-                      }
-                    />
-                  </div>
-
-                  <div className="flex gap-2">
-                    <Button disabled={busy} type="submit">
-                      保存
-                    </Button>
-                    <Button
-                      disabled={busy}
-                      type="button"
-                      variant="ghost"
-                      onClick={() => {
-                        setEditing(false);
-                        setForm(formFrom(detail));
-                      }}
-                    >
-                      <X className="size-4" aria-hidden />
-                      取消
-                    </Button>
-                  </div>
-                </form>
-              ) : detailRows(detail).length === 0 ? (
-                <p className="text-sm text-muted-foreground">
-                  还没有元数据。点击「刮削元数据」自动获取，或点击「编辑」手动填写。
-                </p>
-              ) : (
-                <dl className="grid grid-cols-[68px_minmax(0,1fr)] gap-x-4 gap-y-2">
-                  {detailRows(detail).map(([label, value]) => (
+            {!!(rows.length || detail.description) && (
+              <section>
+                <h3>影片资料</h3>
+                <dl className="metadata-list">
+                  {rows.map(([label, value]) => (
                     <div className="contents" key={label}>
-                      <dt className="text-xs leading-6 text-muted-foreground">{label}</dt>
-                      <dd className="min-w-0 leading-6 break-words">{value}</dd>
+                      <dt>{label}</dt>
+                      <dd>
+                        <MetadataValue label={label} value={value} onNavigate={onNavigate} />
+                      </dd>
                     </div>
                   ))}
                 </dl>
-              )}
-
-              {!editing && detail.description ? (
-                <p className="text-[13px] leading-relaxed text-muted-foreground">
-                  {detail.description}
-                </p>
-              ) : null}
-
-              <section className="surface-control rounded-xl px-3.5 py-3 text-[11px] leading-relaxed text-muted-foreground">
-                <span>刮削来源：{detail.source ?? "未刮削"}</span>
-                <span className="mx-2 text-border">·</span>
-                <span>上次成功：{detail.scraped_at ?? "从未"}</span>
-                {detail.scrape_error ? (
-                  <p className="mt-1 text-destructive">上次失败：{detail.scrape_error}</p>
-                ) : null}
+                {detail.description && <p className="detail-description">{detail.description}</p>}
               </section>
-
-              <Separator />
-
-              <section className="flex flex-col gap-2">
-                <h3 className="text-xs font-semibold tracking-wide text-muted-foreground">
-                  文件
-                </h3>
-                <ul className="flex flex-col gap-2">
-                  {files.map((file) => (
-                    <li key={file.id}>
-                      <Button
-                        aria-label={`播放 ${file.path}`}
-                        className="surface-control group h-auto w-full items-start justify-start gap-3 rounded-lg px-3 py-2.5 text-left whitespace-normal"
-                        disabled={busy}
-                        type="button"
-                        variant="ghost"
-                        onClick={() => onPlayFile(file)}
-                      >
-                        <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md bg-secondary text-muted-foreground transition-colors group-hover:text-primary group-focus-visible:text-primary">
-                          <Play className="size-3.5" aria-hidden />
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate font-mono text-[11px] text-muted-foreground">
-                            {file.path}
-                          </span>
-                          {file.is_primary ? (
-                            <span className="mt-1 block text-[11px] text-muted-foreground">
-                              主文件
-                            </span>
-                          ) : null}
-                        </span>
-                      </Button>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            </div>
-          </>
-        ) : (
-          <div className="space-y-3 p-4">
-            <Skeleton className="h-6 w-32" />
-            <Skeleton className="h-40 w-full" />
-            <Skeleton className="h-24 w-full" />
-            {loading ? null : (
-              <p className="text-sm text-muted-foreground">没有可显示的影片。</p>
             )}
-          </div>
+            <section className="source-section">
+              <div className="detail-section-head">
+                <h3>刮削信息</h3>
+                <Button variant="ghost" size="sm" disabled={busy} onClick={() => setProtect(true)}>
+                  <ShieldCheck aria-hidden />
+                  刮削保护 · {detail.locked_fields.length}
+                </Button>
+              </div>
+              <div className="scrape-controls">
+                <span>来源 · {detail.source ?? (detail.local_only ? "仅本地" : "未刮削")}</span>
+                {detail.scraped_at && (
+                  <span title={detail.scraped_at}>上次成功 · {taskTime(detail.scraped_at)}</span>
+                )}
+                <Button
+                  disabled={busy || detail.local_only}
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => onScrape(detail, false)}
+                >
+                  <Sparkles aria-hidden />
+                  刮削元数据
+                </Button>
+                {!detail.local_only && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => onScrape(detail, true)}
+                  >
+                    <RefreshCw aria-hidden />
+                    重新刮削
+                  </Button>
+                )}
+              </div>
+              {detail.local_only && (
+                <p className="text-xs text-muted-foreground">仅本地管理。编辑番号后即可刮削。</p>
+              )}
+              {detail.scrape_error && (
+                <p className="break-all text-destructive">{detail.scrape_error}</p>
+              )}
+            </section>
+            <VersionList
+              libraryId={libraryId}
+              detail={detail}
+              files={files}
+              onPlay={onPlayFile}
+              refresh={refresh}
+              disabled={busy}
+              onSplit={() => onOpenChange(false)}
+            />
+            <section>
+              <h3>封面管理</h3>
+              <div className="cover-slots">
+                {(["portrait", "landscape"] as const).map((kind) => (
+                  <CoverSlot
+                    key={kind}
+                    busy={busy}
+                    code={detail.code}
+                    kind={kind}
+                    path={coverPathFor(detail, kind)}
+                    onClear={() => setRemove(kind)}
+                    onUpload={() => onUploadCover(kind)}
+                  />
+                ))}
+              </div>
+            </section>
+            <AnimatePresence>
+              {protect && (
+                <ProtectionDialog
+                  key="protection"
+                  detail={detail}
+                  refresh={refresh}
+                  onClose={() => setProtect(false)}
+                />
+              )}
+              {remove && (
+                <ConfirmAction
+                  key="remove-cover"
+                  title="移除这张封面？"
+                  description="将同时移除该作品在各影片库中共享的封面，只删除应用管理的副本。"
+                  confirm="移除"
+                  danger
+                  onClose={() => setRemove(null)}
+                  onConfirm={() => {
+                    onClearCover(remove);
+                    setRemove(null);
+                  }}
+                />
+              )}
+            </AnimatePresence>
+          </>
         )}
-      </SheetContent>
-    </Sheet>
+      </div>
+    </div>
   );
 }

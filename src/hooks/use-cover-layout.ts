@@ -52,31 +52,17 @@ export function useCoverLayout({
   const contentWidth = Math.max(0, hostWidth - COVER_GUTTER * 2);
   const cardLimit = CARD_LIMITS[mode];
   const minColumns = measured
-    ? Math.max(
-        1,
-        Math.ceil((contentWidth + COVER_GAP) / (cardLimit.max + COVER_GAP)),
-      )
+    ? Math.max(2, Math.min(10, Math.ceil((contentWidth + COVER_GAP) / (cardLimit.max + COVER_GAP))))
     : 1;
   const maxColumns = measured
     ? Math.max(
         minColumns,
-        Math.floor(
-          (contentWidth + COVER_GAP) / (cardLimit.min + COVER_GAP),
-        ),
+        Math.min(10, Math.floor((contentWidth + COVER_GAP) / (cardLimit.min + COVER_GAP))),
       )
     : 1;
-  const effectiveColumns = Math.min(
-    maxColumns,
-    Math.max(minColumns, Math.round(columns)),
-  );
+  const effectiveColumns = Math.min(maxColumns, Math.max(minColumns, Math.round(columns)));
   const cardWidth = measured
-    ? Math.max(
-        1,
-        Math.floor(
-          (contentWidth - (effectiveColumns - 1) * COVER_GAP) /
-            effectiveColumns,
-        ),
-      )
+    ? Math.max(1, (contentWidth - (effectiveColumns - 1) * COVER_GAP) / effectiveColumns)
     : 0;
 
   return {

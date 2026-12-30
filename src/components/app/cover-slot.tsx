@@ -1,16 +1,15 @@
-import { ImageOff, ImageUp, Trash2 } from "lucide-react";
+import { ImageUp, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CoverImage } from "@/components/app/cover-image";
 import { COVER_MODES } from "@/lib/covers";
 import type { CoverKind } from "@/lib/types";
-import { cn } from "@/lib/utils";
 
 type CoverSlotProps = {
   kind: CoverKind;
   path: string | null;
   code: string;
   busy: boolean;
-  revision?: string | number;
+
   onUpload: () => void;
   onClear: () => void;
 };
@@ -20,51 +19,36 @@ export function CoverSlot({
   path,
   code,
   busy,
-  revision,
+
   onUpload,
   onClear,
 }: CoverSlotProps) {
   const spec = COVER_MODES[kind];
 
   return (
-    <div className="rounded-lg border border-border bg-card p-3">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-medium">{spec.label}封面</span>
+    <div className="cover-slot">
+      <div className="cover-preview" data-kind={kind}>
+        <CoverImage path={path} code={code} lazy className="object-contain" />
       </div>
-
-      <div
-        className={cn(
-          "mt-2 flex w-full items-center justify-center overflow-hidden rounded-md border border-border bg-muted/40",
-          spec.aspectClass,
-        )}
-      >
-        {path ? (
-          <div className="h-full w-full">
-            <CoverImage
-              path={path}
-              code={code}
-              className="object-contain"
-              revision={revision}
-            />
-          </div>
-        ) : (
-          <div className="flex flex-col items-center gap-1 text-muted-foreground">
-            <ImageOff className="size-5" aria-hidden />
-            <span className="text-[11px]">暂无{spec.label}封面</span>
-          </div>
-        )}
-      </div>
-
-      <div className="mt-2 flex flex-wrap gap-1.5">
-        <Button disabled={busy} size="xs" variant="secondary" onClick={onUpload}>
+      <div className="cover-slot-actions">
+        <span>{spec.label}封面</span>
+        <Button
+          aria-label={(path ? "替换" : "上传") + spec.label + "封面"}
+          disabled={busy}
+          size="xs"
+          variant="secondary"
+          onClick={onUpload}
+        >
           <ImageUp className="size-3.5" aria-hidden />
           {path ? "替换" : "上传"}
         </Button>
         <Button
+          aria-label={"移除" + spec.label + "封面"}
           disabled={busy || !path}
           size="xs"
           variant="ghost"
           onClick={onClear}
+          className="hover:text-destructive"
           title={path ? "移除封面并删除已保存的图片" : "当前没有封面可移除"}
         >
           <Trash2 className="size-3.5" aria-hidden />

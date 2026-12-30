@@ -44,19 +44,14 @@ export function coverPathFor(
   return value && value.trim() ? value : null;
 }
 
-/**
- * Demo covers use data URIs; everything else goes through the asset protocol.
- * A revision is appended to local asset URLs after a cover is replaced so the
- * webview reloads an image whose on-disk path did not change.
- */
-export function imageSrc(path: string, revision?: string | number): string {
-  if (path.startsWith("data:") || path.startsWith("http")) {
-    return path;
-  }
+// Rust commits every replacement to a new, unique covers/ key. One version
+// per webview also refreshes legacy keys after a restart or backup restore.
+// A single edit must never invalidate all images in the current virtual window.
+const sessionRevision = Date.now();
+
+export function imageSrc(path: string): string {
+  if (path.startsWith("data:") || path.startsWith("http")) return path;
   const assetUrl = convertFileSrc(path);
-  if (revision === undefined || revision === "") {
-    return assetUrl;
-  }
   const separator = assetUrl.includes("?") ? "&" : "?";
-  return `${assetUrl}${separator}v=${encodeURIComponent(String(revision))}`;
+  return `${assetUrl}${separator}v=${sessionRevision}`;
 }

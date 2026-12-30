@@ -1,5 +1,12 @@
+import { DEFAULT_SETTINGS, DEFAULT_RULES, SOURCE_NAMES } from "./preferences";
 import type {
+  Assignment,
   ImportStats,
+  JobItem,
+  ScrapeJob,
+  PendingFile,
+  Snapshot,
+  ScanRules,
   Library,
   MovieDetail,
   MovieFile,
@@ -87,14 +94,22 @@ function buildMovies(): MovieSummary[] {
 
     return {
       id: index + 1,
+      release_date: 2025 - (index % 5) + "-05-01",
+      local_only: false,
+      missing_portrait: !hasPortrait,
+      missing_landscape: !hasLandscape,
+      duplicate_code: false,
+      director: index % 3 === 0 ? "示例导演" : null,
+      category: CATEGORIES[index % CATEGORIES.length],
+      needs_scrape: index % 5 !== 0 || index % 17 === 0 || !hasPortrait || !hasLandscape,
       code,
       title: TITLES[index % TITLES.length],
       duration: 2400 + ((index * 137) % 5400),
       cover_portrait: hasPortrait ? demoCover(code, "portrait", index) : null,
       cover_landscape: hasLandscape ? demoCover(code, "landscape", index) : null,
       created_at: created.toISOString(),
-      series: index % 4 === 0 ? SERIES[index % SERIES.length] : null,
-      studio: index % 3 === 0 ? STUDIOS[index % STUDIOS.length] : null,
+      series: index % 4 === 0 ? SERIES[Math.floor(index / 4) % SERIES.length] : null,
+      studio: index % 3 === 0 ? STUDIOS[Math.floor(index / 3) % STUDIOS.length] : null,
       maker: index % 4 === 0 ? STUDIOS[(index + 1) % STUDIOS.length] : null,
       actors: index % 2 === 0 ? "示例演员甲, 示例演员乙" : null,
       scraped_at: index % 5 === 0 ? created.toISOString() : null,
@@ -123,24 +138,6 @@ let libraries: Library[] = [
   },
 ];
 
-const DEFAULT_SETTINGS: UiSettings = {
-  cover_mode: "portrait",
-  cover_columns_portrait: 6,
-  cover_columns_landscape: 3,
-  view_mode: "grid",
-  sort_key: "added",
-  motion_mode: "system",
-  scrape_source: "javbus",
-  scrape_base_javbus: "https://www.javbus.com",
-  scrape_base_javlibrary: "https://www.javlibrary.com",
-  scrape_cookie_javlibrary: "",
-  scrape_cookie_javlibrary_at: 0,
-  scrape_proxy: "",
-  scrape_cache_days: 7,
-  scrape_delay_ms: 1200,
-  scrape_timeout_secs: 20,
-};
-
 const SETTINGS_KEY = "vaultra.demo.settings";
 
 function readSettings(): UiSettings {
@@ -153,6 +150,15 @@ function readSettings(): UiSettings {
     return {
       ...DEFAULT_SETTINGS,
       ...stored,
+      scrape_source:
+        stored.scrape_source &&
+        Object.prototype.hasOwnProperty.call(SOURCE_NAMES, stored.scrape_source)
+          ? stored.scrape_source
+          : DEFAULT_SETTINGS.scrape_source,
+      material_mode: stored.material_mode === "frosted" || stored.material_mode === "solid" ? stored.material_mode : "liquid",
+      ambient_color: stored.ambient_color !== false,
+      remember_sidebar: stored.remember_sidebar !== false,
+      sidebar_collapsed: stored.sidebar_collapsed === true,
       motion_mode:
         stored.motion_mode === "full" || stored.motion_mode === "reduced"
           ? stored.motion_mode
@@ -177,26 +183,119 @@ function scopedMovies(libraryId: number | null | undefined): MovieSummary[] {
   if (!libraryId) {
     return movies;
   }
-  const half = Math.ceil(movies.length / 2);
-  return libraryId === 1 ? movies.slice(0, half) : movies.slice(half);
+  return movies.filter((movie) => owners.get(movie.id) === libraryId);
 }
 
 function libraryRoot(libraryId: number): string {
-  return libraryId === 2 ? "G:\\影片归档" : "F:\\媒体\\影片";
+  return libraries.find((l) => l.id === libraryId)?.path ?? "";
+}
+
+const owners = new Map(movies.map((m) => [m.id, m.id <= 32 ? 1 : 2]));
+const versions = new Map<number, MovieFile[]>();
+const protectedFields = new Map<number, string[]>();
+const rules = new Map<number, ScanRules>();
+const presets = new Map<number, unknown>();
+const snapshots: Snapshot[] = [];
+const pending: PendingFile[] = [
+  {
+    id: 101,
+    path: libraryRoot(1) + "\\未分类\\相机片段.mkv",
+    file_name: "相机片段.mkv",
+    reason: "no_code",
+    ignored: false,
+    suggested_code: null,
+  },
+  {
+    id: 102,
+    path: libraryRoot(1) + "\\高清版\\ABP-901.mp4",
+    file_name: "ABP-901.mp4",
+    reason: "same_code",
+    ignored: false,
+    suggested_code: "ABP-901",
+  },
+];
+const jobRows = new Map<number, JobItem[]>([
+  [
+    1,
+    [
+      { movie_id: 1, code: movies[0].code, status: "failed", message: "连接超时", available: true },
+      {
+        movie_id: 3,
+        code: movies[2].code,
+        status: "ambiguous",
+        message: "有 2 部同番号作品，请单独选择",
+        available: true,
+      },
+      { movie_id: 4, code: movies[3].code, status: "pending", message: "", available: true },
+    ],
+  ],
+]);
+const jobs: ScrapeJob[] = [
+  {
+    id: 1,
+    status: "stopped",
+    created_at: "2026-09-12 12:24:10",
+    total: 3,
+    done: 2,
+    force: false,
+    failed: 2,
+    pending: 1,
+    warnings: 0,
+    source: "javdb",
+    error: null,
+  },
+];
+const jobOwner = new Map([[1, 1]]);
+function addJob(id: number, batch: MovieSummary[], force: boolean) {
+  const job = jobs.length + 1;
+  jobOwner.set(job, id);
+  jobs.unshift({
+    id: job,
+    source: settings.scrape_source,
+    status: "completed",
+    created_at: new Date().toISOString().slice(0, 19),
+    force,
+    total: batch.length,
+    done: batch.length,
+    pending: 0,
+    failed: 0,
+    warnings: 0,
+    error: null,
+  });
+  jobRows.set(
+    job,
+    batch.map((movie) => ({
+      movie_id: movie.id,
+      code: movie.code,
+      status: "success",
+      message: "",
+      available: true,
+    })),
+  );
 }
 
 function filesFor(movie: MovieSummary, libraryId: number): MovieFile[] {
   const root = libraryRoot(libraryId);
-  return Array.from({ length: movie.file_count }, (_, index) => ({
+  const cached = versions.get(movie.id);
+  if (cached) return cached;
+  const next = Array.from({ length: movie.file_count }, (_, index) => ({
     id: movie.id * 10 + index,
     path: `${root}\\${movie.code}${index > 0 ? `-CD${index + 1}` : ""}.mp4`,
     is_primary: index === 0,
+    part: movie.file_count > 1 ? index + 1 : null,
+    version_label: "",
   }));
+  versions.set(movie.id, next);
+  return next;
 }
 
 function detailFor(movie: MovieSummary): MovieDetail {
   return {
     id: movie.id,
+    total_files: movie.file_count,
+    locked_fields: protectedFields.get(movie.id) ?? [],
+    local_only: movie.local_only,
+    source_url: null,
     code: movie.code,
     title: movie.title,
     description:
@@ -204,22 +303,24 @@ function detailFor(movie: MovieSummary): MovieDetail {
     duration: movie.duration,
     cover_portrait: movie.cover_portrait,
     cover_landscape: movie.cover_landscape,
-    release_date: movie.id % 4 === 0 ? "2024-05-01" : null,
+    release_date: movie.release_date,
     series: movie.series,
     studio: movie.studio,
     maker: movie.maker,
-    category: CATEGORIES[movie.id % CATEGORIES.length],
-    director: movie.id % 3 === 0 ? "示例导演" : null,
+    category: movie.category,
+    director: movie.director,
     source: movie.scraped_at ? "javbus" : null,
     scraped_at: movie.scraped_at,
     scrape_error: movie.scrape_error,
-    actors: movie.id % 2 === 0 ? "示例演员甲, 示例演员乙" : null,
+    actors: movie.actors,
   };
 }
 
 function importStats(paths: number): ImportStats {
   return {
     matched: paths,
+    conflicts: 0,
+    ignored: 0,
     unmatched: 0,
     movies_created: paths,
     files_inserted: paths,
@@ -232,9 +333,8 @@ function scanOutcome(paths: number): ScanOutcome {
     ...importStats(paths),
     complete: true,
     skipped_entries: 0,
-    pruned_files: 0,
-    prune_skipped: false,
-    prune_error: null,
+    excluded: 1,
+    unmatched: pending.filter((f) => !f.ignored).length,
   };
 }
 
@@ -242,9 +342,173 @@ type MockArgs = Record<string, unknown> | undefined;
 
 export async function invokeMock<T>(command: string, args: MockArgs): Promise<T> {
   const value = (() => {
+    const id = Number(args?.libraryId ?? 1);
+    const inScope = scopedMovies(id);
+    const file = () => inScope.flatMap((m) => filesFor(m, id)).find((f) => f.id === args?.fileId);
     switch (command) {
+      case "pending_files":
+        return id === 1 ? [...pending] : [];
+      case "ignore_pending": {
+        const target = pending.find((r) => r.id === args?.fileId);
+        if (target) target.ignored = Boolean(args?.ignored);
+        return;
+      }
+      case "find_matches":
+        return movies
+          .filter((m) => m.code.toLowerCase() === String(args?.code).toLowerCase())
+          .map((m) => ({
+            ...m,
+            libraries: libraries.find((l) => l.id === owners.get(m.id))?.name,
+            sample_path: filesFor(m, owners.get(m.id) ?? 1)[0]?.path,
+          }));
+      case "assign_file": {
+        const input = args?.assignment as Assignment;
+        let path = "";
+        if (input.pending) {
+          const row = pending.findIndex((f) => f.id === input.fileId);
+          if (row < 0) throw new Error("待处理文件已变更");
+          path = pending.splice(row, 1)[0].path;
+        } else {
+          const old = inScope.find((m) => filesFor(m, id).some((f) => f.id === input.fileId));
+          if (!old) throw new Error("找不到文件");
+          const items = filesFor(old, id);
+          path = items.splice(
+            items.findIndex((f) => f.id === input.fileId),
+            1,
+          )[0].path;
+          old.file_count = items.length;
+          if (items.length) items[0].is_primary = true;
+        }
+        if (input.existingId) {
+          const existing = movies.find((m) => m.id === input.existingId)!;
+          filesFor(existing, id).push({
+            id: input.fileId + 10000,
+            path,
+            version_label: "",
+            part: null,
+            is_primary: false,
+          });
+          existing.file_count++;
+          return existing.id;
+        }
+        const code = input.localOnly ? path.split("\\").pop()!.split(".")[0] : input.code;
+        const movie: MovieSummary = {
+          ...movies[0],
+          id: Math.max(64, ...movies.map((m) => m.id)) + 1,
+          code,
+          title: input.localOnly ? code : null,
+          cover_portrait: null,
+          cover_landscape: null,
+          missing_portrait: true,
+          missing_landscape: true,
+          series: null,
+          actors: null,
+          duration: null,
+          maker: null,
+          studio: null,
+          category: null,
+          director: null,
+          release_date: null,
+          file_count: 1,
+          needs_scrape: !input.localOnly,
+          local_only: input.localOnly,
+          scraped_at: null,
+          scrape_error: null,
+          duplicate_code: movies.some((m) => m.code === code),
+          created_at: new Date().toISOString(),
+        };
+        if (movie.duplicate_code)
+          movies.forEach((m) => {
+            if (m.code === code) m.duplicate_code = true;
+          });
+        movies.unshift(movie);
+        owners.set(movie.id, id);
+        versions.set(movie.id, [
+          { id: movie.id * 10, path, part: null, is_primary: true, version_label: "" },
+        ]);
+        return movie.id;
+      }
+      case "configure_file": {
+        const current = file();
+        if (current) {
+          current.version_label = String(args?.label);
+          if (args?.preferred) {
+            const items = inScope
+              .map((m) => filesFor(m, id))
+              .find((rows) => rows.includes(current))!;
+            items.forEach((v) => {
+              v.is_primary = v === current;
+            });
+          }
+        }
+        return;
+      }
+      case "set_movie_locks":
+        protectedFields.set(Number(args?.movieId), args?.fields as string[]);
+        return;
+      case "get_scan_rules":
+        return rules.get(id) ?? DEFAULT_RULES;
+      case "set_scan_rules":
+        rules.set(id, args?.rules as ScanRules);
+        return;
+      case "preview_scan_rule": {
+        const sample = String(args?.sample);
+        const rule = args?.rules as ScanRules;
+        if (rule.excludeKeywords.some((w) => sample.includes(w))) return "按规则排除";
+        return sample.match(/[A-Z]+-\d+/i)?.[0] ?? "演示模式只识别常规番号";
+      }
+      case "get_saved_filters":
+        return presets.get(id) ?? [];
+      case "set_saved_filters":
+        presets.set(id, args?.filters);
+        return;
+      case "check_library_files":
+        return inScope
+          .filter((m) => m.id === 6)
+          .flatMap((m) =>
+            filesFor(m, id)
+              .filter((f) => !f.path.includes("重新定位"))
+              .map((f) => ({ file_id: f.id, path: f.path, movie_id: m.id })),
+          );
+      case "relink_file": {
+        const target = args?.pending ? pending.find((f) => f.id === args?.fileId) : file();
+        if (target) target.path = String(args?.path);
+        return;
+      }
+      case "relocate_library": {
+        const library = libraries.find((l) => l.id === id)!;
+        if (args?.commit) library.path = String(args?.path);
+        return {
+          affected: inScope.length,
+          external: 0,
+          missing: 0,
+          destination: String(args?.path),
+        };
+      }
+      case "list_backups":
+        return [...snapshots];
+      case "open_backup_folder":
+        return;
+      case "create_backup":
+      case "restore_backup": {
+        const snapshot = {
+          id: "demo-" + Date.now(),
+          movies: movies.length,
+          covers: movies.length,
+          created_at: Math.floor(Date.now() / 1000),
+          schema: 7,
+          automatic: command === "restore_backup",
+          missing: 0,
+        };
+        snapshots.unshift(snapshot);
+        return snapshot;
+      }
+      case "scrape_history":
+        return jobs.filter((job) => jobOwner.get(job.id) === id);
+      case "scrape_results":
+        return jobRows.get(Number(args?.taskId)) ?? [];
       case "db_self_test":
-        return "sqlite ok, schema_version=2, libraries=2 (demo)";
+        return "sqlite ok, schema_version=7, libraries=2 (demo)";
       case "list_libraries":
         return libraries.map((library) => ({
           ...library,
@@ -282,18 +546,33 @@ export async function invokeMock<T>(command: string, args: MockArgs): Promise<T>
       case "validate_library_folder":
         return String(args?.path ?? "").trim();
       case "list_movies": {
-        const scoped = scopedMovies(args?.libraryId as number | null);
+        const scoped = scopedMovies(args?.libraryId as number | null).map((movie) => ({
+          ...movie,
+          primary_path: id ? filesFor(movie, id).find(f => f.is_primary)?.path ?? null : null,
+        }));
         const search = String(args?.search ?? "")
           .trim()
           .toLowerCase();
         if (!search) {
           return scoped;
         }
-        // Mirrors the backend filter: code or title, case-insensitive.
+        // Mirrors the backend filter across metadata and paths.
         return scoped.filter(
           (movie) =>
             movie.code.toLowerCase().includes(search) ||
-            (movie.title ?? "").toLowerCase().includes(search),
+            [
+              movie.title,
+              movie.actors,
+              movie.series,
+              movie.studio,
+              movie.maker,
+              movie.category,
+              movie.director,
+              ...filesFor(movie, id).map((f) => f.path),
+            ]
+              .join(" ")
+              .toLowerCase()
+              .includes(search),
         );
       }
       case "get_movie": {
@@ -344,7 +623,7 @@ export async function invokeMock<T>(command: string, args: MockArgs): Promise<T>
       case "scan_library":
         return scanOutcome(12);
       case "add_video_files":
-        return importStats((args?.paths as string[]).length);
+        return scanOutcome((args?.paths as string[]).length);
       case "set_movie_cover": {
         const kind = args?.kind as "portrait" | "landscape";
         const source = args?.sourcePath as string | null;
@@ -374,6 +653,10 @@ export async function invokeMock<T>(command: string, args: MockArgs): Promise<T>
             ? {
                 ...movie,
                 code: input.code?.trim() || movie.code,
+                local_only: movie.local_only && input.code === movie.code,
+                category: String(args?.category ?? "") || null,
+                director: String(args?.director ?? "") || null,
+                release_date: String(args?.releaseDate ?? "") || null,
                 title: input.title?.trim() || null,
                 series: input.series?.trim() || null,
                 studio: input.studio?.trim() || null,
@@ -387,6 +670,26 @@ export async function invokeMock<T>(command: string, args: MockArgs): Promise<T>
       }
       case "get_ui_settings":
         return settings;
+      case "set_ui_settings": {
+        const values = args?.values as Record<string, string>;
+        const next = { ...settings };
+        for (const [key, value] of Object.entries(values)) {
+          Object.assign(next, {
+            [key]: typeof settings[key as keyof UiSettings] === "number" ? Number(value) :
+                typeof settings[key as keyof UiSettings] === "boolean" ? value === "1" : value,
+          });
+        }
+        if (
+          next.scrape_base_javlibrary !== settings.scrape_base_javlibrary ||
+          next.scrape_proxy !== settings.scrape_proxy
+        ) {
+          next.scrape_verified_javlibrary = false;
+          next.scrape_cookie_javlibrary_at = 0;
+        }
+        settings = next;
+        writeSettings(settings);
+        return null;
+      }
       case "set_ui_setting": {
         const key = args?.key as keyof UiSettings;
         const raw = args?.value as string;
@@ -401,10 +704,7 @@ export async function invokeMock<T>(command: string, args: MockArgs): Promise<T>
           writeSettings(settings);
           return null;
         }
-        if (
-          key === "cover_columns_portrait" ||
-          key === "cover_columns_landscape"
-        ) {
+        if (key === "cover_columns_portrait" || key === "cover_columns_landscape") {
           const parsed = Number(raw);
           if (!Number.isFinite(parsed)) {
             throw new Error("列数必须是数字");
@@ -416,7 +716,7 @@ export async function invokeMock<T>(command: string, args: MockArgs): Promise<T>
         }
         settings = {
           ...settings,
-          [key]: raw,
+          [key]: typeof settings[key] === "boolean" ? raw === "1" : raw,
         };
         writeSettings(settings);
         return null;
@@ -425,10 +725,10 @@ export async function invokeMock<T>(command: string, args: MockArgs): Promise<T>
         // The demo runs in a plain browser: there is no window to open.
         throw new Error("演示模式没有人机验证窗口");
       case "reset_scrape_state": {
-        const hadCredential = settings.scrape_cookie_javlibrary.length > 0;
+        const hadCredential = settings.scrape_verified_javlibrary;
         settings = {
           ...settings,
-          scrape_cookie_javlibrary: "",
+          scrape_verified_javlibrary: false,
           scrape_cookie_javlibrary_at: 0,
         };
         writeSettings(settings);
@@ -443,14 +743,25 @@ export async function invokeMock<T>(command: string, args: MockArgs): Promise<T>
         if (!movie) {
           throw new Error("找不到影片");
         }
+        if (movie.id === 3 && !args?.candidateUrl) {
+          return {
+            candidates: [1, 2].map((i) => ({
+              title: "演示候选 " + i,
+              code: movie.code,
+              release_date: "202" + i + "-04-02",
+              url: "https://example.invalid/" + i,
+              thumb_url: null,
+            })),
+          };
+        }
+        addJob(id, [movie], !!args?.force);
         movies = movies.map((entry) =>
           entry.id === movie.id
             ? {
                 ...entry,
                 scraped_at: new Date().toISOString(),
                 scrape_error: null,
-                cover_portrait:
-                  entry.cover_portrait ?? demoCover(entry.code, "portrait", entry.id),
+                cover_portrait: entry.cover_portrait ?? demoCover(entry.code, "portrait", entry.id),
                 cover_landscape:
                   entry.cover_landscape ?? demoCover(entry.code, "landscape", entry.id),
               }
@@ -458,7 +769,7 @@ export async function invokeMock<T>(command: string, args: MockArgs): Promise<T>
         );
         return {
           movie_id: movie.id,
-          source: "javbus",
+          source: settings.scrape_source,
           title: movie.title,
           cover_saved: true,
           from_cache: false,
@@ -473,8 +784,9 @@ export async function invokeMock<T>(command: string, args: MockArgs): Promise<T>
       case "scrape_library": {
         const scoped = args?.libraryId as number | null;
         const pending = scopedMovies(scoped).filter(
-          (movie) => args?.onlyMissing !== true || !movie.scraped_at,
+          (movie) => !movie.local_only && (args?.onlyMissing !== true || movie.needs_scrape),
         );
+        addJob(id, pending, !!args?.force);
         movies = movies.map((movie) =>
           pending.some((entry) => entry.id === movie.id)
             ? { ...movie, scraped_at: new Date().toISOString(), scrape_error: null }
@@ -484,6 +796,7 @@ export async function invokeMock<T>(command: string, args: MockArgs): Promise<T>
           total: pending.length,
           succeeded: pending.length,
           failed: 0,
+          warnings: 0,
           stopped: false,
           aborted: false,
           errors: [],
@@ -493,14 +806,14 @@ export async function invokeMock<T>(command: string, args: MockArgs): Promise<T>
       case "scrape_movies": {
         const ids = (args?.movieIds as number[]) ?? [];
         const selected = movies.filter((movie) => ids.includes(movie.id));
+        addJob(id, selected, !!args?.force);
         movies = movies.map((movie) =>
           ids.includes(movie.id)
             ? {
                 ...movie,
                 scraped_at: new Date().toISOString(),
                 scrape_error: null,
-                cover_portrait:
-                  movie.cover_portrait ?? demoCover(movie.code, "portrait", movie.id),
+                cover_portrait: movie.cover_portrait ?? demoCover(movie.code, "portrait", movie.id),
                 cover_landscape:
                   movie.cover_landscape ?? demoCover(movie.code, "landscape", movie.id),
               }
@@ -510,6 +823,7 @@ export async function invokeMock<T>(command: string, args: MockArgs): Promise<T>
           total: selected.length,
           succeeded: selected.length,
           failed: 0,
+          warnings: 0,
           stopped: false,
           aborted: false,
           errors: [],
@@ -531,7 +845,7 @@ export async function invokeMock<T>(command: string, args: MockArgs): Promise<T>
     }
   })();
 
-  return value as T;
+  return structuredClone(value) as T;
 }
 
 export function demoScanProgress(): ScanProgress[] {

@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { ImageOff } from "lucide-react";
+import { useRef, useState } from "react";
+import { ImageOff, TriangleAlert } from "lucide-react";
 import { api } from "@/lib/api";
 import { imageSrc } from "@/lib/covers";
 import { cn } from "@/lib/utils";
@@ -8,79 +8,97 @@ type CoverImageProps = {
   path: string | null;
   code: string;
   className?: string;
-  /** Changes after a cover replacement even when the stored path stays the same. */
-  revision?: string | number;
+
+  lazy?: boolean;
+  onDecoded?: (image: HTMLImageElement) => void;
 };
 
-/** Demo covers and remote previews are already usable URLs. */
-function isExternal(path: string) {
-  return path.startsWith("data:") || path.startsWith("http");
+// Remember the first reveal, never keep a decoded bitmap or a base64 fallback alive.
+const revealed = new Set<string>();
+const pendingInline = new Map<string, Promise<string>>();
+
+function inlineSource(path: string, key: string) {
+  const existing = pendingInline.get(key);
+  if (existing) return existing;
+  const request = api.coverDataUrl(path).finally(() => pendingInline.delete(key));
+  pendingInline.set(key, request);
+  return request;
 }
 
-type Stage = "original" | "inline";
-
-function originalUrl(path: string, revision?: string | number): string {
-  return isExternal(path) ? imageSrc(path) : imageSrc(path, revision);
+function Placeholder({ code, failed = false }: { code: string; failed?: boolean }) {
+  const Icon = failed ? TriangleAlert : ImageOff;
+  return (
+    <span className="cover-placeholder" data-cover-state={failed ? "failed" : "missing"}>
+      <Icon aria-hidden />
+      <span className="placeholder-code">{code}</span>
+      <span>{failed ? "封面读取失败" : "暂无封面"}</span>
+    </span>
+  );
 }
 
-/**
- * Cover with a graceful chain: original file → inline data URL served by the
- * backend. The last step exists so a cover still renders when the asset
- * protocol cannot serve the file; every step is logged.
- *
- * A missing cover never borrows the other aspect ratio.
- */
-export function CoverImage({ path, code, className, revision }: CoverImageProps) {
-  const [source, setSource] = useState<string | null>(null);
-  const [stage, setStage] = useState<Stage>("original");
+/** Remount synchronously on a new immutable cover path, even in a recycled virtual row. */
+export function CoverImage({ path, ...props }: CoverImageProps) {
+  if (!path) return <Placeholder code={props.code} />;
+  const original = imageSrc(path);
+  return <CoverSource {...props} key={original} path={path} original={original} />;
+}
 
-  useEffect(() => {
-    setStage("original");
-    setSource(path ? originalUrl(path, revision) : null);
-  }, [path, revision]);
+function CoverSource({
+  code,
+  path,
+  original,
+  className,
+  lazy,
+  onDecoded,
+}: CoverImageProps & { path: string; original: string }) {
+  const [source, setSource] = useState<string | null>(original);
+  const [ready, setReady] = useState(false);
+  const first = useRef(!revealed.has(original));
+  if (!source) return <Placeholder code={code} failed />;
 
-  if (!path || !source) {
-    return (
-      <div
-        className={cn(
-          "flex h-full w-full flex-col items-center justify-center gap-1.5 bg-muted/70 text-muted-foreground",
-          className,
-        )}
-      >
-        <ImageOff className="size-5" aria-hidden />
-        <span className="max-w-full px-2 text-center text-[11px] leading-tight break-all">
-          {code}
-        </span>
-        <span className="sr-only">暂无封面</span>
-      </div>
-    );
-  }
-
+  const loaded = async (img: HTMLImageElement) => {
+    // decode() may reject if the virtual row left the viewport meanwhile.
+    try {
+      await img.decode();
+    } catch {
+      if (!img.naturalWidth) return;
+    }
+    if (!img.isConnected || img.getAttribute("src") !== source) return;
+    if (revealed.size >= 2048) revealed.delete(revealed.values().next().value!);
+    revealed.add(original);
+    setReady(true);
+    onDecoded?.(img);
+  };
+  const fallback = async (img: HTMLImageElement) => {
+    if (source !== original || /^(?:data:|https?:)/.test(path)) {
+      setSource(null);
+      return;
+    }
+    try {
+      // Portable data may be outside the asset scope. Only the validated Rust
+      // fallback can supply that file. Never retry a broken inline response.
+      const url = await inlineSource(path, original);
+      if (img.isConnected) setSource(url);
+    } catch {
+      if (!img.isConnected) return;
+      void api.logFrontend("warn", "cover unreadable path=" + path).catch(() => {});
+      setSource(null);
+    }
+  };
   return (
     <img
-      src={source}
-      alt={`${code} 封面`}
-      loading="lazy"
+      className={cn("cover-image size-full object-cover", className)}
+      data-cover-state={ready ? "ready" : "loading"}
+      data-reveal={first.current}
+      aria-busy={!ready}
+      alt={code + " 封面"}
+      loading={lazy ? "lazy" : "eager"}
       decoding="async"
-      className={cn("h-full w-full object-cover", className)}
-      onError={() => {
-        if (isExternal(path)) {
-          setSource(null);
-          return;
-        }
-        if (stage === "original") {
-          setStage("inline");
-          void api
-            .coverDataUrl(path)
-            .then((url) => setSource(url))
-            .catch((error) => {
-              void api.logFrontend("warn", `cover unreadable path=${path} error=${error}`);
-              setSource(null);
-            });
-          return;
-        }
-        setSource(null);
-      }}
+      draggable={false}
+      crossOrigin="anonymous"
+      src={source}
+      onLoad={(event) => void loaded(event.currentTarget)}
+      onError={(event) => void fallback(event.currentTarget)}
     />
   );
 }

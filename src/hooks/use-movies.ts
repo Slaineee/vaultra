@@ -5,9 +5,7 @@ import type { MovieSummary } from "@/lib/types";
 /** The IPC layer rejects with a plain string; make it one readable sentence. */
 function describeListFailure(cause: unknown): string {
   const detail = cause instanceof Error ? cause.message : String(cause ?? "").trim();
-  return detail
-    ? `无法读取影片库列表：${detail}`
-    : "无法读取影片库列表，请查看日志。";
+  return detail ? `无法读取影片库列表：${detail}` : "无法读取影片库列表，请查看日志。";
 }
 
 /**
@@ -27,6 +25,8 @@ export function useMovies(libraryId: number | null, search: string) {
   // Tagged with the library it belongs to, so a switch never shows the
   // previous library's search hits while the new query is still in flight.
   const [searchMovies, setSearchMovies] = useState<{
+    query: string;
+    error?: string;
     libraryId: number;
     movies: MovieSummary[];
   } | null>(null);
@@ -61,14 +61,12 @@ export function useMovies(libraryId: number | null, search: string) {
       return pending;
     }
     const epoch = cacheEpoch.current;
-    const request = api
-      .listMovies(id)
-      .then((next) => {
-        if (cacheEpoch.current === epoch) {
-          libraryCache.current.set(id, next);
-        }
-        return next;
-      });
+    const request = api.listMovies(id).then((next) => {
+      if (cacheEpoch.current === epoch) {
+        libraryCache.current.set(id, next);
+      }
+      return next;
+    });
     libraryLoads.current.set(id, request);
     void request.then(
       () => {
@@ -85,14 +83,8 @@ export function useMovies(libraryId: number | null, search: string) {
     return request;
   }, []);
 
-  const preload = useCallback(
-    (id: number) => loadLibrary(id),
-    [loadLibrary],
-  );
-  const getCached = useCallback(
-    (id: number) => libraryCache.current.get(id) ?? null,
-    [],
-  );
+  const preload = useCallback((id: number) => loadLibrary(id), [loadLibrary]);
+  const getCached = useCallback((id: number) => libraryCache.current.get(id) ?? null, []);
   const invalidateAll = useCallback(() => {
     cacheEpoch.current += 1;
     libraryCache.current.clear();
@@ -196,39 +188,37 @@ export function useMovies(libraryId: number | null, search: string) {
       .listMovies(libraryId, query)
       .then((next) => {
         if (searchRequest.current === request) {
-          setSearchMovies({ libraryId, movies: next });
+          setSearchMovies({ libraryId, query, movies: next });
         }
       })
-      .catch(() => {
+      .catch((cause) => {
         if (searchRequest.current === request) {
-          setSearchMovies({ libraryId, movies: [] });
+          setSearchMovies({ libraryId, query, movies: [], error: describeListFailure(cause) });
         }
       });
   }, [libraryId, search, refreshToken]);
 
   const hits =
-    searchMovies && searchMovies.libraryId === libraryId ? searchMovies.movies : null;
+    searchMovies && searchMovies.libraryId === libraryId && searchMovies.query === search.trim()
+      ? searchMovies
+      : null;
   const libraryMovies =
     libraryId !== null && libraryData?.libraryId === libraryId
       ? libraryData.movies
       : libraryId !== null
-        ? libraryCache.current.get(libraryId) ?? []
+        ? (libraryCache.current.get(libraryId) ?? [])
         : [];
-  const cachedCurrentLibrary =
-    libraryId !== null && libraryCache.current.has(libraryId);
+  const cachedCurrentLibrary = libraryId !== null && libraryCache.current.has(libraryId);
   const loadingCurrentLibrary =
     loading ||
-    (libraryId !== null &&
-      libraryData?.libraryId !== libraryId &&
-      !cachedCurrentLibrary);
-  const currentError =
-    libraryData?.libraryId === libraryId ? error : null;
+    (libraryId !== null && libraryData?.libraryId !== libraryId && !cachedCurrentLibrary);
+  const currentError = libraryData?.libraryId === libraryId ? error : null;
 
   return {
-    movies: hits ?? libraryMovies,
+    movies: search.trim() ? (hits?.movies ?? []) : libraryMovies,
     libraryMovies,
-    loading: loadingCurrentLibrary,
-    error: currentError,
+    loading: loadingCurrentLibrary || (libraryId !== null && !!search.trim() && !hits),
+    error: currentError ?? hits?.error ?? null,
     refresh,
     invalidateAll,
     preload,

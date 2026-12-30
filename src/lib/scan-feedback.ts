@@ -10,48 +10,27 @@ export type ScanFeedback = {
 };
 
 export function formatScanFeedback(outcome: ScanOutcome): ScanFeedback {
-  const processed = outcome.matched + outcome.unmatched;
-
-  if (!outcome.complete) {
-    return {
-      tone: "warning",
-      message:
-        `扫描未完整完成：已处理 ${processed} 个视频，` +
-        `跳过 ${outcome.skipped_entries} 个无法读取的条目；` +
-        "为避免误删，未清理缺失记录。",
-      showLogAction: true,
-    };
-  }
-
-  if (processed === 0) {
-    return {
-      tone: "info",
-      message: "扫描完成，但没有发现视频文件。",
-    };
-  }
-
-  if (outcome.prune_error) {
-    return {
-      tone: "warning",
-      message: "扫描完成，但旧的缺失文件记录未能清理，请查看日志并重试。",
-      description: outcome.prune_error,
-      showLogAction: true,
-    };
-  }
-
+  const notes = [];
+  if (!outcome.complete) notes.push("无法读取或格式不支持 " + outcome.skipped_entries + " 项");
+  if (outcome.conflicts) notes.push("跨库路径冲突 " + outcome.conflicts + " 项");
+  if (outcome.excluded) notes.push("按规则排除 " + outcome.excluded + " 项");
+  if (outcome.ignored) notes.push("已忽略 " + outcome.ignored + " 个文件");
+  if (outcome.unmatched) notes.unshift("待处理 " + outcome.unmatched + " 个文件");
+  const warning = !outcome.complete || outcome.conflicts > 0;
   return {
-    tone: "success",
+    tone: warning ? "warning" : outcome.matched ? "success" : "info",
     message:
-      `扫描完成：发现 ${processed} 个视频，` +
-      `识别 ${outcome.identified_movies} 部影片（${outcome.matched} 个文件），` +
-      `未识别 ${outcome.unmatched} 个文件，新建 ${outcome.movies_created} 部影片。`,
+      (outcome.complete ? "扫描完成" : "扫描未完成") +
+      " · 已匹配 " +
+      outcome.identified_movies +
+      " 部，新增 " +
+      outcome.movies_created +
+      " 部",
+    description: notes.join(" · ") || undefined,
+    showLogAction: warning,
   };
 }
 
 export function formatScanFailure(error: unknown): ScanFeedback {
-  return {
-    tone: "error",
-    message: "扫描失败：目录无法访问或数据库写入失败；本次未清理已有记录。",
-    description: String(error),
-  };
+  return { tone: "error", message: "扫描失败，请检查目录与资料库连接", description: String(error) };
 }

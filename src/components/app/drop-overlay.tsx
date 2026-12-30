@@ -1,19 +1,30 @@
 import { FileVideo } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
+import { Material } from "@/components/ui/Material";
+import { useAppearance } from "@/hooks/use-motion-mode";
+import { fade } from "@/lib/motion";
 
 export function DropOverlay({ active }: { active: boolean }) {
-  if (!active) {
-    return null;
-  }
-
+  const { reduced } = useAppearance();
   return (
-    <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-background/72 p-8">
-      <div className="flex flex-col items-center gap-3 rounded-xl border-2 border-dashed border-primary/70 bg-card px-10 py-8 text-center shadow-lg">
-        <FileVideo className="size-8 text-primary" aria-hidden />
-        <p className="text-base font-medium">松开以添加视频文件</p>
-        <p className="text-xs text-muted-foreground">
-          视频文件保持只读，只会加入当前影片库
-        </p>
-      </div>
-    </div>
+    <AnimatePresence>
+      {active && (
+        <motion.div
+          role="status"
+          className="drop-plane"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={reduced ? { duration: 0 } : fade}
+        >
+          <div className="drop-notice">
+            <Material />
+            <FileVideo className="size-8 text-primary" aria-hidden />
+            <p className="text-base font-medium">松开以添加视频文件</p>
+            <p className="text-xs text-muted-foreground">仅加入当前影片库，原视频保持不变。</p>
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }

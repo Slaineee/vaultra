@@ -1,14 +1,16 @@
 import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Copy, Minus, Square, X } from "lucide-react";
+import { Copy, Minus, PanelLeftClose, PanelLeftOpen, Square, X } from "lucide-react";
 import { isDemoMode } from "@/lib/api";
-import { cn } from "@/lib/utils";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 /**
  * Vaultra owns its title bar so the wordmark and Windows controls share one
  * predictable hit area. The native decorations are disabled in tauri.conf.json.
  */
-export function AppTitleBar() {
+export function AppTitleBar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {
+  const CollapseIcon = collapsed ? PanelLeftOpen : PanelLeftClose;
+  const label = collapsed ? "展开侧栏" : "收起侧栏";
   const [maximized, setMaximized] = useState(false);
 
   useEffect(() => {
@@ -66,37 +68,46 @@ export function AppTitleBar() {
 
   return (
     <header
-      className="app-titlebar relative flex h-10 shrink-0 items-stretch overflow-hidden border-x-0 border-t-0"
+      className="app-titlebar"
       data-tauri-drag-region
-      onDoubleClick={(event) => {
-        if (event.target instanceof Element && event.target.closest("button")) {
+      onMouseDown={(event) => {
+        // Tauri handles the first press as a native drag. Use our existing
+        // toggle permission on the second press, without a second native toggle.
+        if (
+          event.button !== 0 ||
+          event.detail !== 2 ||
+          (event.target instanceof Element && event.target.closest("button"))
+        )
           return;
-        }
+        event.stopPropagation();
+        event.preventDefault();
         runWindowAction("maximize");
       }}
     >
-      <div
-        className="flex min-w-0 flex-1 items-center gap-2 px-3.5"
-        data-tauri-drag-region
-      >
-        <span
-          className="font-display text-[14px] leading-none font-semibold tracking-[-0.01em]"
-          data-tauri-drag-region
-        >
-          Vaultra
-        </span>
-        <span
-          className="rounded-sm border border-border/60 bg-background/35 px-1.5 py-0.5 text-[9px] leading-none tabular-nums text-muted-foreground"
-          data-tauri-drag-region
-        >
-          v{__APP_VERSION__}
-        </span>
+      <div className="brand" data-tauri-drag-region title={"Vaultra v" + __APP_VERSION__}>
+        <img src="/vaultra-icon.svg" width="23" height="23" alt="" draggable={false} />
+        Vaultra
       </div>
-
-      <div className="flex shrink-0 items-stretch">
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button
+            className="rail-toggle"
+            type="button"
+            aria-label={label}
+            aria-expanded={!collapsed}
+            aria-controls="navigation"
+            aria-keyshortcuts="Control+b"
+            onClick={onToggle}
+          >
+            <CollapseIcon size={17} aria-hidden />
+          </button>
+        </TooltipTrigger>
+        <TooltipContent side="bottom">{label} · Ctrl+B</TooltipContent>
+      </Tooltip>
+      <div className="caption-buttons">
         <button
           type="button"
-          className="grid w-11 place-items-center text-muted-foreground transition-[color,background-color,transform] duration-200 ease-out hover:bg-accent/70 hover:text-foreground active:scale-95 focus-visible:bg-accent/70 focus-visible:outline-none"
+          className="caption-button"
           aria-label="最小化"
           title="最小化"
           onClick={() => runWindowAction("minimize")}
@@ -105,7 +116,7 @@ export function AppTitleBar() {
         </button>
         <button
           type="button"
-          className="grid w-11 place-items-center text-muted-foreground transition-[color,background-color,transform] duration-200 ease-out hover:bg-accent/70 hover:text-foreground active:scale-95 focus-visible:bg-accent/70 focus-visible:outline-none"
+          className="caption-button"
           aria-label={maximized ? "还原" : "最大化"}
           title={maximized ? "还原" : "最大化"}
           onClick={() => runWindowAction("maximize")}
@@ -118,10 +129,7 @@ export function AppTitleBar() {
         </button>
         <button
           type="button"
-          className={cn(
-            "grid w-11 place-items-center text-muted-foreground transition-[color,background-color,transform] duration-200 ease-out",
-            "hover:bg-destructive hover:text-destructive-foreground focus-visible:bg-destructive focus-visible:text-destructive-foreground focus-visible:outline-none active:scale-95",
-          )}
+          className="caption-button close-window"
           aria-label="关闭"
           title="关闭"
           onClick={() => runWindowAction("close")}

@@ -12,6 +12,7 @@ import type { ScrapeCandidate } from "@/lib/types";
 type ScrapeCandidateDialogProps = {
   open: boolean;
   code: string;
+  path?: string;
   candidates: ScrapeCandidate[];
   onOpenChange: (open: boolean) => void;
   onPick: (candidate: ScrapeCandidate) => void;
@@ -24,6 +25,7 @@ type ScrapeCandidateDialogProps = {
 export function ScrapeCandidateDialog({
   open,
   code,
+  path,
   candidates,
   onOpenChange,
   onPick,
@@ -34,8 +36,14 @@ export function ScrapeCandidateDialog({
         <DialogHeader>
           <DialogTitle>选择正确的作品</DialogTitle>
           <DialogDescription>
-            {code} 在这个来源下对应 {candidates.length} 部作品，请选择与影片匹配的一部。
+            {candidates.length === 1
+              ? "本地有多部 " + code + "，来源只找到以下作品。请核对后再选择，不匹配时可取消。"
+              : code +
+                " 在这个来源下对应 " +
+                candidates.length +
+                " 部作品，请选择与影片匹配的一部。"}
           </DialogDescription>
+          {path && <p className="break-all text-xs leading-relaxed select-text">{path}</p>}
         </DialogHeader>
 
         <ul className="space-y-2">
