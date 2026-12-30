@@ -1,114 +1,43 @@
-# Product
+# Vaultra 产品范围
 
-<!-- impeccable:product-schema 1 -->
+Vaultra 帮助个人在 Windows 上整理、检索和播放本地视频。用户可以保留原来的文件名和目录结构。断网、站点受限或暂时拔掉移动硬盘时，已整理的资料仍可查阅。
 
-## Platform
+## 用户要解决的问题
 
-web
+| 场景 | 期望结果 |
+| --- | --- |
+| 视频分散在多个目录或硬盘 | 每个文件有明确归属。重复扫描不会重复建档，也不会覆盖人工匹配 |
+| 文件没有可识别的番号 | 可以手动匹配、仅在本地建档、暂时忽略或稍后恢复处理 |
+| 一个番号对应多部作品，或一部作品有多个文件 | 能区分独立作品、版本和分段。用户可以指定当前库的默认播放文件 |
+| 需要按多种条件找片 | 能结合关键词、关联人物、系列、制作商、发行商、类别和资料状态缩小范围，并在当前库复用筛选方案 |
+| 在线资料不完整或不准确 | 手工编辑和上传的成果可以保护。任务失败可追溯，未完成的部分可以单独继续 |
+| 换盘、改名、换机或误操作 | 能发现失联文件、修复路径、预览目录迁移，并从备份恢复资料 |
 
-## Users
+## 三个容易混淆的概念
 
-The primary user owns and maintains a private local video collection. Other
-Windows users with the same need may use the product, but each installation is
-for one person and does not introduce accounts, collaboration, or cloud sync.
+### 文件、作品与番号
 
-The user's job is to index, organize, browse, and play a local collection
-without having to manage metadata by hand or risk changing the source media.
+文件是磁盘上的视频。作品是资料库中的一份档案，可以关联多个文件。番号用于识别和检索，不能唯一标识作品。用户明确关联后，不同库可以共享一份作品资料与封面，各库仍能独立选择播放文件。
 
-## Product Purpose
+### 本地管理与在线补全
 
-Vaultra makes a local video collection searchable and pleasant to browse while
-leaving the media files untouched. It indexes what is already on disk, keeps
-application data separate from media folders, and uses optional metadata
-scraping only as an enhancement.
+建库、扫描、查找、编辑、手动管理封面和播放均可离线使用。刮削由用户发起，每次使用一个选定来源。遇到歧义需要用户确认，来源不可用时保留已有资料。仅本地作品不会发给刮削站点。
 
-Success means the library remains complete and usable offline and when a
-scraping source fails. The user can still scan, browse, edit metadata, manage
-covers, and play the collection without depending on an account, cloud service,
-or an external metadata source.
+### 资料备份与视频备份
 
-## Positioning
+资料备份保存所有库的索引、配置、任务和可用封面。用户自行保管视频。重新定位和目录迁移只更新索引，不能搬运或找回已丢失的视频。
 
-Vaultra is a local-first, read-only video library manager. Its mechanism is the
-combination of an independent SQLite library, a cover-wall and list browsing
-experience, system-player playback, and replaceable optional scrapers. The
-video files are never moved, renamed, rewritten, or accompanied by files in the
-media folders.
+## 桌面浏览体验
 
-## Operating Context
+打开应用后直接进入当前影片库。封面和片名优先展示，不设推荐横幅或轮播。用户可以用鼠标或键盘查找影片、切换视图和打开详情，关闭详情后尽量回到原来的作品和浏览位置。
 
-Vaultra is a Windows desktop application built with Tauri 2, a Rust backend,
-and a React WebView frontend. It is distributed primarily as a portable
-executable for real-machine testing and use.
+本地浏览不依赖网络或玻璃折射效果。在小窗口、高对比度或减少动效的环境下，搜索、筛选和主要操作仍须可用。具体布局和交互见[石墨雾银设计规范](DESIGN.md)。
 
-Application data lives under `data\` next to the executable by default, or in
-the directory selected by `VAULTRA_DATA_DIR`. The database, cover files, logs,
-and settings belong to the application data area. Media folders are read-only
-inputs.
+## 当前边界
 
-The product works with local folders and files, the system default media
-player, and a single SQLite database. Scraping is optional and runs through
-configurable sources; a source can require an interactive browser verification
-or become unavailable without making the local library unusable.
+- 面向单人本地使用，无需账号、常驻服务器或云同步。常规规模为 200–1,000 部，回归测试覆盖 2,000 部合成作品。该数字仅用于验收。
+- 视频和媒体目录只读。应用不改名、不转码、不写 NFO 等附属文件，也不从视频抽帧生成封面。
+- 播放交给系统默认播放器。Vaultra 不记录观看进度、已看状态、个人评分或收藏。
+- 资料删除仅影响应用内的记录和不再使用的封面。共享作品在其他库仍有引用时保留。
 
-## Capabilities and Constraints
-
-- Multiple libraries can be created, renamed, reordered, switched, and deleted
-  without deleting the underlying video files.
-- Libraries are populated by folder scanning, file selection, drag-and-drop,
-  or a manually entered file path.
-- The application parses common video codes, probes local media metadata, and
-  stores movies, files, covers, and metadata in a local SQLite database.
-- The main collection supports a virtualized cover wall and list view, search,
-  filters, sort controls, portrait and landscape covers, and persistent view
-  preferences.
-- Movie details expose confirmed metadata fields and editable values in a
-  right-side sheet. Empty fields are hidden by the interface.
-- Cover images come only from scraping or explicit user-provided files. The
-  product does not fabricate covers or derive them from video frames.
-- Playback delegates to the system player and does not change library state.
-- Scraping is optional, configurable, cached locally, and may be reset. A
-  browser verification can be required when a source demands it.
-- Deletion removes only library records, associated metadata, and application-
-  managed cover files. It never deletes the source video.
-- There are no user accounts, collaboration, cloud synchronization, personal
-  ratings, favourite state, or watched state.
-- The product is Windows-only for the current and planned desktop experience.
-- Fluent operation and ease of use are durable requirements: browsing,
-  scanning, switching libraries, editing, and playback should stay responsive
-  and predictable.
-- Media integrity is a hard constraint: video files are never moved, renamed,
-  rewritten, or supplemented with files in the media directory.
-- Offline local management is a hard constraint: losing network access or a
-  scraping source must not block the core library workflow.
-
-## Brand Commitments
-
-The product name is Vaultra. The existing application icon and layered source
-assets live in `design/vaultra-icon/` and are the current identity assets.
-
-The repository also records binding UI constraints for Windows desktop use,
-including an Operate-first posture, native Windows expectations, and an
-accessible keyboard-visible focus state. These constraints are preserved for
-later design work rather than restated as a visual-world decision here.
-
-## Evidence on Hand
-
-The repository contains a working Tauri application, Rust backend modules, a
-React frontend, automated Rust tests, build commands, design-token source,
-application icon assets, and long-form project history in `MEMORY.md`,
-`PLAN.md`, and `AGENTS.md`.
-
-There are no customer testimonials, public benchmarks, pricing claims, or
-production usage metrics. Future work must not invent them.
-
-## Product Principles
-
-1. Preserve the user's media and data boundaries: indexing is not ownership.
-2. Keep the local library complete without accounts, cloud services, or network
-   access.
-3. Treat scraping as an optional enhancement with a local manual fallback.
-4. Optimize for fast, fluent, predictable operation on a personal Windows
-   desktop collection.
-5. Keep the product single-user and simple, without adding social, rating, or
-   cloud features that change its positioning.
+具体操作见 [使用指南](README.md)，已交付功能和验证边界见 [版本验收记录](PLAN.md)。

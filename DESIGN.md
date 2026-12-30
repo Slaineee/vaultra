@@ -1,445 +1,244 @@
 ---
-name: Vaultra
-description: "A private, local-first screening room for a read-only video library."
+name: "Vaultra · Graphite Glass 石墨雾银"
+description: "Vaultra 0.7.0 的 Windows 本地视频资料库界面"
 colors:
-  primary: "#5fc0dd"
-  primary-strong: "#86d8ef"
-  background: "#0c0f14"
-  foreground: "#eef4fb"
-  card: "#121821"
-  popover: "#151c26"
-  secondary: "#1a222d"
-  muted: "#19212b"
-  muted-foreground: "#a8b6c8"
-  accent: "#202a36"
-  destructive: "#ef7d90"
-  border: "#293442"
-  input: "#303c4c"
-  ring: "#5fc0dd"
-  success: "#6fd7b0"
-  surface-content: "#10161e"
-  surface-panel: "#141b25"
-  surface-raised: "#18212d"
-  primary-soft: "color-mix(in srgb, #5fc0dd 12%, transparent)"
-  input-surface: "color-mix(in srgb, #303c4c 20%, transparent)"
-  surface-nav: "#121a24"
-  surface-toolbar: "#151e29"
+  primary: "#d1d2d6"
+  brand-strong: "#eaebee"
+  background: "#121214"
+  surface-nav: "#18181b"
+  surface-panel: "#1c1c20"
+  surface-raised: "#242427"
+  accent: "#2c2c30"
+  selected: "#353539"
+  lens-thumb: "#49494f"
+  foreground: "#f1f1f2"
+  muted-foreground: "#aaaab0"
+  subtle: "#95959d"
+  success: "#8dbba3"
+  warning: "#d4b483"
+  destructive: "#df8989"
+  destructive-foreground: "#240e10"
+  danger-over-glass: "#ffb2b2"
+  border: "rgb(255 255 255 / 8%)"
+  input: "rgb(255 255 255 / 12%)"
+  highlight: "rgb(255 255 255 / 20%)"
+  sheen: "rgb(255 255 255 / 5%)"
+  surface-overlay: "rgb(8 8 10 / 62%)"
+  glass-tint: "rgb(30 30 34 / 90%)"
 typography:
-  display:
-    fontFamily: "'Segoe UI Variable Display', 'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif"
+  title-library:
+    fontFamily: '"Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif'
+    fontSize: "21px"
+    fontWeight: 600
+    lineHeight: 1.35
+  title-detail:
+    fontFamily: '"Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif'
     fontSize: "22px"
     fontWeight: 600
-    lineHeight: 1.35
-    letterSpacing: "0"
-  headline:
-    fontFamily: "'Segoe UI Variable Display', 'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif"
-    fontSize: "20px"
-    fontWeight: 600
-    lineHeight: 1.25
-    letterSpacing: "0"
-  title:
-    fontFamily: "'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif"
-    fontSize: "14px"
+    lineHeight: 1.38
+  title-dialog:
+    fontFamily: '"Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif'
+    fontSize: "18px"
     fontWeight: 600
     lineHeight: 1.35
+  heading-section:
+    fontFamily: '"Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif'
+    fontSize: "16px"
+    fontWeight: 550
+    lineHeight: "24px"
   body:
-    fontFamily: "'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif"
+    fontFamily: '"Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif'
     fontSize: "14px"
     fontWeight: 400
     lineHeight: 1.5
+  control:
+    fontFamily: '"Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif'
+    fontSize: "13px"
+    fontWeight: 400
   label:
-    fontFamily: "'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif"
-    fontSize: "11px"
+    fontFamily: '"Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif'
+    fontSize: "13px"
     fontWeight: 500
-    lineHeight: 1.35
+  meta:
+    fontFamily: '"Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif'
+    fontSize: "12px"
+    fontWeight: 400
 rounded:
-  compact: "4px"
+  tag: "6px"
+  chip: "7px"
   control: "8px"
-  panel: "12px"
+  nav: "10px"
+  cover: "11px"
+  base: "12px"
   overlay: "16px"
+  dialog: "20px"
+  sheet: "22px"
 spacing:
-  xs: "4px"
-  sm: "8px"
-  md: "12px"
-  lg: "16px"
-  xl: "20px"
-  2xl: "24px"
-  3xl: "32px"
+  inline: "4px"
+  control: "8px"
+  row: "12px"
+  grid: "16px"
+  page: "24px"
+  detail: "32px"
 components:
   button-primary:
     backgroundColor: "{colors.primary}"
-    textColor: "{colors.foreground}"
-    typography: "{typography.title}"
+    textColor: "{colors.surface-nav}"
+    typography: "{typography.label}"
     rounded: "{rounded.control}"
-    padding: "0 10px"
-    height: "32px"
+    padding: "8px 12px"
+    height: "36px"
   button-primary-hover:
-    backgroundColor: "{colors.primary-strong}"
+    backgroundColor: "{colors.brand-strong}"
   button-secondary:
-    backgroundColor: "{colors.secondary}"
+    backgroundColor: "{colors.surface-raised}"
     textColor: "{colors.foreground}"
-    typography: "{typography.title}"
+    typography: "{typography.label}"
     rounded: "{rounded.control}"
-    padding: "0 10px"
-    height: "32px"
+    padding: "8px 12px"
+    height: "36px"
+  button-secondary-hover:
+    backgroundColor: "{colors.selected}"
+  button-outline:
+    textColor: "{colors.foreground}"
+    typography: "{typography.label}"
+    rounded: "{rounded.control}"
+    padding: "8px 12px"
+    height: "36px"
   button-ghost:
-    backgroundColor: "transparent"
     textColor: "{colors.foreground}"
-    typography: "{typography.title}"
+    typography: "{typography.label}"
     rounded: "{rounded.control}"
-    padding: "0 6px"
-    height: "24px"
+    padding: "8px 16px"
+    height: "36px"
   button-destructive:
     backgroundColor: "{colors.destructive}"
-    textColor: "{colors.foreground}"
-    typography: "{typography.title}"
+    textColor: "{colors.destructive-foreground}"
+    typography: "{typography.label}"
     rounded: "{rounded.control}"
-    padding: "0 10px"
-    height: "32px"
-  input:
-    backgroundColor: "{colors.input-surface}"
+    padding: "8px 12px"
+    height: "36px"
+  button-link:
     textColor: "{colors.foreground}"
-    typography: "{typography.body}"
+    typography: "{typography.control}"
+    rounded: "{rounded.control}"
+    padding: "0"
+  input:
+    backgroundColor: "{colors.surface-nav}"
+    textColor: "{colors.foreground}"
+    typography: "{typography.control}"
     rounded: "{rounded.control}"
     padding: "4px 12px"
-    height: "32px"
-    width: "260px"
-  input-focus:
-    backgroundColor: "color-mix(in srgb, #0c0f14 45%, transparent)"
-  navigation-item:
-    backgroundColor: "transparent"
+    height: "36px"
+  navigation:
+    textColor: "{colors.primary}"
+    typography: "{typography.control}"
+    rounded: "{rounded.nav}"
+    padding: "0 12px"
+    height: "36px"
+  navigation-current:
+    backgroundColor: "{colors.selected}"
     textColor: "{colors.foreground}"
-    typography: "{typography.body}"
-    rounded: "{rounded.panel}"
-    padding: "10px"
-  navigation-item-active:
-    backgroundColor: "{colors.primary-soft}"
-  toolbar:
-    backgroundColor: "{colors.surface-toolbar}"
-    textColor: "{colors.foreground}"
-    typography: "{typography.body}"
-    padding: "16px 24px 10px"
-  cover-card:
-    backgroundColor: "{colors.card}"
-    textColor: "{colors.foreground}"
-    rounded: "{rounded.panel}"
-  list-row:
-    backgroundColor: "{colors.card}"
-    textColor: "{colors.foreground}"
-    rounded: "{rounded.panel}"
-    padding: "8px 8px 8px 12px"
-  panel:
+    typography: "{typography.label}"
+  filter-chip:
+    backgroundColor: "{colors.surface-raised}"
+    textColor: "{colors.primary}"
+    typography: "{typography.meta}"
+    rounded: "{rounded.chip}"
+    padding: "0 8px"
+    height: "26px"
+  cover-frame:
+    backgroundColor: "{colors.surface-panel}"
+    textColor: "{colors.subtle}"
+    rounded: "{rounded.cover}"
+  dialog:
     backgroundColor: "{colors.surface-panel}"
     textColor: "{colors.foreground}"
-    rounded: "{rounded.panel}"
-    padding: "16px"
-  dialog:
-    backgroundColor: "{colors.popover}"
+    rounded: "{rounded.dialog}"
+    padding: "24px"
+  detail:
+    backgroundColor: "{colors.surface-panel}"
+    textColor: "{colors.foreground}"
+    typography: "{typography.control}"
+    rounded: "{rounded.sheet}"
+    padding: "0"
+  menu:
     textColor: "{colors.foreground}"
     rounded: "{rounded.overlay}"
-    padding: "24px"
+    padding: "5px"
 ---
 
-# Design System: Vaultra
+# Design System: Vaultra · Graphite Glass 石墨雾银
 
 ## Overview
 
-**Creative North Star: "The Private Screening Room"**
+仓库根目录的这份文件是 Vaultra 的现行界面规范。产品范围见 [PRODUCT.md](PRODUCT.md)，实现时复用现有样式和控件。
 
-Vaultra is a quiet archival workstation that opens into a private screening
-room. The shell is dark, cool, and cinematic, but the work remains operational:
-scanning, sorting, reading, editing, and playing. Expression comes from
-precision, layered surfaces, and stable geometry rather than ornament.
+Vaultra 的主界面从当前影片库开始。深石墨底托住封面，雾银标出可操作的控件。片名和番号排在图下，便于连续浏览和逐行核对。
 
-Depth is tonal and fully opaque. The shell separates navigation, the library
-toolbar, dialogs, sheets, and transient menus from the content with surface
-steps and hairline borders. Nothing is translucent and nothing samples what is
-behind the window. Glacier Cyan behaves like a signal light rather than a wash
-of color, so the interface keeps its calm while the user's cover art carries
-most of the visual energy.
+打开详情时，封面移至右侧，取自封面的环境色在标题后方渐隐。关闭后回到原来的浏览位置。设置、编辑与确认沿用中性底色，便于阅读长文本和路径。
 
-**Key Characteristics:**
-
-- Dark-only cool neutrals with one restrained Glacier Cyan accent.
-- Opaque surface steps instead of translucency or blur.
-- Dense, scan-first layouts with generous separation between major regions.
-- Solid content surfaces and stable card geometry while browsing.
-- Windows-native typography, controls, shortcuts, and window behavior.
-- Motion limited to state, hierarchy, and feedback.
+- 封面优先，工具集中在顶部两行。
+- 库和浏览范围各有选中标记。
+- 局部折射，静态内容区保持清晰。
 
 ## Colors
 
-The palette is a blue-black room with a single cyan signal. Most of the screen
-is neutral; Glacier Cyan marks action, selection, focus, and progress. Coral and
-mint are status colors only.
+- **雾银**用于主操作和选中描边。主按钮悬停时提亮到 `brand-strong`，键盘焦点沿用同一亮银色。
+- **石墨灰**从内容底、侧栏、面板到浮起的控件逐级变亮。悬停用 `accent`，稳定选中用 `selected`。分隔线弱于输入框边界。
+- **文字**按标题、元数据、辅助说明依次使用 `foreground`、`muted-foreground`、`subtle`。菜单和批量栏中的危险操作用更亮的 `danger-over-glass`。
 
-### Primary
+**The Cover Rule.** 界面的彩色区域主要来自作品本身。环境色只进入当前作品的详情顶部，状态色保留给成功、警告和危险操作。
 
-- **Glacier Cyan:** Primary actions, focus rings, selected navigation, active
-  filters, progress, and other state signals.
-- **Ice Highlight:** Hover and emphasis for primary controls. It is a lighter
-  expression of the same accent, not a second brand color.
-
-### Tertiary
-
-- **Signal Coral:** Destructive actions and error states only.
-- **Status Mint:** Healthy database and successful status only.
-
-### Neutral
-
-- **Midnight Slate:** The application foundation and darkest neutral.
-- **Rail Ink:** The navigation rail and title bar surface.
-- **Toolbar Ink:** The library toolbar surface, one step above the rail.
-- **Screening Charcoal:** Solid content surfaces and cover-wall backplates.
-- **Cabinet Navy:** Panels, settings sections, and raised containers.
-- **Raised Slate:** Controls and small raised surfaces.
-- **Reel Surface:** Movie cards and list rows.
-- **Popover Navy:** Dialogs, sheets, menus, and overlays.
-- **Archive Ink:** Muted backgrounds and inactive control surfaces.
-- **Type Mist:** Secondary text, paths, timestamps, and metadata labels.
-- **Divider Steel:** Borders, separators, and structural edges.
-- **Field Steel:** Input outlines and field affordances.
-
-### Named Rules
-
-**The One Accent Rule.** Glacier Cyan is the only brand accent. Keep it rare:
-controls and state signals should occupy a small fraction of any screen.
-
-**The Status-Only Color Rule.** Signal Coral and Status Mint never become
-decorative accents. They communicate destructive or successful state only.
+[全局变量](src/styles/globals.css)定义默认值。[环境色](src/lib/ambient.ts)仅在详情打开后采样已解码的当前封面（24 × 24），忽略过亮、过暗或接近灰色的结果。关闭取色、缺图或取色失败时保留面板底色。
 
 ## Typography
 
-**Display Font:** Segoe UI Variable Display (with Windows native fallbacks)
-**Body Font:** Segoe UI Variable Text (with Windows native fallbacks)
-**Code Font:** Platform monospace, reserved for movie codes, paths, and
-version-like data.
+沿用 Windows 字体栈，中文回退至微软雅黑 UI 和微软雅黑。库名、详情与对话框标题用 Segoe UI Variable Display，正文使用 Segoe UI Variable。数字用等宽字形，便于对齐计数和时长。
 
-**Character:** Native, compact, and calm. The interface should feel at home
-inside Windows while the weight contrast gives the cover wall and detail sheet
-a cinematic hierarchy.
-
-### Hierarchy
-
-- **Display** (600, 22px, 1.35): Movie detail titles and other focused overlay
-  headings.
-- **Headline** (600, 20px, 1.25): Library titles and primary application
-  headings.
-- **Title** (600, 14px, 1.35): Component labels, card titles, panel headings.
-- **Body** (400, 14px, 1.5): Main reading text, descriptions, and controls.
-- **Label** (500, 11px, 1.35): Paths, counts, metadata, and dense secondary
-  information.
-
-### Named Rules
-
-**The Native Windows Rule.** Use the Segoe UI Variable family and native
-fallbacks. Do not introduce a separate display face unless Vaultra's brand
-identity is deliberately changed.
-
-**The Stable Tracking Rule.** New type roles use zero letter spacing. The
-existing small tightening in display headings is an implementation artifact,
-not a new system-wide permission.
+[封面说明](src/styles/collection.css)保留两行，片名和元数据各占一行，超长时省略。缺少片名时用番号。[详情标题](src/components/app/movie-detail-sheet.tsx)默认最多三行，超出后可展开。长路径和段落允许折行。
 
 ## Layout
 
-Vaultra is a landscape Windows desktop surface with a 1440 x 900 default
-window and a 960 x 540 minimum. The application uses a fixed 40px custom title
-bar, a 264px library sidebar, and a flexible main collection area.
-
-The library toolbar spans the top of the main surface and may wrap into two
-rows: title and primary actions first, display controls and filters second.
-Content begins at least 12px below the toolbar. Collection gutters are 24px,
-the top/bottom content rhythm is 16px/32px, and cover-wall rows use 16px gaps.
-List rows use 8px separation and grow with the selected cover display size.
-
-The wall is virtualized. Portrait and landscape modes each persist a target
-number of covers per row; the effective range is clamped by the available
-width, and each card width is derived from the content width so the row fills
-the collection area. The sidebar is fixed and independently scrollable; the
-main collection remains the dominant surface. The layout must remain coherent
-at the minimum window size without falling back to a mobile composition.
+- [窗口与侧栏](src/styles/shell.css)固定标题栏高度（38px）。侧栏展开（224px）或收起（56px）时，主区同步调整。窄栏以库名首字和序号区分库，设置固定在底部。
+- [工具栏](src/components/app/library-header.tsx)首行放库名或分类、搜索、添加和更多操作。第二行放结果范围、筛选、排序、视图和批量入口。分类关联项和任务进度按需追加。
+- [工具栏容器](src/styles/toolbar.css)宽度降至 900px 时隐藏部分按钮文字，仅保留首个筛选标签。降至 780px 时隐藏标签组，搜索缩至 200px。降至 635px 时再收起列数和辅助计数，保留操作入口。
+- [封面网格](src/hooks/use-cover-layout.ts)左右留白与工具栏对齐，列距和行间距相同。竖版（147 / 200）和横版（800 / 535）分别记忆列数，按可用宽度限制在 2–10 列。说明区高 46px，列表行高 88px。
+- [右侧详情](src/styles/detail.css)距窗口边缘 8px。宽度取窗口的 47%，通常限制在 548–672px，同时保留两侧间距。窗口宽度不超过 1199px 或高度不超过 650px 时，正文边距收至 24px，标题缩至 20px。
 
 ## Elevation & Depth
 
-Vaultra is opaque end to end. The shell, overlays, and content are separated by
-tonal layering and hairline borders, and restrained shadows are reserved for
-state. Cards at rest rely on border and surface contrast; shadows strengthen on
-hover, selection, drag, or overlay.
+[局部材质](src/components/ui/Material.tsx)只承载背景，文字和点击区域独立。滚动超过 6px 后，工具栏底部 48px 显示材质。菜单、批量栏和拖入提示使用玻璃投影。面板采用更深的阴影和暗色遮罩，选中行只需浅投影与顶部细光。
 
-### Shadow Vocabulary
+[Glisse 控件](src/components/ui/LensControls.tsx)用于分段透镜、列数滑块和开关。默认玻璃模糊 20px，折射弯曲度 0.46，色散为零。控件可局部覆盖这些值。按[设备与系统偏好](src/hooks/use-motion-mode.ts)回退，折射不可用时用磨砂，无模糊支持、减少透明度、高对比度或强制颜色时用实色。回退不改写偏好。
 
-- **Panel shadow** (`0 28px 80px rgb(0 0 0 / 52%)`): Large dialogs and sheets.
-- **Raised shadow** (`0 12px 34px rgb(0 0 0 / 28%)`): Panels and raised
-  containers.
-- **Control shadow** (`0 8px 24px rgb(3 10 16 / 24%)`): Interactive controls
-  when lifted by state.
-- **Brand shadow** (`0 10px 28px rgb(95 192 221 / 18%)`): Primary action and
-  navigation emphasis.
-### Named Rules
+**The Focus Rule.** 悬停可见的操作也要能用键盘聚焦。收起标签时保留可访问名称，弹层关闭后尽量把焦点还给触发控件。
 
-**The No-Translucency Rule.** No shell or overlay surface is translucent, and
-nothing uses `backdrop-filter`. The rail, title bar, and toolbar are opaque
-surface steps; dialogs, sheets, and menus sit on solid Popover Navy.
-
-**The Solid Reading Surface Rule.** Dense content, metadata, settings cards,
-and repeated library items stay solid, so readability never has to fight a
-background.
-
-**The State-Only Shadow Rule.** Shadows explain hover, selection, layering, or
-motion. They are not static decoration for every card.
+默认焦点轮廓宽 2px、外移 2px，封面焦点向内绘制。强制颜色模式使用系统高亮标出焦点和选中态。
 
 ## Shapes
 
-The geometry is calm and consistent: compact accents use 4px corners, controls
-use 8px, panels and navigation rows use 12px, and dialogs or sheets use 16px.
-The full-width toolbar is externally square and separates itself with a bottom
-edge, while its internal controls keep the normal control radius.
-
-Borders are thin, cool, and structural. Depth is communicated through surface
-steps rather than heavy outlines. Circular geometry is reserved for status
-dots, checkboxes, and compact indicators; pills are not the default container
-shape.
-
-**The Geometry Stability Rule.** Hover, selection, and drag may change color,
-shadow, or position by a small amount, but never rewrite the component's corner
-radius or produce an incompatible silhouette.
+控件采用小圆角，导航行与封面略大。封面只裁切图像区域，图下文字直接排在内容底上。菜单、居中对话框和右侧详情依次加大圆角。搜索框与分段控件采用胶囊形，封面播放按钮为圆形。
 
 ## Components
 
-### Buttons
+新增界面优先复用[公共组件](src/components/ui/)。表单、菜单和对话框沿用 shadcn/ui 与 Radix 的交互和焦点管理。局部玻璃使用 Glisse 的公开属性和主题变量，已有材质的控件不再包一层玻璃。布局和共享元素过渡使用 Motion，简单的悬停和颜色变化交给 CSS。
 
-- **Shape:** Restrained 8px corners with one-line labels.
-- **Primary:** Glacier Cyan with dark primary text, 32px default toolbar
-  height, icon and label separated by 8px.
-- **Hover / Focus:** Primary buttons brighten to Ice Highlight; focus uses a
-  3px translucent cyan ring; active state presses down by 1px and scales
-  slightly inward.
-- **Secondary:** Dark raised surface with a subtle border, used for adjacent
-  actions such as adding video or scraping.
-- **Ghost:** Transparent by default, gaining Archive Ink and foreground text on
-  hover; suitable for low-priority toolbar and dialog actions.
-- **Destructive:** Signal Coral with dark destructive text, reserved for
-  confirmed delete or reset actions.
-- **Icon buttons:** Square 24px, 32px, or 40px controls using Lucide icons at
-  1.5 stroke width.
-
-### Inputs / Fields
-
-- **Style:** 8px radius, 32px compact toolbar height, Field Steel outline,
-  raised fill, and a quiet inset highlight.
-- **Focus:** Glacier Cyan border, translucent cyan ring, and a restrained
-  shadow.
-- **Placeholder / Disabled:** Type Mist for placeholders; reduced opacity and
-  no pointer interaction for disabled fields.
-- **Error:** Signal Coral border and ring.
-- **Search:** Leading search icon and optional trailing clear control remain
-  inside the field bounds.
-
-### Navigation
-
-- **Sidebar:** 264px opaque `.shell-nav` rail with a narrow right border and a
-  single-column library list.
-- **Item:** 12px radius, icon tile, library name, path, movie count, and a
-  drag/loading slot. Default rows are transparent; hover uses Archive Ink.
-- **Active:** Glacier Cyan soft fill, cyan icon tile, brighter title, and a
-  subtle inset highlight.
-- **Drag:** The lifted row stays opaque, keeps the same 12px radius, and uses
-  an inset cyan edge. Do not scale it or add a black outer shadow.
-- **Titlebar:** 40px draggable surface with the Vaultra wordmark, version badge,
-  and standard minimize / maximize / close controls.
-
-### Library Toolbar
-
-- **Character:** The signature control surface of the collection.
-- **Surface:** Its own opaque step (`.shell-toolbar`) above the rail, so cover
-  art scrolling underneath never reads as if it overlaps the controls.
-- **Row 1:** Library title and path, search, scan, add-video menu, scrape menu,
-  and optional stop control.
-- **Row 2:** Cover ratio, size slider, grid/list view, sorting, filters, count,
-  and batch-select entry.
-- **Selection Bar:** Appears only after the user enters batch mode and uses the
-  primary-soft tint plus a top border.
-
-### Cover Cards / Containers
-
-- **Shape:** 12px corners, 1px border, solid Reel Surface behind the image.
-- **Sizing:** The width is computed from the current row count and content
-  width; portrait and landscape keep separate remembered column preferences.
-- **Default:** No heavy shadow. The image area owns the visual weight; a 34px
-  caption stack sits below with a 13px title and 11px metadata.
-- **Hover:** The whole card lifts by 1px, border shifts toward Glacier Cyan,
-  and a restrained shadow appears.
-- **Selected / Checked:** Cyan border and ring; selected cards remain stable in
-  size.
-- **Overlay:** A bottom gradient may expose duration and playback only on
-  hover or focus.
-- **Cover Integrity:** A missing portrait or landscape cover uses the shared
-  placeholder. Never substitute the other ratio.
-
-### List Rows
-
-- **Shape:** 12px corners with an 8px separation rhythm.
-- **Structure:** Thumbnail, title and compact metadata, optional maker/studio,
-  and a trailing play action.
-- **Default / Hover:** Solid card surface by default, lighter Archive Ink and a
-  cyan-tinted border on hover.
-- **Selected / Checked:** Cyan ring and stronger shadow without changing row
-  height.
-- **Virtualization:** Row height is calculated from the selected cover display
-  height; larger covers increase row height instead of overlapping.
-
-### Dialogs and Sheets
-
-- **Dialog:** 16px radius, solid Popover Navy surface, 24px padding, 58% black
-  shadow, and a plain dimmed scrim with no blur.
-- **Sheet:** Right-side detail surface with a solid header, scrollable body,
-  and 560px maximum width. Metadata fields and files use quiet separated
-  sections rather than nested cards.
-- **Settings Dialog:** Full-width sections for scrape sources, network,
-  scraping rhythm, reset, and logs; source cards share the same vertical
-  baseline.
-- **Close / Cancel:** Always available, visually secondary, and keyboard
-  reachable.
-
-### Status and Chips
-
-- **Badge:** Compact 20px outline or secondary chip with tabular numerals for
-  counts.
-- **Status:** Dot or icon plus text. Status Mint means healthy; Signal Coral
-  means destructive or failed.
-- **Selection:** Cyan fill or ring; no additional accent family.
+- [按钮](src/components/ui/button.tsx)默认高 36px，有图标时水平内边距 12px，纯文字为 16px。主操作用雾银实底，次要操作用灰底或描边，取消和工具栏操作用透明底。危险确认用红底深字。
+- [输入框与弹层](src/styles/controls.css)使用细边界。输入框聚焦时显示雾银边框与柔和外圈，错误时改为危险色。[设置](src/styles/dialogs.css)按行排列说明和控件，标签页以底线标明当前位置。
+- [导航](src/components/app/app-sidebar.tsx)用 Motion 分别移动库与浏览项的选中背景。按 Ctrl+B 收放侧栏，Alt+↑/↓ 调整库顺序。Ctrl+K 聚焦[搜索](src/components/app/LibrarySearch.tsx)，输入法组词结束后提交，Esc 清空。筛选标签可逐个移除。
+- [封面](src/components/app/cover-card.tsx)悬停或聚焦时上移 2px，显示时长和播放入口。批量模式改用勾选与描边，底部弹出[操作栏](src/components/app/SelectionBar.tsx)。「暂无封面」与「封面读取失败」分别提示缺图和读取异常。
+- [网格与列表](src/components/app/cover-wall.tsx)共用滚动容器和锚点。TanStack Virtual 独占行位移，切换视图只淡入集合。[共享封面](src/hooks/use-shared-cover.ts)仅在同图、源图已就绪且两端可见时，用一张临时图片在集合与详情之间过渡。
+- [动效时间](src/lib/motion.ts)同时供 Motion 与 CSS 使用。菜单和对话框由 CSS 控制进出，详情展开 280ms，共享封面进入 340ms、返回 200ms，环境色淡入 480ms。减少动效时跳过共享过渡和移动高亮，分段、开关和滑块换用普通控件。
 
 ## Do's and Don'ts
 
-### Do:
+- **Do** 按当前库展示分类、已保存的筛选和默认文件路径。批量操作只统计当前结果中仍选中的作品。
+- **Do** 在确认框中说明作用范围。删除影片保留原视频和其他库仍引用的资料，恢复备份会替换全部库。
+- **Do** 用键盘复测搜索、菜单、列数、二级确认与焦点恢复，同时检查窄窗口、高对比度和减少动效。
 
-- **Do** keep Glacier Cyan rare and let neutral surfaces carry most of the
-  screen.
-- **Do** keep the rail, title bar, toolbar, dialogs, sheets, and menus opaque,
-  separated by surface steps and hairline borders.
-- **Do** keep dense content, metadata, and repeated library items solid.
-- **Do** keep controls at 8px, panels at 12px, and overlays at 16px radius.
-- **Do** preserve stable card and row geometry through hover, selection, and
-  drag.
-- **Do** use Lucide icons with a consistent 1.5 stroke width.
-- **Do** expose visible keyboard focus and respect reduced-motion preferences.
-- **Do** let real cover art carry visual energy; the interface should recede.
+- **Don't** 不要在资料库首页添加营销横幅或替换应用图标。
+- **Don't** 不要给虚拟行叠加 Motion 的布局动画，也不要为每张静止封面创建折射层。
+- **Don't** 不要从视频抽帧或用另一比例补缺图。封面加载和取色均沿用受限的本地读取路径。
 
-### Don't:
-
-- **Don't** use AI-purple gradients, neon glow buttons, gradient text, or
-  scattered accent colors.
-- **Don't** add window transparency, Mica/Acrylic, `backdrop-filter` blur, or
-  translucent shell panels.
-- **Don't** place cards inside cards or turn page sections into floating card
-  compositions.
-- **Don't** add decorative light orbs, bokeh blobs, or similar ornamental
-  geometry.
-- **Don't** use entrance fades for library content or library switches.
-- **Don't** scale dragged library rows or give them a black outer shadow.
-- **Don't** fabricate covers, generate covers from video frames, or render a
-  missing cover in the wrong aspect ratio.
-- **Don't** use continuous or decorative animation where a state transition
-  would communicate the change.
-- **Don't** apply negative letter spacing to new type roles; the existing
-  display tightening is legacy behavior only.
+数据与权限边界见[协作指南](AGENTS.md)，材质降级与封面缓存的实现依据见[维护笔记](MEMORY.md)，界面回归场景见[验收记录](PLAN.md)。
