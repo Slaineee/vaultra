@@ -9,13 +9,16 @@ Codex 启动时自动加载本文件（`AGENTS.md`）。其余文档按下表主
 | 读取时机 | 文档 | 要求 |
 | --- | --- | --- |
 | 开始任何开发工作前 | [PRODUCT.md](PRODUCT.md) | 必读，确认用户需求和产品边界 |
-| 新增、修改或评审界面、布局、样式、交互、动效或无障碍行为前 | [DESIGN.md](DESIGN.md) | 必读，按石墨雾银规范复用现有组件、样式变量和动效参数 |
+| 新增、修改或评审界面、布局、样式、交互、动效或无障碍行为前 | [DESIGN.md](DESIGN.md) | 必读，确认桌面布局、交互和无障碍要求 |
+| 设计、实现、修复或评审液态玻璃时 | `$liquid-glass` 的 `SKILL.md` 和[项目接入说明](DESIGN.md#液态玻璃) | 液态玻璃只使用 `$liquid-glass`。组件选型、组合、材质、尺寸与动效均按该技能执行，不混用其他设计技能或旧版玻璃方案 |
 | 修复 Bug、重构或修改数据库前 | [MEMORY.md](MEMORY.md) | 必读，核对历史决策、已知问题和数据兼容性 |
 | 开发新功能或执行验收前 | [PLAN.md](PLAN.md) | 必读，核对功能范围、回归场景和验收标准 |
 | 需要了解现有功能或核对操作步骤时 | [README.md](README.md) | 按需读取相关章节 |
 | 涉及应用图标资源时 | [图标索引](design/vaultra-icon/tmp/README.md) | 按需查阅资源位置和生成记录 |
 
-界面开发以仓库根目录的 `DESIGN.md` 为准。`design/graphite-glass/` 保留原始副本供追溯，日常开发无需读取本地预览文件。通用设计规则变更时，同步更新根目录规范和受影响的验收场景。
+从当前会话的技能目录读取 `$liquid-glass`，默认位置为 `~/.codex/skills/liquid-glass/SKILL.md`。组件示例和参数见技能内的 `references/components.md`，涉及整屏布局或多控件组合时先读 `references/layout.md`。已有实现与技能不一致时，后续液态玻璃设计以技能为准。
+
+其余界面规则以仓库根目录的 `DESIGN.md` 为准。`design/graphite-glass/` 是历史存档，其中的 Glisse 方案和旧材质参数已停用。通用设计规则变更时，同步更新根目录规范和受影响的验收场景。
 
 ## 按任务定位代码
 
@@ -24,7 +27,8 @@ Codex 启动时自动加载本文件（`AGENTS.md`）。其余文档按下表主
 | 应用启动、窗口生命周期、命令注册 | [main.tsx](src/main.tsx)、[App.tsx](src/App.tsx)、[lib.rs](src-tauri/src/lib.rs) |
 | 业务组件、状态和平台事件 | [components/app](src/components/app/)、[hooks](src/hooks/) |
 | 配色、排版、布局和公共控件 | [globals.css](src/styles/globals.css)、[分区样式](src/styles/)、[components/ui](src/components/ui/) |
-| 玻璃材质、动效与系统偏好 | [Material.tsx](src/components/ui/Material.tsx)、[LensControls.tsx](src/components/ui/LensControls.tsx)、[motion.ts](src/lib/motion.ts)、[use-motion-mode.ts](src/hooks/use-motion-mode.ts) |
+| 液态玻璃组件与应用接入 | [官方源码](src/components/liquid-glass/)按技能原样保留。应用接入见 [Material.tsx](src/components/ui/Material.tsx)、[LensControls.tsx](src/components/ui/LensControls.tsx) 和[公共控件](src/components/ui/) |
+| 页面动效与系统偏好 | [motion.ts](src/lib/motion.ts)、[use-motion-mode.ts](src/hooks/use-motion-mode.ts) |
 | IPC、类型、筛选、任务选择 | [api.ts](src/lib/api.ts)、[types.ts](src/lib/types.ts)、[filters.ts](src/lib/filters.ts)、[jobs.ts](src/lib/jobs.ts) |
 | Tauri 命令和权限 | [commands](src-tauri/src/commands/)、[capabilities](src-tauri/capabilities/)、[tauri.conf.json](src-tauri/tauri.conf.json) |
 | 目录遍历、番号、分段、每库规则 | [scanner.rs](src-tauri/src/scanner.rs)、[rules.rs](src-tauri/src/scanner/rules.rs) |

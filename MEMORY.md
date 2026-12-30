@@ -63,15 +63,31 @@
 
 ## 石墨雾银界面与兼容性
 
-界面规则以根目录的[石墨雾银设计规范](DESIGN.md)为准。配色、字号、间距和组件参数写在该文件开头的 YAML 中。`design/graphite-glass/.impeccable/design.json` 仅供本地预览，Git 默认忽略它，界面实现和验收均不依赖这个文件。
+通用界面规范见根目录的 [DESIGN.md](DESIGN.md)。液态玻璃的后续设计、实现与评审只使用 `$liquid-glass`，见[接入说明](DESIGN.md#液态玻璃)。`design/graphite-glass/` 中的旧规范和本地预览仅供追溯。
 
-- [局部玻璃](src/components/ui/Material.tsx)使用 Glisse。原型验证时，Liquid Glass UI 的候选控件额外挂载了多个画布，因此保留单套渲染，并沿用 Radix 的菜单、弹层和焦点管理。[材质与动效](src/hooks/use-motion-mode.ts)按设备能力和系统偏好降级，减少动效时[透镜控件](src/components/ui/LensControls.tsx)改用原生或 Radix 控件。
+### 0.7.0 的液态玻璃接入记录
+
+以下内容用于定位现有代码和排查回归。新增或调整组件时按技能重新判断用途，不把本版的菜单组合、模糊数值或兼容分支当作通用规则。
+
+- 2026-12-31 核对了[官方技能说明](https://liquidglass.onemorethink.dev/docs/ai)和[官方技能源码](https://github.com/bilalgursen/liquid-glass/blob/main/skills/liquid-glass/SKILL.md)。本地 `SKILL.md` 与上游正文一致，随附布局指南和 22 个组件章节均能在[官网文档全文](https://liquidglass.onemorethink.dev/llms-full.txt)中匹配。
+- [组件目录](src/components/liquid-glass/)保留[官方组件源](https://liquidglass.onemorethink.dev/r/liquid-glass.json)的源码和 [MIT 许可](src/components/liquid-glass/LICENSE)。`@ui-sdk/core` 与 `@ui-sdk/react` 同步锁定在 `0.1.0-beta.13`。[应用入口](src/main.tsx)用 `GlassSurfaceProvider` 指定 `liquid`。升级按技能的安装说明重新核对依赖，应用适配集中在[公共控件](src/components/ui/)和应用样式中。
+- [窗口控制](src/components/app/app-title-bar.tsx)用 `GlassButtonGroup`，[主页和分类搜索](src/components/app/LibrarySearch.tsx)用 `GlassInput`。[视图及表单控件](src/components/ui/LensControls.tsx)接入 `GlassTabs`、`GlassLens`、`RangeSlider` 和 `Switch`。
+- 为减少新建 WebView2 配置时首次展开菜单的等待，本版[添加、更多操作、排序和视图设置](src/components/ui/dropdown-menu.tsx)共用 `GlassMenu`，[表单下拉框](src/components/ui/select.tsx)用 `useGlassPopup` 的 `grow` 模式。[右键菜单](src/components/ui/context-menu.tsx)用 `GlassCard` 承载。复查首次展开耗时可对照[验收记录](PLAN.md#石墨雾银界面验收)。
+
+### 窗口、交互与兼容性
+
+- [主窗口](src-tauri/tauri.conf.json)使用透明背景。[窗口控制](src/components/app/app-title-bar.tsx)将最大化状态同步至根元素，内容、窗口描边和挂载到 `body` 的遮罩共用 `--radius-window`。标题和留白标记为拖动区，避免把输入框和按钮当成拖动目标。
+- [材质初始化](src/hooks/use-motion-mode.ts)在读取偏好、完成首屏布局后启动，实色不创建 WebGL 上下文。液态模式提前准备工具栏和表单共用的绘制程序，开启动效时也准备开关与滑杆共用的渲染器。直接为常驻背景启用弹窗的 `frame` 会让官方引擎同步等待首次着色器编译。
+- [工具栏背景](src/components/ui/Material.tsx)的 `GlassLayer` 随工具栏常驻，采样范围是主区，排除工具栏自身。工具栏模糊值为 22px，批量栏和拖入提示为 16px。滚动只切换整块背景的可见性。[菜单](src/components/ui/dropdown-menu.tsx)的触发器和面板共用官方弹出动画。额外给父容器加透明度动画会改变 Chromium 的背景采样范围，可能造成闪烁。
+- [设置和任务对话框](src/components/ui/dialog.tsx)与其中的下拉选择、二次确认共用 UI SDK 的焦点管理。设置预览时保留表单和材质选择控件，仅切换背景与控件表现。下拉选择用自身底色，避免透出封面文字。分类目录按影片库与分类分别挂载，打开时聚焦名称搜索。详情和从详情打开的独立提示沿用 Radix。官方控件自行读取系统减少动效偏好，应用开启减少动效时另行停用动态玻璃控件。
+- 列数滑块独立更新位置和读数，按 70ms 间隔合并封面墙预览。松手才提交最终列数，取消拖动时清理计时器并撤回预览。键盘调节在按键松开或失焦时提交。
 - 复测滚动时区分新建 WebView2 配置后的首次滚动和后续滚动。前者曾出现长帧。比较各材质时保持窗口大小、缩放比例和样本一致，分别记录帧间隔与空白情况。
-- [外观偏好](src-tauri/src/store/settings.rs)沿用 v7 的 `settings` 表。缺少新键时使用液态玻璃、开启环境色、记住侧栏并默认展开。布尔值由 [IPC 封装](src/lib/api.ts)统一编码成 `1` 或 `0`。设备降级只影响本次显示，不能回写用户选择。
+- [外观偏好](src-tauri/src/store/settings.rs)沿用 v7 的 `settings` 表。材质只允许写入 `liquid` 和 `solid`。读到旧值 `frosted` 时按实色显示，保留原先关闭折射的选择，读取不改库。[演示数据](src/lib/mock.ts)遵循同一规则。缺少设置时使用液态玻璃、开启环境色、记住侧栏并默认展开。布尔值由 [IPC 封装](src/lib/api.ts)统一编码成 `1` 或 `0`。[设备和系统偏好](src/hooks/use-motion-mode.ts)触发的实色回退不能回写用户选择。
 - [列表查询](src-tauri/src/store/catalog.rs)的 `primary_path` 按当前库的文件和默认顺序取值，无库范围时为空。共享作品的其他库路径不会出现在这列。播放仍由后端按库校验。
 - 每次写封面都生成新的相对键。[图片加载](src/components/app/cover-image.tsx)按路径隔离，应用重新加载时更新本次会话的图片版本。[环境色](src/lib/ambient.ts)只在详情打开后对已解码图片做 24 × 24 采样，最多缓存 96 个结果。大图无法采样时保留中性色。
-- [封面墙与列表](src/components/app/cover-wall.tsx)共用滚动容器。换列、换比例或切换视图时按原作品位置和行内偏移重算锚点。虚拟行的位移由 TanStack Virtual 控制，[详情过渡](src/hooks/use-shared-cover.ts)只使用一张临时图片，来源已经卸载时直接收起面板。
-- [入口页](index.html)从本地样式表加载首屏配色。曾在入口加入内联样式，发布构建生成的样式 nonce 导致 Glisse 和通知组件无法注入样式。复测时检查发布版 WebView2 的工具栏高度、样式表和 CSP 错误，保持现有安全策略及封面目录范围。
+- [封面墙与列表](src/components/app/cover-wall.tsx)共用滚动容器。换列、换比例或切换视图时按原作品位置和行内偏移重算锚点。虚拟行的位移由 TanStack Virtual 控制。[详情过渡](src/hooks/use-shared-cover.ts)只使用一张临时图片，按两端实际宽度换算圆角，来源已经卸载时直接收起面板。
+- [封面交互](src/styles/collection.css)保持命中区域静止，悬停只缩放图像。普通浏览时播放按钮始终挂载，和时长统一淡入淡出，避免指针停在边缘时反复触发进出。
+- [入口页](index.html)从本地样式表加载首屏配色。曾在入口加入内联样式，发布构建生成的样式 nonce 导致组件无法注入样式。复测时检查发布版 WebView2 的工具栏高度、样式表和 CSP 错误，保持现有安全策略及封面目录范围。
 
 ## 调试入口
 

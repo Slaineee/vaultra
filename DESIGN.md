@@ -11,6 +11,7 @@ colors:
   accent: "#2c2c30"
   selected: "#353539"
   lens-thumb: "#49494f"
+  switch-on: "#788594"
   foreground: "#f1f1f2"
   muted-foreground: "#aaaab0"
   subtle: "#95959d"
@@ -24,7 +25,7 @@ colors:
   highlight: "rgb(255 255 255 / 20%)"
   sheen: "rgb(255 255 255 / 5%)"
   surface-overlay: "rgb(8 8 10 / 62%)"
-  glass-tint: "rgb(30 30 34 / 90%)"
+  glass-tint: "#17171b"
 typography:
   title-library:
     fontFamily: '"Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif'
@@ -64,15 +65,13 @@ typography:
     fontSize: "12px"
     fontWeight: 400
 rounded:
-  tag: "6px"
-  chip: "7px"
-  control: "8px"
-  nav: "10px"
-  cover: "11px"
-  base: "12px"
-  overlay: "16px"
-  dialog: "20px"
-  sheet: "22px"
+  sm: "8px"
+  control: "14px"
+  cover: "14px"
+  overlay: "20px"
+  panel: "24px"
+  window: "28px"
+  pill: "999px"
 spacing:
   inline: "4px"
   control: "8px"
@@ -85,7 +84,7 @@ components:
     backgroundColor: "{colors.primary}"
     textColor: "{colors.surface-nav}"
     typography: "{typography.label}"
-    rounded: "{rounded.control}"
+    rounded: "{rounded.pill}"
     padding: "8px 12px"
     height: "36px"
   button-primary-hover:
@@ -94,7 +93,7 @@ components:
     backgroundColor: "{colors.surface-raised}"
     textColor: "{colors.foreground}"
     typography: "{typography.label}"
-    rounded: "{rounded.control}"
+    rounded: "{rounded.pill}"
     padding: "8px 12px"
     height: "36px"
   button-secondary-hover:
@@ -102,38 +101,38 @@ components:
   button-outline:
     textColor: "{colors.foreground}"
     typography: "{typography.label}"
-    rounded: "{rounded.control}"
+    rounded: "{rounded.pill}"
     padding: "8px 12px"
     height: "36px"
   button-ghost:
     textColor: "{colors.foreground}"
     typography: "{typography.label}"
-    rounded: "{rounded.control}"
+    rounded: "{rounded.pill}"
     padding: "8px 16px"
     height: "36px"
   button-destructive:
     backgroundColor: "{colors.destructive}"
     textColor: "{colors.destructive-foreground}"
     typography: "{typography.label}"
-    rounded: "{rounded.control}"
+    rounded: "{rounded.pill}"
     padding: "8px 12px"
     height: "36px"
   button-link:
     textColor: "{colors.foreground}"
     typography: "{typography.control}"
-    rounded: "{rounded.control}"
+    rounded: "{rounded.pill}"
     padding: "0"
   input:
     backgroundColor: "{colors.surface-nav}"
     textColor: "{colors.foreground}"
     typography: "{typography.control}"
-    rounded: "{rounded.control}"
+    rounded: "{rounded.pill}"
     padding: "4px 12px"
     height: "36px"
   navigation:
     textColor: "{colors.primary}"
     typography: "{typography.control}"
-    rounded: "{rounded.nav}"
+    rounded: "{rounded.pill}"
     padding: "0 12px"
     height: "36px"
   navigation-current:
@@ -144,8 +143,8 @@ components:
     backgroundColor: "{colors.surface-raised}"
     textColor: "{colors.primary}"
     typography: "{typography.meta}"
-    rounded: "{rounded.chip}"
-    padding: "0 8px"
+    rounded: "{rounded.pill}"
+    padding: "0 10px"
     height: "26px"
   cover-frame:
     backgroundColor: "{colors.surface-panel}"
@@ -154,25 +153,25 @@ components:
   dialog:
     backgroundColor: "{colors.surface-panel}"
     textColor: "{colors.foreground}"
-    rounded: "{rounded.dialog}"
+    rounded: "{rounded.panel}"
     padding: "24px"
   detail:
     backgroundColor: "{colors.surface-panel}"
     textColor: "{colors.foreground}"
     typography: "{typography.control}"
-    rounded: "{rounded.sheet}"
+    rounded: "{rounded.overlay}"
     padding: "0"
   menu:
     textColor: "{colors.foreground}"
     rounded: "{rounded.overlay}"
-    padding: "5px"
+    padding: "6px"
 ---
 
 # Design System: Vaultra · Graphite Glass 石墨雾银
 
 ## Overview
 
-仓库根目录的这份文件是 Vaultra 的现行界面规范。产品范围见 [PRODUCT.md](PRODUCT.md)，实现时复用现有样式和控件。
+本规范说明 Vaultra 的桌面布局、配色、普通控件和业务交互。产品范围见 [PRODUCT.md](PRODUCT.md)。涉及[液态玻璃](#液态玻璃)时只使用 `$liquid-glass` 技能。
 
 Vaultra 的主界面从当前影片库开始。深石墨底托住封面，雾银标出可操作的控件。片名和番号排在图下，便于连续浏览和逐行核对。
 
@@ -181,6 +180,15 @@ Vaultra 的主界面从当前影片库开始。深石墨底托住封面，雾银
 - 封面优先，工具集中在顶部两行。
 - 库和浏览范围各有选中标记。
 - 局部折射，静态内容区保持清晰。
+
+## 液态玻璃
+
+**`$liquid-glass` 是液态玻璃设计、实现和评审的唯一依据。** 这是 [Liquid Glass UI 官方提供的技能](https://liquidglass.onemorethink.dev/docs/ai)。读取方式见[协作指南](AGENTS.md#文档读取规则)。其他设计技能、旧版样式和现有封装都不能覆盖它的规则。
+
+- 先按操作意图选组件，再查技能内的 `references/components.md`，沿用示例的导入方式、参数和组合。文案、数据和操作接入 Vaultra 的真实业务。少量操作、带分组或单选项的菜单、表单字段选值要分别判断。
+- 组合工具栏或整页控件前先读 `references/layout.md`。由技能决定玻璃的使用位置、同排尺寸和按钮间距。侧栏和详情主体保持普通面板，避免把整页包进玻璃卡片。
+- 复用[官方组件源码](src/components/liquid-glass/)，安装或升级也按技能原样引入。只通过技能允许的公开参数、`className` 和 `--glass-tint` 适配。禁止修改上游文件、自制折射或用模糊滤镜模拟玻璃。
+- 本文开头的 YAML、下文的圆角和时长用于应用外框、普通控件及页面过渡。玻璃组件自行处理形状、手势、动画和 WebGL2 不可用时的显示。现有版本的接入细节见[维护笔记](MEMORY.md#石墨雾银界面与兼容性)。
 
 ## Colors
 
@@ -200,17 +208,17 @@ Vaultra 的主界面从当前影片库开始。深石墨底托住封面，雾银
 
 ## Layout
 
-- [窗口与侧栏](src/styles/shell.css)固定标题栏高度（38px）。侧栏展开（224px）或收起（56px）时，主区同步调整。窄栏以库名首字和序号区分库，设置固定在底部。
-- [工具栏](src/components/app/library-header.tsx)首行放库名或分类、搜索、添加和更多操作。第二行放结果范围、筛选、排序、视图和批量入口。分类关联项和任务进度按需追加。
-- [工具栏容器](src/styles/toolbar.css)宽度降至 900px 时隐藏部分按钮文字，仅保留首个筛选标签。降至 780px 时隐藏标签组，搜索缩至 200px。降至 635px 时再收起列数和辅助计数，保留操作入口。
+- [侧栏](src/styles/shell.css)贯穿窗口左侧，顶部放品牌，底部固定设置和收放按钮，中间导航独立滚动。展开宽 224px，收起宽 56px，窄栏以库名首字和序号区分库。
+- [工具栏](src/components/app/library-header.tsx)距窗口顶部 16px，两行各高至少 40px，行间距 12px。首行依次放库名或分类、搜索、添加、更多操作和[窗口控制组](src/components/app/app-title-bar.tsx)。拖动品牌、标题或首行留白可移动窗口，双击切换最大化。输入框和按钮各自响应操作。
+- 第二行放结果范围、筛选、排序、视图和批量入口。分类关联项和任务进度按需追加。[主区容器](src/styles/toolbar.css)宽度降至 1010px 时隐藏部分按钮文字，仅保留首个筛选标签。降至 840px 时隐藏标签组，搜索缩至 208px。降至 740px 时隐藏辅助计数并收紧控件间距，保留列数调节。
 - [封面网格](src/hooks/use-cover-layout.ts)左右留白与工具栏对齐，列距和行间距相同。竖版（147 / 200）和横版（800 / 535）分别记忆列数，按可用宽度限制在 2–10 列。说明区高 46px，列表行高 88px。
 - [右侧详情](src/styles/detail.css)距窗口边缘 8px。宽度取窗口的 47%，通常限制在 548–672px，同时保留两侧间距。窗口宽度不超过 1199px 或高度不超过 650px 时，正文边距收至 24px，标题缩至 20px。
 
 ## Elevation & Depth
 
-[局部材质](src/components/ui/Material.tsx)只承载背景，文字和点击区域独立。滚动超过 6px 后，工具栏底部 48px 显示材质。菜单、批量栏和拖入提示使用玻璃投影。面板采用更深的阴影和暗色遮罩，选中行只需浅投影与顶部细光。
+滚动超过 6px 后，[同一块背景](src/components/ui/Material.tsx)覆盖工具栏两行、窗口控制组和追加行，回到顶部时淡出。文字、图标和点击区域位于背景之上，实色模式使用不透明底色。
 
-[Glisse 控件](src/components/ui/LensControls.tsx)用于分段透镜、列数滑块和开关。默认玻璃模糊 20px，折射弯曲度 0.46，色散为零。控件可局部覆盖这些值。按[设备与系统偏好](src/hooks/use-motion-mode.ts)回退，折射不可用时用磨砂，无模糊支持、减少透明度、高对比度或强制颜色时用实色。回退不改写偏好。
+设置只提供液态玻璃和实色，可即时预览，取消后恢复。[设备能力不足、减少透明度、高对比度或强制颜色](src/hooks/use-motion-mode.ts)时回退到实色，保留用户偏好。
 
 **The Focus Rule.** 悬停可见的操作也要能用键盘聚焦。收起标签时保留可访问名称，弹层关闭后尽量把焦点还给触发控件。
 
@@ -218,18 +226,28 @@ Vaultra 的主界面从当前影片库开始。深石墨底托住封面，雾银
 
 ## Shapes
 
-控件采用小圆角，导航行与封面略大。封面只裁切图像区域，图下文字直接排在内容底上。菜单、居中对话框和右侧详情依次加大圆角。搜索框与分段控件采用胶囊形，封面播放按钮为圆形。
+窗口、内容区与普通控件共用[全局圆角变量](src/styles/globals.css)。相邻轮廓用相同圆心，让外圈半径等于内圈半径加间距。下表不用于强制覆盖玻璃组件的圆角。
+
+| 位置 | 半径与用法 |
+| --- | --- |
+| 窗口 | 常规窗口 28px，圆角外透明。最大化时改为直角，遮罩跟随窗口 |
+| 侧栏和详情 | 侧栏、详情和滚动工具栏用 20px，距相邻窗口边缘 8px。收起后，56px 宽的侧栏两侧各留 8px，背景两端半圆 |
+| 对话框和菜单 | 居中对话框 24px。菜单 20px，内缩 6px 的菜单项 14px |
+| 内容 | 封面、列表行、分类结果和多行文本框 14px，列表缩略图 8px。仅图像区域裁切，图下文字直接排在内容底上 |
+| 单行控件与标签 | 按钮、输入框、下拉触发器、导航项、分段控件、筛选标签和详情关联标签用胶囊形。等宽高的图标按钮呈圆形 |
 
 ## Components
 
-新增界面优先复用[公共组件](src/components/ui/)。表单、菜单和对话框沿用 shadcn/ui 与 Radix 的交互和焦点管理。局部玻璃使用 Glisse 的公开属性和主题变量，已有材质的控件不再包一层玻璃。布局和共享元素过渡使用 Motion，简单的悬停和颜色变化交给 CSS。
+通过[公共组件](src/components/ui/)统一材质切换、键盘交互和焦点管理。下列要求描述 Vaultra 的操作行为，玻璃控件按[液态玻璃](#液态玻璃)一节选用。
 
-- [按钮](src/components/ui/button.tsx)默认高 36px，有图标时水平内边距 12px，纯文字为 16px。主操作用雾银实底，次要操作用灰底或描边，取消和工具栏操作用透明底。危险确认用红底深字。
-- [输入框与弹层](src/styles/controls.css)使用细边界。输入框聚焦时显示雾银边框与柔和外圈，错误时改为危险色。[设置](src/styles/dialogs.css)按行排列说明和控件，标签页以底线标明当前位置。
-- [导航](src/components/app/app-sidebar.tsx)用 Motion 分别移动库与浏览项的选中背景。按 Ctrl+B 收放侧栏，Alt+↑/↓ 调整库顺序。Ctrl+K 聚焦[搜索](src/components/app/LibrarySearch.tsx)，输入法组词结束后提交，Esc 清空。筛选标签可逐个移除。
-- [封面](src/components/app/cover-card.tsx)悬停或聚焦时上移 2px，显示时长和播放入口。批量模式改用勾选与描边，底部弹出[操作栏](src/components/app/SelectionBar.tsx)。「暂无封面」与「封面读取失败」分别提示缺图和读取异常。
+- [普通按钮](src/components/ui/button.tsx)默认高 36px，主操作用雾银底，危险确认用红底深字。[主页和分类搜索](src/components/app/LibrarySearch.tsx)在输入法组词结束后提交，Esc 清空。Ctrl+K 聚焦主页搜索。
+- [操作菜单](src/components/ui/dropdown-menu.tsx)和[下拉选择](src/components/ui/select.tsx)只滚动内部选项。关闭后将焦点还给触发控件，选择后打开新面板时将焦点交给新面板。
+- [分类、组合筛选和资料库管理](src/components/ui/dialog.tsx)打开后保持键盘焦点在对话框内。设置预览切换材质时保留表单草稿、滚动位置和当前焦点。
+- [视图与列数](src/components/ui/LensControls.tsx)切换时保留当前作品的位置。拖动列数时读数即时更新，松开提交，键盘操作时显示焦点环。
+- [导航](src/components/app/app-sidebar.tsx)用 Motion 分别移动库与浏览项的选中背景。按 Ctrl+B 收放侧栏，Alt+↑/↓ 调整库顺序。
+- [封面](src/components/app/cover-card.tsx)悬停或键盘聚焦时只放大图像至 102.5%。点击区域保持原位，播放按钮与时长一起淡入，移出时一起淡出。批量模式改用勾选与描边，底部弹出[操作栏](src/components/app/SelectionBar.tsx)。「暂无封面」与「封面读取失败」分别提示缺图和读取异常。
 - [网格与列表](src/components/app/cover-wall.tsx)共用滚动容器和锚点。TanStack Virtual 独占行位移，切换视图只淡入集合。[共享封面](src/hooks/use-shared-cover.ts)仅在同图、源图已就绪且两端可见时，用一张临时图片在集合与详情之间过渡。
-- [动效时间](src/lib/motion.ts)同时供 Motion 与 CSS 使用。菜单和对话框由 CSS 控制进出，详情展开 280ms，共享封面进入 340ms、返回 200ms，环境色淡入 480ms。减少动效时跳过共享过渡和移动高亮，分段、开关和滑块换用普通控件。
+- [应用动效时间](src/lib/motion.ts)供 Motion、CSS 和 Web Animations 共用。详情展开 280ms，共享封面进入 340ms、返回 200ms，环境色淡入 480ms。减少动效时跳过页面移动、缩放和共享过渡，保留选中状态和键盘反馈。玻璃控件自身的动画遵循技能和系统偏好。
 
 ## Do's and Don'ts
 
