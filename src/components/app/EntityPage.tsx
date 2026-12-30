@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { ArrowLeft, ChevronRight, Search } from "lucide-react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -8,8 +8,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { LibrarySearch } from "./LibrarySearch";
+import { Tabs, TabsContent, TabsList } from "@/components/ui/tabs";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
 import {
   ALL,
@@ -50,7 +50,7 @@ export function EntityPageHeading({
     return [GROUP_LABELS[kind], works.length + " 部", year].filter(Boolean).join(" · ");
   }, [movies, kind, value]);
   return (
-    <div className="flex min-w-0 flex-1 items-center gap-2">
+    <div className="entity-heading flex min-w-0 flex-1 items-center gap-2" data-tauri-drag-region>
       <Button
         variant="ghost"
         size="icon-sm"
@@ -60,7 +60,7 @@ export function EntityPageHeading({
       >
         <ArrowLeft strokeWidth={1.5} aria-hidden />
       </Button>
-      <div className="min-w-0">
+      <div className="min-w-0" data-tauri-drag-region>
         <h1 className="truncate text-xl leading-tight font-semibold tracking-tight" title={value}>
           {value}
         </h1>
@@ -121,6 +121,14 @@ export function EntityDirectory({ initial, facets, onNavigate, onClose }: Direct
   const [kind, setKind] = useState(initial);
   const [text, setText] = useState("");
   const [limit, setLimit] = useState(100);
+  // Size for the largest section once so filtering or switching tabs doesn't
+  // move a target under the pointer. Small libraries need far less blank space.
+  const rows = Math.ceil(Math.max(...FACETS.map((key) => facets[key].size)) / 2);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const resultsRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (resultsRef.current) resultsRef.current.scrollTop = 0;
+  }, [kind, text]);
   const entries = useMemo(
     () =>
       [...facets[kind]]
@@ -130,15 +138,20 @@ export function EntityDirectory({ initial, facets, onNavigate, onClose }: Direct
   );
   return (
     <Dialog
+      workspace="task"
       open
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
     >
-      <DialogContent className="flex h-[min(620px,90dvh)] flex-col gap-4 sm:max-w-2xl">
+      <DialogContent
+        initialFocus={() => searchRef.current}
+        className="directory-dialog flex flex-col gap-4 overflow-hidden sm:max-w-2xl"
+        style={{ "--directory-rows": rows } as React.CSSProperties}
+      >
         <DialogHeader>
           <DialogTitle>浏览影片库</DialogTitle>
-          <DialogDescription>按作品数量排列，选择名称可查看相关影片。</DialogDescription>
+          <DialogDescription>按作品数量排序，选择名称查看相关影片。</DialogDescription>
         </DialogHeader>
         <Tabs
           value={kind}
@@ -149,66 +162,67 @@ export function EntityDirectory({ initial, facets, onNavigate, onClose }: Direct
             setLimit(100);
           }}
         >
-          <TabsList variant="line" className="w-full justify-start">
-            {FACETS.map((k) => (
-              <TabsTrigger key={k} value={k}>
-                {GROUP_LABELS[k]}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-          <div className="relative">
-            <Search
-              className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
-              strokeWidth={1.5}
-              aria-hidden
-            />
-            <Input
-              aria-label="查找名称"
-              placeholder={"搜索" + GROUP_LABELS[kind] + " · " + facets[kind].size + " 项"}
-              className="pl-9"
-              value={text}
-              onChange={(e) => {
-                setText(e.target.value);
-                setLimit(100);
-              }}
-            />
-          </div>
-          <TabsContent value={kind} key={kind + text} className="min-h-0 overflow-y-auto">
-            {entries.length ? (
-              <div className="grid grid-cols-2 gap-x-5 gap-y-1 p-1">
-                {entries.slice(0, limit).map(([name, count]) => (
-                  <Button
-                    key={name}
-                    className="min-w-0 justify-start"
-                    variant="ghost"
-                    title={name}
-                    onClick={() => onNavigate({ kind, value: name })}
-                  >
-                    <span className="truncate">{name}</span>
-                    <span className="ml-auto text-xs text-muted-foreground tabular-nums">
-                      {count} 部
-                    </span>
-                    <ChevronRight data-icon="inline-end" strokeWidth={1.5} aria-hidden />
-                  </Button>
+          <TabsList
+            aria-label="浏览分类"
+            value={kind}
+            items={FACETS.map((k) => ({ value: k, label: GROUP_LABELS[k] }))}
+          />
+          <LibrarySearch
+            inputRef={searchRef}
+            query={text}
+            directoryPlaceholder={"搜索" + GROUP_LABELS[kind] + " · " + facets[kind].size + " 项"}
+            onChange={(value) => {
+              setText(value);
+              setLimit(100);
+            }}
+          />
+          {FACETS.map((key) => (
+            <TabsContent
+              key={key}
+              value={key}
+              ref={key === kind ? resultsRef : null}
+              className="min-h-0 overflow-y-auto"
+            >
+              {key === kind &&
+                (entries.length ? (
+                  <div className="directory-entries grid grid-cols-2 gap-2 p-1">
+                    {entries.slice(0, limit).map(([name, count]) => (
+                      <Button
+                        key={name}
+                        className="directory-entry min-w-0 justify-start"
+                        variant="ghost"
+                        title={name}
+                        onClick={() => onNavigate({ kind, value: name })}
+                      >
+                        <span className="directory-symbol" aria-hidden>
+                          {Array.from(name)[0]}
+                        </span>
+                        <span className="truncate">{name}</span>
+                        <span className="ml-auto text-xs text-muted-foreground tabular-nums">
+                          {count} 部
+                        </span>
+                        <ChevronRight data-icon="inline-end" strokeWidth={1.5} aria-hidden />
+                      </Button>
+                    ))}
+                    {entries.length > limit && (
+                      <Button
+                        className="col-span-2"
+                        variant="ghost"
+                        onClick={() => setLimit((n) => n + 100)}
+                      >
+                        显示更多
+                      </Button>
+                    )}
+                  </div>
+                ) : (
+                  <Empty>
+                    <EmptyDescription>
+                      {text ? "没有匹配的名称" : "暂无记录，可先编辑或刮削影片资料"}
+                    </EmptyDescription>
+                  </Empty>
                 ))}
-                {entries.length > limit && (
-                  <Button
-                    className="col-span-2"
-                    variant="ghost"
-                    onClick={() => setLimit((n) => n + 100)}
-                  >
-                    显示更多
-                  </Button>
-                )}
-              </div>
-            ) : (
-              <Empty>
-                <EmptyDescription>
-                  {text ? "没有匹配的名称" : "暂无记录，可先编辑或刮削影片资料"}
-                </EmptyDescription>
-              </Empty>
-            )}
-          </TabsContent>
+            </TabsContent>
+          ))}
         </Tabs>
       </DialogContent>
     </Dialog>

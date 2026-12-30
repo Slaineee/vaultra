@@ -26,7 +26,7 @@ function SheetOverlay({
   return (
     <SheetPrimitive.Overlay
       data-slot="sheet-overlay"
-      className={cn("fixed inset-0 z-50 ", className)}
+      className={cn("fixed inset-0 z-50 rounded-(--radius-window)", className)}
       {...props}
     />
   )
@@ -63,7 +63,10 @@ function SheetContent({
       >
         {children}
         {showCloseButton && (
-          <SheetPrimitive.Close className="absolute top-4 right-4 z-10 grid size-8 place-items-center rounded-lg bg-surface-panel/75 text-foreground hover:bg-selected focus-visible:ring-2 focus-visible:ring-ring">
+          <SheetPrimitive.Close
+            data-slot="sheet-close"
+            className="absolute top-4 right-4 z-10 grid size-8 place-items-center rounded-(--radius-pill) border border-border bg-surface-raised text-foreground transition-colors hover:bg-selected focus-visible:ring-2 focus-visible:ring-ring"
+          >
             <XIcon className="size-4" />
             <span className="sr-only">关闭</span>
           </SheetPrimitive.Close>

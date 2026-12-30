@@ -79,7 +79,7 @@ function RuleFields({ libraryId, busy, onBusy, initial }: Props & { initial: Sca
               {VIDEO_EXTENSIONS.map((ext) => (
                 <Field orientation="horizontal" key={ext} className="gap-2">
                   <Checkbox
-                    id={"scan-" + ext}
+                    label={ext.toUpperCase()}
                     checked={rules.extensions.includes(ext)}
                     onCheckedChange={(v) => {
                       resetOutput();
@@ -92,7 +92,6 @@ function RuleFields({ libraryId, busy, onBusy, initial }: Props & { initial: Sca
                       });
                     }}
                   />
-                  <FieldLabel htmlFor={"scan-" + ext}>{ext.toUpperCase()}</FieldLabel>
                 </Field>
               ))}
             </div>
@@ -148,14 +147,13 @@ function RuleFields({ libraryId, busy, onBusy, initial }: Props & { initial: Sca
           </Field>
           <Field orientation="horizontal">
             <Checkbox
-              id="scan-parent"
+              label="文件名未识别时尝试上级目录名"
               checked={rules.useParent}
               onCheckedChange={(v) => {
                 resetOutput();
                 set({ ...rules, useParent: v === true });
               }}
             />
-            <FieldLabel htmlFor="scan-parent">文件名未识别时尝试上级目录名</FieldLabel>
           </Field>
           <Field className="gap-2">
             <FieldLabel htmlFor="scan-example">试用规则</FieldLabel>

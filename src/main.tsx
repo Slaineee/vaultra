@@ -1,6 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
+import { GlassSurfaceProvider } from "@/components/liquid-glass/glass-surface";
 import { api } from "./lib/api";
 import { installMotionTokens } from "./lib/motion";
 
@@ -30,6 +31,8 @@ document.addEventListener("contextmenu", (event) => {
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    <App />
+    <GlassSurfaceProvider surface="liquid">
+      <App />
+    </GlassSurfaceProvider>
   </React.StrictMode>,
 );

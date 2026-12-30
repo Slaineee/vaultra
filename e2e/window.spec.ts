@@ -23,19 +23,38 @@ async function check(page: Page, label: string) {
     .last()
     .evaluate((root) => {
       const bad: string[] = [];
+      // Glass canvases reserve transparent pixels for soft shadows. Inspect
+      // the foreground, including direct text nodes, when they add scrollWidth.
+      const decorative =
+        'canvas[aria-hidden="true"], input[aria-hidden="true"], [data-slot="slider-thumb-input"]';
+      const spills = (el: Element, right: number): boolean =>
+        Array.from(el.childNodes).some((child) => {
+          if (child instanceof Element) {
+            if (child.matches(decorative)) return false;
+            const rect = child.getBoundingClientRect();
+            if (rect.width < 2 || rect.height < 2) return false;
+            if (rect.right > right) return true;
+            return getComputedStyle(child).overflowX === "visible" && spills(child, right);
+          }
+          if (child.nodeType !== Node.TEXT_NODE || !child.textContent?.trim()) return false;
+          const range = document.createRange();
+          range.selectNodeContents(child);
+          return range.getBoundingClientRect().right > right;
+        });
       for (const el of [
         root,
         ...root.querySelectorAll<HTMLElement>(
-          "button:not([hidden]),[role=tabpanel],.shell-toolbar, input",
+          "button:not([hidden]),[role=tabpanel],.shell-toolbar,[data-slot=slider-track],input",
         ),
       ]) {
         const box = el.getBoundingClientRect();
-        if (box.width === 0 || box.height === 0 || box.width < 4) continue;
+        if (box.width < 4 || box.height === 0 || el.matches(decorative)) continue;
         if (
           el.clientWidth + 3 < el.scrollWidth &&
           !(el instanceof HTMLInputElement) &&
           getComputedStyle(el).textOverflow !== "ellipsis" &&
-          getComputedStyle(el).overflowX !== "auto"
+          getComputedStyle(el).overflowX !== "auto" &&
+          (!el.querySelector(decorative) || spills(el, box.right + 3))
         ) {
           bad.push(
             (el.getAttribute("aria-label") || el.textContent || el.tagName).slice(0, 25) +
@@ -77,6 +96,7 @@ for (const [label, width, height] of [
     });
     await page.setViewportSize({ width, height });
     await page.goto("/");
+    await page.locator('.app-foundation[aria-busy="false"]').waitFor();
     await expect(btn(page, "打开 ABP-901 详情")).toBeVisible();
     await expect(page.getByRole("slider", { name: "每行封面数量" })).toBeVisible();
     await capture(page, label);
@@ -118,6 +138,7 @@ for (const [label, width, height] of [
     await page.keyboard.press("Escape");
     await btn(page, "设置").click();
     await expect(dialog(page)).toContainText("详情页动态环境色");
+    await capture(page, label + "-appearance");
     await check(page, label + "-appearance");
     await page.getByRole("tab", { name: "刮削来源" }).click();
     await expect(dialog(page)).toContainText("JavDB");
@@ -142,6 +163,7 @@ for (const [label, width, height] of [
 
 test("virtual wall stays clear of the toolbar while resizing", async ({ page }) => {
   await page.goto("/");
+  await page.locator('.app-foundation[aria-busy="false"]').waitFor();
   await expect(btn(page, "打开 ABP-901 详情")).toBeVisible();
   for (const width of [960, 1024, 1100, 1190, 1280, 1300, 1366, 1440, 1680, 1920, 2560]) {
     await page.setViewportSize({ width, height: Math.max(540, Math.round((width * 9) / 16)) });

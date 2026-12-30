@@ -6,31 +6,77 @@
   color: var(--destructive);
 }
 
-[data-slot="dialog-content"] [data-slot="tabs-list"][data-variant="line"] {
-  gap: 8px;
-  padding: 0;
-  justify-content: flex-start;
-  border-bottom: 1px solid var(--border);
-  height: 40px;
-}
-[data-slot="tabs-list"][data-variant="line"] [data-slot="tabs-trigger"] {
-  padding-inline: 12px;
-  font-weight: 400;
-}
-[data-slot="tabs-list"][data-variant="line"] [data-slot="tabs-trigger"]::after {
-  bottom: -1px;
-  background: var(--primary);
-}
-[data-slot="tabs-list"][data-variant="line"] [data-slot="tabs-trigger"][data-state="active"] {
+/* Workspace tasks share the SDK's modal stack with menus, selects and
+   nested confirmations. Their content scrolls; the glass rim stays still. */
+[data-slot="dialog-content"].task-pane {
+  width: calc(100% - 32px);
+  border-radius: var(--radius-panel);
   color: var(--foreground);
-  font-weight: 500;
+  font-size: 14px;
+  --muted-foreground: #c8c8d0;
+  --subtle: #b8b8c0;
 }
+.task-pane:not([data-glass-host]) {
+  background-color: var(--surface-panel);
+  border: 1px solid var(--input);
+}
+.task-backdrop {
+  position: fixed;
+  inset: 0;
+  background-color: var(--surface-overlay);
+  transition: opacity var(--time-dialog) var(--ease-out);
+}
+.task-surface {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  max-height: calc(100dvh - 32px);
+  transition: opacity var(--time-dialog) var(--ease-out), transform var(--time-dialog) var(--ease-out);
+}
+.task-surface[data-starting-style], .task-surface[data-ending-style] {
+  opacity: 0;
+  transform: scale(.975);
+}
+.task-backdrop[data-starting-style], .task-backdrop[data-ending-style] { opacity: 0; }
+.task-surface[data-glass-host] { background-color: var(--surface-panel); }
+[data-reduce-motion="true"] .task-surface { transform: none; }
+[data-slot="tabs-trigger"] svg { width: 16px; height: 16px; }
+[data-slot="tabs-trigger"]:disabled { opacity: .6; }
 [data-slot="tabs-content"][data-state="active"] { animation: shade var(--time-view) var(--ease-out); }
 
 .settings-dialog .app-version { margin-left: 8px; color: var(--subtle); font: 400 12px var(--font-sans); }
 .settings-tabs { flex: none; width: auto; margin-inline: 24px; }
-.settings-tabs [data-slot="tabs-trigger"] { flex: none; }
-.settings-pane { overflow: hidden auto; min-height: 0; padding: 20px 24px; }
+.settings-pane { overflow: hidden auto; min-height: 0; padding: 12px 28px; }
+.settings-dialog [data-slot="dialog-footer"] {
+  border-top: 1px solid var(--border);
+}
+.management-dialog { height: min(720px, 92dvh); }
+.filter-dialog { height: min(680px, 93dvh); }
+.directory-dialog { height: min(90dvh, clamp(344px, 232px + 56px * var(--directory-rows), 620px)); }
+.directory-dialog [data-slot="empty"] { padding: 24px; }
+.directory-search { flex: none; }
+.directory-entries { align-content: start; }
+.directory-entry[data-slot="button"] {
+  height: 48px;
+  border-radius: var(--radius-control);
+  background-color: var(--surface-raised);
+  text-align: left;
+  gap: 10px;
+}
+.directory-symbol {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  background: var(--input);
+  color: var(--primary);
+  border-radius: var(--radius-pill);
+}
+.directory-entry > svg { color: var(--muted-foreground); transition: translate var(--time-navigation) var(--ease-out); }
+.directory-entries .directory-entry[data-slot="button"]:is(:hover, :focus-visible) { background-color: var(--input); }
+.directory-entry:hover > svg { translate: 2px 0; }
+
 .settings-pane:focus-visible { outline: 1px solid var(--primary); outline-offset: -3px; }
 .settings-pane h3, .preference label { font-size: 14px; font-weight: 500; }
 .settings-pane .preference p { font-size: 12px; color: var(--muted-foreground); margin-top: 5px; }
@@ -45,19 +91,7 @@
 .setting-section { flex-direction: column; }
 .setting-section:first-child { padding-top: 4px; }
 .setting-section label { color: var(--primary); }
-.material-options {
-  --segment-width: 90px;
-  width: calc(var(--segment-width) * 3);
-  --lg-segment-track: var(--background);
-  --lg-segment-thumb: var(--selected);
-  --lg-segment-label: var(--foreground);
-  --lg-muted: var(--muted-foreground);
-  display: flex;
-  font-size: 13px;
-}
-.preference [role="switch"] { --lg-on: var(--primary); --lg-off: var(--selected); }
-.preference [role="switch"]:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
-
+.material-options { width: 192px; }
 .drop-plane {
   position: fixed;
   inset: 0;
@@ -74,8 +108,7 @@
   justify-items: center;
   gap: 12px;
   padding: 28px 36px;
-  border-radius: 22px;
-  box-shadow: var(--glass-shadow);
+  border-radius: var(--radius-panel);
   text-align: center;
 }
 .empty-collection {
@@ -96,24 +129,6 @@
   .settings-pane { padding-block: 12px; }
 }
 
-[data-slot="toggle-group"][data-spacing="0"] {
-  padding: 3px;
-  background: var(--surface-nav);
-  border-radius: 10px;
-  gap: 2px;
-}
-[data-slot="toggle-group"][data-spacing="0"] [data-slot="toggle-group-item"] {
-  border: none;
-  border-radius: 7px;
-  font-size: 13px;
-  font-weight: 400;
-  color: var(--muted-foreground);
-}
-[data-slot="toggle-group"][data-spacing="0"] [data-slot="toggle-group-item"][data-state="on"] {
-  background: var(--selected);
-  box-shadow: var(--shadow-control);
-  color: var(--foreground);
-}
 @media (max-height: 620px) {
   .filter-dialog { padding: 16px 20px; gap: 10px; }
   .filter-columns { padding-block: 10px; }

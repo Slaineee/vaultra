@@ -1,4 +1,5 @@
 import { createContext, useContext, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
+import { announceGlass, getGlassEngine } from "@/components/liquid-glass/engine";
 import type { MaterialMode, UiSettings } from "@/lib/types";
 
 const reducedMotion = "(prefers-reduced-motion: reduce)";
@@ -20,12 +21,12 @@ let capable: boolean | undefined;
 function supportsLens() {
   if (capable !== undefined) return capable;
   // Check once, only when liquid glass was requested. Release the probe context
-  // immediately. A software-only or disabled GPU should still get ordinary blur.
+  // immediately. Avoid allocating refracting layers on software-only GPUs.
   try {
     const gl = document.createElement("canvas").getContext("webgl2", {
       failIfMajorPerformanceCaveat: true,
     });
-    capable = !!gl && CSS.supports("backdrop-filter", 'url("#lens")');
+    capable = !!gl;
     gl?.getExtension("WEBGL_lose_context")?.loseContext();
   } catch {
     capable = false;
@@ -42,18 +43,28 @@ export function useMotionMode({ material_mode, motion_mode }: UiSettings): Appea
   const needsOpaque = useMedia(opaque);
   const reduced = motion_mode === "reduced" || (motion_mode === "system" && prefersReduced);
   const material =
-    needsOpaque || material_mode === "solid" || !CSS.supports("backdrop-filter", "blur(1px)")
-      ? "solid"
-      : material_mode === "liquid" && supportsLens()
-        ? "liquid"
-        : "frosted";
+    !needsOpaque && material_mode === "liquid" && supportsLens() ? "liquid" : "solid";
 
   useLayoutEffect(() => {
     const html = document.documentElement;
     html.dataset.motion = motion_mode;
     html.dataset.material = material;
     html.dataset.reduceMotion = String(reduced);
-    html.dataset.glisseRefraction = material === "liquid" ? "on" : "off";
   }, [material, reduced, motion_mode]);
+
+  useLayoutEffect(() => {
+    if (material !== "liquid") return;
+    // Use the kit's own scheduler, even on the empty-library page where
+    // neither a scrolling toolbar nor a column slider has mounted yet.
+    getGlassEngine()?.prepare(["pass"]);
+    announceGlass("frame", "bend", "pass");
+    if (!reduced) {
+      // This starts the same singleton used by RangeSlider and Switch.
+      // The kit handles a failed context in each control's fallback.
+      void import("@/components/liquid-glass/controls/glass/runtime")
+        .then(({ getGlassRuntime }) => getGlassRuntime())
+        .catch(() => {});
+    }
+  }, [material, reduced]);
   return useMemo(() => ({ material, reduced }), [material, reduced]);
 }

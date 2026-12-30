@@ -9,6 +9,16 @@ function visible(frame: HTMLElement, viewport: Element) {
   return rect.width > 0 && rect.height > 0 && rect.bottom > bounds.top && rect.top < bounds.bottom;
 }
 
+// The moving image is always laid out at the poster's width. Carry each
+// corner as a fraction of the unscaled width so the transformed bitmap
+// matches the source (including a list thumbnail or an interrupted flight).
+function capture(frame: HTMLElement) {
+  const rect = frame.getBoundingClientRect();
+  const style = getComputedStyle(frame);
+  const radius = parseFloat(style.borderTopLeftRadius) / parseFloat(style.width);
+  return { rect, radius };
+}
+
 /** Keep Motion entirely outside TanStack's translated rows and Radix's focus trap.
  * A single transient bitmap travels between the two measured frames. */
 export function useSharedCover(
@@ -21,7 +31,8 @@ export function useSharedCover(
   const flight = useRef<(() => void) | null>(null);
   useLayoutEffect(() => () => flight.current?.(), []);
   useLayoutEffect(() => {
-    const interrupted = document.querySelector("[data-cover-flight]")?.getBoundingClientRect();
+    const previous = document.querySelector<HTMLElement>("[data-cover-flight]");
+    const interrupted = previous && capture(previous);
     flight.current?.();
     if (!enabled || reduced) return;
     const origin = document.querySelector<HTMLElement>(
@@ -41,28 +52,31 @@ export function useSharedCover(
       !visible(target, sheet)
     )
       return;
-    const from = origin.getBoundingClientRect();
-    const to = target.getBoundingClientRect();
+    const from = capture(origin);
+    const to = capture(target);
     // Account for the sheet's current CSS entrance/exit translation. Always
     // land on its resting position, including on very fast open/close.
     const transform = getComputedStyle(sheet).transform;
-    if (open && transform !== "none") to.x -= new DOMMatrixReadOnly(transform).m41;
+    if (open && transform !== "none") to.rect.x -= new DOMMatrixReadOnly(transform).m41;
     const start = interrupted ?? (open ? from : to);
     const end = open ? to : from;
     const ghost = image.cloneNode(false) as HTMLImageElement;
     ghost.setAttribute("aria-hidden", "true");
     ghost.dataset.coverFlight = "";
     ghost.className = "cover-flight";
-    ghost.style.width = to.width + "px";
-    ghost.style.height = to.height + "px";
+    ghost.style.width = to.rect.width + "px";
+    ghost.style.height = to.rect.height + "px";
     ghost.loading = "eager";
     document.body.append(ghost);
     origin.dataset.flying = target.dataset.flying = "";
     const place = (r: DOMRect) =>
-      `translate3d(${r.left}px,${r.top}px,0) scale(${r.width / to.width},${r.height / to.height})`;
+      `translate3d(${r.left}px,${r.top}px,0) scale(${r.width / to.rect.width},${r.height / to.rect.height})`;
     const animation = animate(
       ghost,
-      { transform: [place(start), place(end)] },
+      {
+        transform: [place(start.rect), place(end.rect)],
+        borderRadius: [start.radius * to.rect.width, end.radius * to.rect.width],
+      },
       {
         duration: open ? duration.shared : duration.close,
         ease,

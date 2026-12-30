@@ -7,7 +7,7 @@ import {
   DialogTitle,
   DialogContent,
 } from "@/components/ui/dialog";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsList } from "@/components/ui/tabs";
 import { useResource } from "@/hooks/use-resource";
 import { api } from "@/lib/api";
 import type { Library, ManagementTab, MovieSummary } from "@/lib/types";
@@ -59,6 +59,7 @@ export function ManagementDialog({
   };
   return (
     <Dialog
+      workspace="task"
       open
       onOpenChange={(v) => {
         if (!v && !busy) onClose();
@@ -66,7 +67,7 @@ export function ManagementDialog({
     >
       <DialogContent
         showCloseButton={!busy}
-        className="flex h-[min(720px,92dvh)] flex-col gap-4 overflow-hidden px-6 pt-5 pb-0 sm:max-w-[min(940px,94vw)]"
+        className="management-dialog overflow-hidden px-6 pt-5 pb-0 sm:max-w-[min(940px,94vw)]"
       >
         <DialogHeader className="flex-row items-baseline gap-3 pr-10">
           <DialogTitle className="shrink-0 text-xl">资料库管理</DialogTitle>
@@ -81,22 +82,21 @@ export function ManagementDialog({
           }}
           className="min-h-0 flex-1 gap-0"
         >
-          <TabsList variant="line" className="w-full shrink-0 justify-start gap-3 border-b p-0">
-            {tabs.map(([key, label, Icon]) => (
-              <TabsTrigger
-                key={key}
-                value={key}
-                disabled={busy}
-                className="flex-none px-3 after:bottom-0 after:bg-primary data-[state=active]:text-primary dark:data-[state=active]:text-primary"
-              >
-                <Icon aria-hidden strokeWidth={1.5} />
-                {label}
-                {key === "pending" && count > 0 && (
-                  <span className="text-xs tabular-nums">{count}</span>
-                )}
-              </TabsTrigger>
-            ))}
-          </TabsList>
+          <TabsList
+            aria-label="管理分组"
+            value={tab}
+            disabled={busy}
+            items={tabs.map(([key, label, Icon]) => ({
+              value: key,
+              label: (
+                <>
+                  <Icon aria-hidden />
+                  {label}
+                  {key === "pending" && count > 0 && <span className="text-xs">{count}</span>}
+                </>
+              ),
+            }))}
+          />
           <TabsContent value="pending" className="min-h-0 overflow-hidden">
             {files.error ? (
               <ReadError message={files.error} retry={files.reload} />

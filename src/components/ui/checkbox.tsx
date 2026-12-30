@@ -1,29 +1,66 @@
-import * as React from "react"
-import { cn } from "cn"
-import { CheckIcon } from "lucide-react"
-import { Checkbox as CheckboxPrimitive } from "radix-ui"
+import { useId, type ComponentProps } from "react";
+import { CheckIcon } from "lucide-react";
+import { Checkbox as Primitive } from "radix-ui";
+import { Checkbox as GlassCheckbox } from "@/components/liquid-glass/controls/Checkbox";
+import { cn } from "@/lib/utils";
+import { useGlassControls } from "./LensControls";
+
+type CheckboxProps = ComponentProps<typeof Primitive.Root> & { label?: string };
 
 function Checkbox({
+  label,
+  checked,
+  disabled,
+  onCheckedChange,
+  name,
   className,
   ...props
-}: React.ComponentProps<typeof CheckboxPrimitive.Root>) {
-  return (
-    <CheckboxPrimitive.Root
-      data-slot="checkbox"
-      className={cn(
-        "peer size-4 shrink-0 rounded-[4px] border border-input shadow-xs transition-shadow outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 data-[state=checked]:border-primary data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground dark:bg-input/30 dark:aria-invalid:ring-destructive/40 dark:data-[state=checked]:bg-primary",
-        className
-      )}
+}: CheckboxProps) {
+  const glass = useGlassControls();
+  const fallbackId = useId();
+  // The kit pairs its own label and control. Leave custom IDs, indeterminate
+  // state and other Radix-only features to the conventional form control.
+  if (glass && label && typeof checked === "boolean" && Object.keys(props).length === 0) {
+    return (
+      <div className={cn("check-field", className)} data-disabled={disabled || undefined}>
+        <GlassCheckbox
+          label={label}
+          name={name}
+          checked={checked}
+          disabled={disabled}
+          onChange={onCheckedChange}
+          size="sm"
+          theme="dark"
+          color="#788594"
+        />
+      </div>
+    );
+  }
+
+  const id = props.id ?? fallbackId;
+  const control = (
+    <Primitive.Root
       {...props}
+      id={id}
+      disabled={disabled}
+      checked={checked}
+      onCheckedChange={onCheckedChange}
+      name={name}
+      data-slot="checkbox"
+      className={cn("plain-check", className)}
     >
-      <CheckboxPrimitive.Indicator
-        data-slot="checkbox-indicator"
-        className="grid place-content-center text-current transition-none"
-      >
+      <Primitive.Indicator data-slot="checkbox-indicator">
         <CheckIcon className="size-3.5" />
-      </CheckboxPrimitive.Indicator>
-    </CheckboxPrimitive.Root>
-  )
+      </Primitive.Indicator>
+    </Primitive.Root>
+  );
+  if (!label) return control;
+  return (
+    <div className="check-field" data-disabled={disabled || undefined}>
+      {control}
+      <label htmlFor={id}>{label}</label>
+    </div>
+  );
 }
 
-export { Checkbox }
+export { Checkbox };

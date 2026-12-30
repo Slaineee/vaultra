@@ -22,6 +22,8 @@ import {
   Inbox,
   ListVideo,
   LoaderCircle,
+  PanelLeftClose,
+  PanelLeftOpen,
   PencilLine,
   Plus,
   Settings,
@@ -44,6 +46,7 @@ import { duration, ease } from "@/lib/motion";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { Library, ManagementTab } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { WindowBrand } from "./app-title-bar";
 
 const icons: Record<GroupKey, LucideIcon> = {
   actor: UsersRound,
@@ -59,6 +62,7 @@ const tools = [
 ] as const;
 
 type AppSidebarProps = {
+  onToggle: () => void;
   collapsed: boolean;
   section: GroupKey | "all";
   presets: Preset[];
@@ -92,9 +96,9 @@ type LibraryDragSession = {
 function Highlight({ library = false, moving = true }: { library?: boolean; moving?: boolean }) {
   const { reduced } = useAppearance();
   const className = cn("nav-highlight", library && "library-highlight");
-  if (reduced || !moving) return <span aria-hidden className={className} />;
+  if (reduced || !moving) return <div aria-hidden className={className} />;
   return (
-    <motion.span
+    <motion.div
       aria-hidden
       className={className}
       layoutId={library ? "library" : "section"}
@@ -106,7 +110,7 @@ function Highlight({ library = false, moving = true }: { library?: boolean; movi
         animate={{ scaleX: 1, scaleY: 1 }}
         transition={{ duration: duration.navigation, ease }}
       />
-    </motion.span>
+    </motion.div>
   );
 }
 
@@ -167,6 +171,7 @@ function NavGroup({
 }
 
 export function AppSidebar({
+  onToggle,
   collapsed,
   section,
   presets,
@@ -413,6 +418,8 @@ export function AppSidebar({
     onReorder(next.map((library) => library.id));
   };
 
+  const toggleLabel = collapsed ? "展开侧栏" : "收起侧栏";
+  const CollapseIcon = collapsed ? PanelLeftOpen : PanelLeftClose;
   const libraryIds = libraries.map((library) => library.id);
   const visualOrder = previewOrder ?? libraryIds;
   const dragPitch = dragSessionRef.current?.pitch ?? 0;
@@ -431,6 +438,7 @@ export function AppSidebar({
 
   return (
     <aside className="shell-nav" id="navigation" data-collapsed={collapsed} aria-label="侧栏">
+      <WindowBrand />
       <LayoutGroup id="navigation">
         <nav className="nav-scroll" aria-label="资料库导航">
           <NavGroup
@@ -601,7 +609,25 @@ export function AppSidebar({
             onClick={onOpenSettings}
           />
         )}
-        <NavButton icon={Settings} label="设置" collapsed={collapsed} onClick={onOpenSettings} />
+        <div className="nav-utilities">
+          <NavButton icon={Settings} label="设置" collapsed={collapsed} onClick={onOpenSettings} />
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                className="rail-toggle"
+                type="button"
+                aria-label={toggleLabel}
+                aria-expanded={!collapsed}
+                aria-controls="navigation"
+                aria-keyshortcuts="Control+b"
+                onClick={onToggle}
+              >
+                <CollapseIcon size={17} aria-hidden />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="top">{toggleLabel} · Ctrl+B</TooltipContent>
+          </Tooltip>
+        </div>
       </div>
     </aside>
   );

@@ -1,16 +1,49 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Copy, Minus, PanelLeftClose, PanelLeftOpen, Square, X } from "lucide-react";
+import { Copy, Minus, Square, X } from "lucide-react";
+import {
+  GlassButtonGroup,
+  GlassButtonGroupItem,
+} from "@/components/liquid-glass/glass-button-group";
+import { useAppearance } from "@/hooks/use-motion-mode";
 import { isDemoMode } from "@/lib/api";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
-/**
- * Vaultra owns its title bar so the wordmark and Windows controls share one
- * predictable hit area. The native decorations are disabled in tauri.conf.json.
- */
-export function AppTitleBar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {
-  const CollapseIcon = collapsed ? PanelLeftOpen : PanelLeftClose;
-  const label = collapsed ? "展开侧栏" : "收起侧栏";
+// Tauri handles the initial drag. Intercept the second press so the two drag
+// regions both use the existing toggleMaximize permission exactly once.
+function handleCaptionPress(event: React.MouseEvent<HTMLElement>) {
+  if (
+    event.button !== 0 ||
+    event.detail !== 2 ||
+    !(event.target instanceof Element && event.target.hasAttribute("data-tauri-drag-region"))
+  )
+    return;
+  event.stopPropagation();
+  event.preventDefault();
+  if (!isDemoMode)
+    void getCurrentWindow()
+      .toggleMaximize()
+      .catch(() => {});
+}
+
+export function WindowBrand() {
+  return (
+    <div
+      className="brand"
+      data-tauri-drag-region
+      onMouseDown={handleCaptionPress}
+      title={"Vaultra v" + __APP_VERSION__}
+    >
+      <img src="/vaultra-icon.svg" width="26" height="26" alt="" draggable={false} />
+      <span>Vaultra</span>
+    </div>
+  );
+}
+
+/** The title and unoccupied areas share the native drag region. Only explicit
+ * caption targets handle a double press. Inputs and glass buttons stay interactive. */
+export function AppTitleBar({ children }: { children?: ReactNode }) {
+  const { material, reduced } = useAppearance();
+  const glass = material === "liquid" && !reduced;
   const [maximized, setMaximized] = useState(false);
 
   useEffect(() => {
@@ -52,6 +85,12 @@ export function AppTitleBar({ collapsed, onToggle }: { collapsed: boolean; onTog
     };
   }, []);
 
+  useEffect(() => {
+    // The outer frame belongs to the window, including portals mounted under body.
+    document.documentElement.toggleAttribute("data-maximized", maximized);
+    return () => document.documentElement.removeAttribute("data-maximized");
+  }, [maximized]);
+
   const runWindowAction = (action: "minimize" | "maximize" | "close") => {
     if (isDemoMode) {
       return;
@@ -66,77 +105,60 @@ export function AppTitleBar({ collapsed, onToggle }: { collapsed: boolean; onTog
     }
   };
 
+  const Item = glass ? GlassButtonGroupItem : "button";
+  const controls = (
+    <>
+      <Item
+        type="button"
+        className="caption-button"
+        aria-label="最小化"
+        title="最小化"
+        onClick={() => runWindowAction("minimize")}
+      >
+        <Minus aria-hidden />
+      </Item>
+      <Item
+        type="button"
+        className="caption-button"
+        aria-label={maximized ? "还原" : "最大化"}
+        title={maximized ? "还原" : "最大化"}
+        onClick={() => runWindowAction("maximize")}
+      >
+        {maximized ? <Copy aria-hidden /> : <Square aria-hidden />}
+      </Item>
+      <Item
+        type="button"
+        className="caption-button close-window"
+        aria-label="关闭"
+        title="关闭"
+        onClick={() => runWindowAction("close")}
+      >
+        <X aria-hidden />
+      </Item>
+    </>
+  );
+
   return (
-    <header
-      className="app-titlebar"
+    <div
+      className="app-titlebar tool-row library-row-top"
       data-tauri-drag-region
-      onMouseDown={(event) => {
-        // Tauri handles the first press as a native drag. Use our existing
-        // toggle permission on the second press, without a second native toggle.
-        if (
-          event.button !== 0 ||
-          event.detail !== 2 ||
-          (event.target instanceof Element && event.target.closest("button"))
-        )
-          return;
-        event.stopPropagation();
-        event.preventDefault();
-        runWindowAction("maximize");
-      }}
+      onMouseDown={handleCaptionPress}
     >
-      <div className="brand" data-tauri-drag-region title={"Vaultra v" + __APP_VERSION__}>
-        <img src="/vaultra-icon.svg" width="23" height="23" alt="" draggable={false} />
-        Vaultra
-      </div>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <button
-            className="rail-toggle"
-            type="button"
-            aria-label={label}
-            aria-expanded={!collapsed}
-            aria-controls="navigation"
-            aria-keyshortcuts="Control+b"
-            onClick={onToggle}
-          >
-            <CollapseIcon size={17} aria-hidden />
-          </button>
-        </TooltipTrigger>
-        <TooltipContent side="bottom">{label} · Ctrl+B</TooltipContent>
-      </Tooltip>
-      <div className="caption-buttons">
-        <button
-          type="button"
-          className="caption-button"
-          aria-label="最小化"
-          title="最小化"
-          onClick={() => runWindowAction("minimize")}
+      {children}
+      {glass ? (
+        <GlassButtonGroup
+          size="md"
+          material="tinted"
+          aria-label="窗口控制"
+          className="caption-buttons bg-surface-raised text-primary"
         >
-          <Minus className="size-3.5" aria-hidden />
-        </button>
-        <button
-          type="button"
-          className="caption-button"
-          aria-label={maximized ? "还原" : "最大化"}
-          title={maximized ? "还原" : "最大化"}
-          onClick={() => runWindowAction("maximize")}
-        >
-          {maximized ? (
-            <Copy className="size-3.5" aria-hidden />
-          ) : (
-            <Square className="size-3.5" aria-hidden />
-          )}
-        </button>
-        <button
-          type="button"
-          className="caption-button close-window"
-          aria-label="关闭"
-          title="关闭"
-          onClick={() => runWindowAction("close")}
-        >
-          <X className="size-3.5" aria-hidden />
-        </button>
-      </div>
-    </header>
+          {controls}
+        </GlassButtonGroup>
+      ) : (
+        <div role="group" aria-label="窗口控制" className="caption-buttons">
+          {controls}
+        </div>
+      )}
+    </div>
   );
 }

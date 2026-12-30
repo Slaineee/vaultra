@@ -47,7 +47,7 @@ import { SOURCE_NAMES } from "@/lib/preferences";
 import { cn } from "@/lib/utils";
 import { EntityDirectory } from "@/components/app/EntityPage";
 import { ConfirmReplace } from "@/components/app/ActionFeedback";
-import type { CoverKind, CoverMode, Library, MovieActions, MovieSummary } from "@/lib/types";
+import type { CoverKind, CoverMode, Library, MaterialMode, MovieActions, MovieSummary } from "@/lib/types";
 
 const SettingsDialog = lazy(() =>
   import("@/components/app/settings-dialog").then((mod) => ({ default: mod.SettingsDialog })),
@@ -75,7 +75,10 @@ function App() {
 
   const preferences = useUiSettings();
   const { settings, ready: settingsReady, update: updateSetting } = preferences;
-  const appearance = useMotionMode(settings);
+  // Only an open settings dialog owns a preview. Cancelling drops it without
+  // sending a settings command, including when the device is forcing solid.
+  const [previewMaterial, setPreviewMaterial] = useState<MaterialMode | null>(null);
+  const settingsOpen = previewMaterial !== null;
   const { searchRef, collapsed, toggleSidebar } = useNavigationKeys(settings, updateSetting);
   const saved = useResource(selectedId, async () =>
     selectedId === null ? [] : parsePresets(await api.savedFilters(selectedId)),
@@ -100,6 +103,12 @@ function App() {
   const { dbReady, dbError, shellReady, logPath } = useDesktopStartup(
     settingsReady && !librariesLoading && (selectedId === null || !moviesLoading),
   );
+  // Register glass once the real toolbar and wall are laid out. Starting
+  // a renderer in the hidden shell delays the first frame on a cold GPU.
+  const appearance = useMotionMode({
+    ...settings,
+    material_mode: shellReady ? (previewMaterial ?? settings.material_mode) : "solid",
+  });
   const { management, setManagement, pendingLibraryId, prefetchLibrary, selectLibrary, manage } =
     useLibraryNavigation(libraries, selectedId, setSelectedId, collection);
   const [busyAction, setBusyAction] = useState<string | null>(null);
@@ -107,7 +116,6 @@ function App() {
   const [renameLibraryTarget, setRenameLibraryTarget] = useState<Library | null>(null);
   const [deleteLibraryTarget, setDeleteLibraryTarget] = useState<Library | null>(null);
   const [manualDialogOpen, setManualDialogOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
   /** Movies waiting for the delete confirmation dialog. */
   const [deleteTargets, setDeleteTargets] = useState<MovieSummary[] | null>(null);
@@ -367,11 +375,10 @@ function App() {
               !shellReady && "invisible",
             )}
           >
-            <AppTitleBar collapsed={collapsed} onToggle={toggleSidebar} />
-
             <div className="workspace flex min-h-0 flex-1 overflow-hidden">
               <AppSidebar
                 collapsed={collapsed}
+                onToggle={toggleSidebar}
                 presets={saved.data ?? []}
                 activePreset={directory ? undefined : activePreset?.name}
                 section={directory ?? group.kind}
@@ -385,7 +392,7 @@ function App() {
                 selectedId={selectedId}
                 onCreate={() => setLibraryDialogOpen(true)}
                 onDelete={setDeleteLibraryTarget}
-                onOpenSettings={() => setSettingsOpen(true)}
+                onOpenSettings={() => setPreviewMaterial(settings.material_mode)}
                 onPrefetch={prefetchLibrary}
                 onRename={setRenameLibraryTarget}
                 onReorder={(ids) => void reorderLibraries(ids)}
@@ -402,6 +409,7 @@ function App() {
                 layoutDependency={collapsed}
                 transition={appearance.reduced ? { duration: 0 } : slide}
               >
+                {!selected && <AppTitleBar />}
                 {dbError && !selected ? (
                   <LibraryErrorState message={dbError} onRetry={() => window.location.reload()} />
                 ) : selected ? (
@@ -601,12 +609,16 @@ function App() {
                     logPath={logPath}
                     open
                     settings={{ ...settings, sidebar_collapsed: collapsed }}
-                    onOpenChange={setSettingsOpen}
+                    material={previewMaterial}
+                    onMaterialChange={setPreviewMaterial}
+                    onOpenChange={(open) => {
+                      if (!open) setPreviewMaterial(null);
+                    }}
                     onOpenLogFolder={openLogFolder}
                     onSave={saveSettings}
                     onVerify={verifySettings}
                     onRequestReset={() => {
-                      setSettingsOpen(false);
+                      setPreviewMaterial(null);
                       setResetOpen(true);
                     }}
                   />
@@ -616,7 +628,7 @@ function App() {
             <AnimatePresence>
               {selected && directory && (
                 <EntityDirectory
-                  key="entities"
+                  key={`entities-${selected.id}-${directory}`}
                   initial={directory}
                   facets={facets}
                   onNavigate={navigate}

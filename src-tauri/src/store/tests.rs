@@ -520,12 +520,19 @@ fn stores_and_validates_ui_settings() {
     assert_eq!(defaults.motion_mode, "system");
     assert_eq!(defaults.material_mode, "liquid");
     assert!(defaults.ambient_color && defaults.remember_sidebar && !defaults.sidebar_collapsed);
-    set_ui_setting(&conn, "material_mode", "frosted").unwrap();
+    conn.execute(
+        "INSERT OR REPLACE INTO settings (key, value) VALUES ('material_mode', 'frosted')",
+        [],
+    )
+    .unwrap();
+    assert_eq!(get_ui_settings(&conn).unwrap().material_mode, "solid");
+    assert!(set_ui_setting(&conn, "material_mode", "frosted").is_err());
+    set_ui_setting(&conn, "material_mode", "solid").unwrap();
     set_ui_setting(&conn, "ambient_color", "0").unwrap();
     set_ui_setting(&conn, "remember_sidebar", "0").unwrap();
     set_ui_setting(&conn, "sidebar_collapsed", "1").unwrap();
     let appearance = get_ui_settings(&conn).unwrap();
-    assert_eq!(appearance.material_mode, "frosted");
+    assert_eq!(appearance.material_mode, "solid");
     assert!(
         !appearance.ambient_color && !appearance.remember_sidebar && appearance.sidebar_collapsed
     );

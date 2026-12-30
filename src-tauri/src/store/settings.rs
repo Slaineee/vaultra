@@ -6,7 +6,7 @@ const ENUM_SETTING_VALUES: [(&str, &[&str]); 9] = [
     ("view_mode", &["grid", "list"]),
     ("sort_key", &["added", "code", "title"]),
     ("motion_mode", &["system", "full", "reduced"]),
-    ("material_mode", &["liquid", "frosted", "solid"]),
+    ("material_mode", &["liquid", "solid"]),
     ("ambient_color", &["0", "1"]),
     ("remember_sidebar", &["0", "1"]),
     ("sidebar_collapsed", &["0", "1"]),
@@ -138,9 +138,12 @@ pub fn get_ui_settings(conn: &Connection) -> std::result::Result<UiSettings, Str
         motion_mode: lookup("motion_mode")
             .filter(|value| matches!(value.as_str(), "system" | "full" | "reduced"))
             .unwrap_or_else(|| "system".to_string()),
-        material_mode: lookup("material_mode")
-            .filter(|value| matches!(value.as_str(), "liquid" | "frosted" | "solid"))
-            .unwrap_or_else(|| "liquid".to_string()),
+        // Preserve the legacy choice to avoid refraction without rewriting the stored key.
+        material_mode: match lookup("material_mode").as_deref() {
+            Some("solid" | "frosted") => "solid",
+            _ => "liquid",
+        }
+        .to_string(),
         ambient_color: lookup("ambient_color").as_deref() != Some("0"),
         remember_sidebar: lookup("remember_sidebar").as_deref() != Some("0"),
         sidebar_collapsed: lookup("sidebar_collapsed").as_deref() == Some("1"),

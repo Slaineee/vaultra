@@ -5,10 +5,11 @@ const localChrome = existsSync("C:/Program Files/Google/Chrome/Application/chrom
 export default defineConfig({
   testDir: "./e2e",
   testMatch: "**/*.spec.ts",
-  fullyParallel: true,
-  workers: 3,
+  // Separate Chromium workers compete for one physical GPU. Keep WebGL
+  // startup and frame sampling independent of other tests' shader compiles.
+  workers: 1,
   reporter: "list",
-  timeout: 30_000,
+  timeout: 60_000,
   expect: { timeout: 5000 },
   use: {
     baseURL: process.env.VAULTRA_TEST_ORIGIN,

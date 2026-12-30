@@ -17,6 +17,7 @@ test.beforeEach(async ({ page }) => {
     throw error;
   });
   await page.goto("/");
+  await page.locator('.app-foundation[aria-busy="false"]').waitFor();
   await expect(button(page, "打开 ABP-901 详情")).toBeVisible();
 });
 
@@ -29,7 +30,7 @@ test("scan opens pending, supports local records, ignore and restore", async ({ 
   await dialog(page).getByText("已忽略", { exact: true }).click();
   await button(page, "恢复到待匹配").click();
   await dialog(page).getByText("待匹配", { exact: true }).click();
-  await page.getByLabel("按文件名入库，仅本地管理").click();
+  await page.getByRole("radio", { name: "按文件名入库，仅本地管理" }).click();
   await button(page, "本地入库").click();
   await expect(dialog(page)).not.toContainText("相机片段.mkv");
   await close(page);
@@ -84,7 +85,7 @@ test("multi-criteria presets and category filters are scoped per library", async
   await expect(page.getByRole("heading", { name: "移动硬盘库" })).toBeVisible();
   await button(page, "组合筛选").click();
   await expect(button(page, "选片测试")).toHaveCount(0);
-  await expect(page.getByLabel("已保存的方案")).toContainText("暂无方案");
+  await expect(page.getByRole("combobox", { name: "已保存的方案" })).toContainText("暂无方案");
 });
 
 test("select, search, delete and scrape use one visible set", async ({ page }) => {

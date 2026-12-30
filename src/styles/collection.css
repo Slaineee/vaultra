@@ -8,12 +8,13 @@
   grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
   column-gap: var(--row-gap);
 }
-.cover-card { min-width: 0; transition: transform var(--time-view) var(--ease-out); }
+.collection-skeleton > * { border-radius: var(--radius-cover); }
+.cover-card { min-width: 0; }
 .cover-frame, .movie-thumb {
   display: block;
   position: relative;
   overflow: hidden;
-  border-radius: 11px;
+  border-radius: var(--radius-cover);
   background: var(--surface-panel);
 }
 .cover-frame {
@@ -67,11 +68,14 @@
   border-radius: inherit;
 }
 .open-cover:focus-visible { outline-offset: -4px; box-shadow: inset 0 0 0 5px var(--surface-overlay); }
-.cover-card:is(:hover, :focus-within):not([data-selecting="true"]) { transform: translateY(-2px); }
+/* Keep the hit area still, including at its outermost pixel. Only the picture
+   moves. The play control stays mounted and fades with the duration as a unit. */
 .cover-card:is(:hover, :focus-within):not([data-selecting="true"]) .cover-frame {
   box-shadow: 0 10px 24px rgb(0 0 0 / 30%);
 }
-.cover-card:is(:hover, :focus-within):not([data-selecting="true"]) .cover-image { transform: scale(1.025); }
+html:not([data-reduce-motion="true"]) .cover-card:is(:hover, :focus-within):not([data-selecting="true"]) .cover-image {
+  transform: scale(1.025);
+}
 .cover-card[data-selected="true"] .cover-frame { box-shadow: 0 0 0 2px var(--primary), 0 0 0 4px var(--border); }
 .cover-actions {
   pointer-events: none;
@@ -86,28 +90,34 @@
   color: var(--foreground);
   background: linear-gradient(0deg, rgb(0 0 0 / 70%), transparent);
   opacity: 0;
-  transform: translateY(3px);
-  transition: opacity var(--time-hover), transform var(--time-view) var(--ease-out);
-  --lg-glass: rgb(32 32 35 / 48%);
-  --lg-blur: 6px;
-  --lg-glass-bend: 0.64;
+  transition: opacity var(--time-hover) var(--ease-out);
 }
-.cover-actions > span { font-size: 12px; font-weight: 500; }
-.cover-actions button { animation: shade var(--time-hover); }
-.cover-actions button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-.cover-card:is(:hover, :focus-within) .cover-actions { opacity: 1; transform: none; }
-.cover-card:is(:hover, :focus-within) .cover-actions button { pointer-events: auto; }
-.flat-play {
+.cover-actions > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 500;
+}
+.cover-card:is(:hover, :focus-within) .cover-actions { opacity: 1; }
+.cover-card:is(:hover, :focus-within) .cover-play { pointer-events: auto; }
+.cover-play {
   flex: none;
   display: grid;
   place-items: center;
   width: 40px;
   height: 40px;
-  border-radius: 50%;
-  background: var(--glass-tint);
-  box-shadow: var(--glass-edge);
+  border-radius: var(--radius-pill);
+  color: var(--primary-foreground);
+  background: var(--brand-strong);
+  box-shadow: var(--shadow-control);
+  cursor: pointer;
+  transition: background-color var(--time-hover), scale var(--time-press);
 }
-[data-material="frosted"] .flat-play { backdrop-filter: blur(12px); }
+.cover-play svg { margin-left: 2px; pointer-events: none; }
+.cover-play:hover { background: white; }
+html:not([data-reduce-motion="true"]) .cover-play:active { scale: .95; }
+.cover-play:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; box-shadow: var(--focus); }
 .cover-caption {
   padding: 8px 1px 0;
   height: var(--caption-height);
@@ -129,7 +139,7 @@
   flex: none;
   display: grid;
   place-items: center;
-  border-radius: 7px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--muted-foreground);
   background: var(--surface-overlay);
   color: transparent;
@@ -143,7 +153,7 @@
   border-color: var(--primary);
   box-shadow: var(--shadow-control);
 }
-.selection-check[data-checked="true"] svg { animation: reveal-menu var(--time-menu) var(--ease-out); }
+.selection-check[data-checked="true"] svg { animation: shade var(--time-hover) var(--ease-out); }
 .movie-row, .movie-title-cell, .row-actions {
   display: flex;
   align-items: center;
@@ -152,14 +162,23 @@
 }
 .movie-row {
   height: var(--list-height);
-  padding: 8px 8px;
-  border-bottom: 1px solid var(--border);
+  position: relative;
+  padding: 8px;
+  border-radius: var(--radius-control);
   transition: background-color var(--time-hover);
+}
+.movie-row::after {
+  content: "";
+  position: absolute;
+  inset: auto var(--radius-control) 0;
+  height: 1px;
+  background: var(--border);
+  pointer-events: none;
 }
 .movie-row:hover, .movie-row:focus-within { background: var(--surface-panel); }
 .movie-row[data-selected="true"] { background: var(--accent); box-shadow: inset 2px 0 var(--primary); }
-.movie-title-cell { flex: 1; height: 100%; text-align: left; border-radius: 6px; }
-.movie-thumb { flex: none; height: 68px; aspect-ratio: 147 / 200; border-radius: 6px; }
+.movie-title-cell { flex: 1; height: 100%; text-align: left; border-radius: var(--radius-sm); }
+.movie-thumb { flex: none; height: 68px; aspect-ratio: 147 / 200; border-radius: var(--radius-sm); }
 .movie-thumb[data-mode="landscape"] { aspect-ratio: 800 / 535; }
 .movie-thumb .placeholder-code, .movie-thumb .cover-placeholder > span { display: none; }
 .movie-thumb .cover-placeholder svg { margin: 0; width: 16px; }

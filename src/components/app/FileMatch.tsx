@@ -182,15 +182,17 @@ export function SplitFileDialog({
         if (!open && !props.busy) onClose();
       }}
     >
-      <DialogContent showCloseButton={!props.busy} className="max-h-[90dvh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>重新匹配文件</DialogTitle>
-          <DialogDescription className="break-all leading-relaxed">{path}</DialogDescription>
-        </DialogHeader>
-        <p className="text-sm text-muted-foreground">
-          原作品继续保留其他文件和资料。拆出的文件可以独立建档，也可以关联另一部作品。
-        </p>
-        <FileMatch {...props} />
+      <DialogContent showCloseButton={!props.busy} className="max-h-[90dvh]">
+        <div className="grid min-h-0 gap-4 overflow-y-auto -m-1 p-1">
+          <DialogHeader>
+            <DialogTitle>重新匹配文件</DialogTitle>
+            <DialogDescription className="break-all leading-relaxed">{path}</DialogDescription>
+          </DialogHeader>
+          <p className="text-sm text-muted-foreground">
+            原作品继续保留其他文件和资料。拆出的文件可以独立建档，也可以关联另一部作品。
+          </p>
+          <FileMatch {...props} />
+        </div>
       </DialogContent>
     </Dialog>
   );

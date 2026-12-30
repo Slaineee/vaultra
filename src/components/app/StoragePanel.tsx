@@ -10,7 +10,7 @@ import {
   DialogDescription,
   DialogContent,
 } from "@/components/ui/dialog";
-import { Field, FieldLabel } from "@/components/ui/field";
+import { Field } from "@/components/ui/field";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Separator } from "@/components/ui/separator";
 import { Spinner } from "@/components/ui/spinner";
@@ -230,12 +230,11 @@ export function StoragePanel({ library, disabled, onBusy, refresh }: Props) {
             )}
             <Field orientation="horizontal">
               <Checkbox
-                id="backup-migration"
+                label="更新前备份所有影片库和封面"
                 checked={safety}
                 disabled={!!action}
                 onCheckedChange={(v) => setSafety(v === true)}
               />
-              <FieldLabel htmlFor="backup-migration">更新前备份所有影片库和封面</FieldLabel>
             </Field>
           </div>
         </ConfirmAction>

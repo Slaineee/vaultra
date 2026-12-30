@@ -9,7 +9,7 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
-import { Field, FieldLabel, FieldGroup } from "@/components/ui/field";
+import { Field, FieldGroup } from "@/components/ui/field";
 import { api } from "@/lib/api";
 import type { MovieDetail } from "@/lib/types";
 import { ReadError } from "./ActionFeedback";
@@ -69,14 +69,13 @@ export function ProtectionDialog({
           {Object.entries(fields).map(([key, label]) => (
             <Field orientation="horizontal" key={key} className="gap-2">
               <Checkbox
-                id={"protected-" + key}
+                label={label}
                 disabled={busy}
                 checked={locks.includes(key)}
                 onCheckedChange={(v) =>
                   setLocks((prev) => (v === true ? [...prev, key] : prev.filter((k) => k !== key)))
                 }
               />
-              <FieldLabel htmlFor={"protected-" + key}>{label}</FieldLabel>
             </Field>
           ))}
         </FieldGroup>

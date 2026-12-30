@@ -1,11 +1,8 @@
-import { memo, useEffect, useRef, useState } from "react";
-import { Button as GlassButton } from "glisse";
+import { memo } from "react";
 import { Check, Play } from "lucide-react";
-import { useAppearance } from "@/hooks/use-motion-mode";
 import { CoverImage } from "./cover-image";
 import { coverPathFor } from "@/lib/covers";
 import { formatClock } from "@/lib/format";
-import { duration } from "@/lib/motion";
 import type { CoverMode, MovieActions, MovieSummary } from "@/lib/types";
 
 export type MovieItemProps = {
@@ -46,33 +43,8 @@ export function SelectionCheck({ checked }: { checked: boolean }) {
   );
 }
 
-function PlayControl({ code, play }: { code: string; play: () => void }) {
-  const { material, reduced } = useAppearance();
-  const props = { "aria-label": "播放 " + code, onClick: play };
-  return material === "liquid" && !reduced ? (
-    <GlassButton
-      type="button"
-      size="lg"
-      icon={<Play fill="currentColor" aria-hidden />}
-      {...props}
-    />
-  ) : (
-    <button type="button" className="flat-play" {...props}>
-      <Play size={17} fill="currentColor" aria-hidden />
-    </button>
-  );
-}
-
 export const CoverCard = memo(function CoverCard(props: MovieItemProps) {
   const { movie, mode, index, checked, selected, selectionMode, actions } = props;
-  const [showPlay, setShowPlay] = useState(false);
-  const timer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
-  const reveal = (show: boolean, delay: number) => {
-    window.clearTimeout(timer.current);
-    if (delay) timer.current = window.setTimeout(() => setShowPlay(show), delay);
-    else setShowPlay(show);
-  };
   const title = movie.title?.trim() || movie.code;
   const meta = [
     movie.title?.trim() && movie.code,
@@ -89,22 +61,6 @@ export const CoverCard = memo(function CoverCard(props: MovieItemProps) {
       data-selected={checked}
       data-detail={selected}
       data-selecting={selectionMode}
-      onPointerEnter={() => {
-        if (!selectionMode) reveal(true, 45);
-      }}
-      onPointerLeave={(event) => {
-        if (!event.currentTarget.matches(":focus-within")) reveal(false, duration.hover * 1000);
-      }}
-      onFocus={() => {
-        if (!selectionMode) reveal(true, 0);
-      }}
-      onBlur={(event) => {
-        if (
-          !event.currentTarget.contains(event.relatedTarget) &&
-          !event.currentTarget.matches(":hover")
-        )
-          reveal(false, 0);
-      }}
     >
       <div className="cover-frame" data-transition-cover>
         <CoverImage path={coverPathFor(movie, mode)} code={movie.code} />
@@ -114,7 +70,14 @@ export const CoverCard = memo(function CoverCard(props: MovieItemProps) {
         ) : (
           <div className="cover-actions">
             <span>{movie.duration ? formatClock(movie.duration) : ""}</span>
-            {showPlay && <PlayControl code={movie.code} play={() => actions.play(movie)} />}
+            <button
+              type="button"
+              className="cover-play"
+              aria-label={"播放 " + movie.code}
+              onClick={() => actions.play(movie)}
+            >
+              <Play size={17} fill="currentColor" aria-hidden />
+            </button>
           </div>
         )}
       </div>

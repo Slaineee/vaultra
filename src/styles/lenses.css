@@ -1,0 +1,156 @@
+/* GlassLens takes its geometry from the selected item's resting highlight.
+   The official canvas takes over only when its first frame is ready. */
+.lens-track {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  align-items: stretch;
+  flex: none;
+  height: 40px;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  user-select: none;
+}
+.lens-track[data-size="sm"] { height: 36px; }
+.lens-track > :is([role="radio"], [role="tab"]) {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: auto;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: none;
+  scale: none;
+  translate: none;
+}
+.lens-track > [data-slot="toggle-group-item"] { padding-inline: 10px; }
+.lens-track > :is([aria-selected="true"], [aria-checked="true"], :hover) {
+  color: var(--foreground);
+}
+.lens-track[data-glass-traveling] > :is([role="radio"], [role="tab"]) {
+  color: var(--muted-foreground);
+}
+.lens-track [data-glass-highlight] {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--lens-thumb);
+}
+.lens-track[data-glass-moving] [data-glass-highlight] { opacity: 0; }
+.lens-label {
+  position: relative;
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.lens-label svg { width: 16px; height: 16px; flex: none; }
+.view-toggle [role="radio"] { flex: 1 1 0; min-width: 0; padding-inline: 0; }
+:is(.view-toggle, .lens-track) > :is([role="radio"], [role="tab"]):focus-visible,
+.lens-switch [role="switch"]:focus-visible,
+.check-field [role="checkbox"]:focus-visible,
+.plain-switch:focus-visible, .plain-check:focus-visible,
+.column-slider:not([data-pointing]):has(input:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+/* Retain the kit's associated labels. The switch has its heading in the
+   settings row, and the compact toolbar has a separate value readout. */
+.lens-switch label, .column-slider > [data-theme] > div:first-child {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+.lens-switch, .plain-switch { position: relative; display: flex; flex: none; }
+.plain-switch {
+  align-items: center;
+  width: 64px;
+  height: 28px;
+  padding-inline: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--selected);
+}
+.plain-switch[aria-checked="true"] {
+  background: var(--switch-on);
+  justify-content: flex-end;
+}
+.plain-switch > span {
+  width: 38px;
+  height: 24px;
+  border-radius: inherit;
+  background: var(--foreground);
+}
+
+.check-field, .check-field > [data-theme] {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+}
+.check-field label {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 20px;
+  cursor: pointer;
+  user-select: none;
+}
+.check-field[data-disabled] label, .plain-check:disabled, .plain-switch:disabled {
+  opacity: .5;
+  cursor: not-allowed;
+}
+.plain-check {
+  width: 18px;
+  height: 18px;
+  display: grid;
+  flex: none;
+  place-items: center;
+  border: 1px solid var(--input);
+  border-radius: 30%;
+  background: var(--surface-nav);
+}
+.plain-check[aria-checked="true"] {
+  background: var(--switch-on);
+  color: white;
+  border-color: transparent;
+}
+
+.column-slider {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  border-radius: var(--radius-pill);
+}
+.column-slider > input[type="range"] {
+  width: 100%;
+  min-width: 0;
+  height: 25px;
+  accent-color: var(--primary);
+  cursor: ew-resize;
+}
+.column-slider > input:disabled { cursor: default; opacity: .5; }
+/* Put one keyboard ring around the track, never around its hidden 1px thumb. */
+.column-slider :is([data-slot="slider-track"], input[type="range"]) { outline: none; }
+
+@media (forced-colors: active) {
+  .lens-track, .plain-switch, .plain-switch > span { border: 1px solid ButtonText; }
+  .plain-check[aria-checked="true"] { border-color: Highlight; }
+}

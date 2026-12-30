@@ -103,7 +103,7 @@ export function VersionList({
                       (file.part ? "第 " + file.part + " 部分" : "文件 " + (i + 1))}
                   </span>
                   {file.is_primary && (
-                    <Badge className="rounded-md text-xs font-normal text-primary" variant="secondary">
+                    <Badge className="font-normal text-primary" variant="secondary">
                       默认播放
                     </Badge>
                   )}

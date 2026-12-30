@@ -91,6 +91,12 @@ const source = createServer((req, res) => {
     res.writeHead(404).end();
   }
 });
+// Replacing a WebView document and its WebGL contexts can outlast a single
+// click in a clean profile. Both initial navigation and restore must produce
+// a usable, fully loaded app, with a separate deadline for interactions.
+const startup = { timeout: 30_000 };
+const waitForShell = () => page.locator('.app-foundation[aria-busy="false"]').waitFor(startup);
+
 async function openApp(directory = data, executable = exe, flags = "") {
   const profile = await mkdtemp(join(root, "test-profile-"));
   child = spawn(executable, [], {
@@ -121,6 +127,7 @@ async function openApp(directory = data, executable = exe, flags = "") {
   const context = browser.contexts()[0];
   page = context.pages()[0] ?? (await context.waitForEvent("page", { timeout: 10000 }));
   page.setDefaultTimeout(8000);
+  page.setDefaultNavigationTimeout(startup.timeout);
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (message) => {
     // The asset fallback may produce an expected 403. Blocked styles or
@@ -132,6 +139,9 @@ async function openApp(directory = data, executable = exe, flags = "") {
       errors.push("Application style or script was blocked by the desktop CSP");
   });
   await page.waitForURL(/^https?:\/\/tauri\.localhost/);
+  // An isolated WebView profile has a cold shader cache. Wait for the
+  // actual shell, then use the normal interaction deadline for each action.
+  await waitForShell();
   return bindApi();
 }
 
@@ -148,7 +158,7 @@ const errors = [];
 async function closeApp() {
   if (child && child.exitCode === null) {
     await page
-      ?.locator('header button[aria-label="关闭"]')
+      ?.locator('.caption-buttons button[aria-label="关闭"]')
       .first()
       .click({ force: true, timeout: 1500 })
       .catch(() => {});
@@ -160,7 +170,7 @@ async function closeApp() {
   }
   await browser?.close().catch(() => {});
 }
-try {
+async function checkLibraryAndUpgrade() {
   await copyFile(release, exe);
   for (const dir of [media, second, destination]) await mkdir(dir);
   for (const name of names) await writeFile(join(media, name), content);
@@ -170,8 +180,22 @@ try {
   await new Promise((resolve) => source.listen(0, "127.0.0.1", resolve));
   const base = "http://127.0.0.1:" + source.address().port;
   let api = await openApp();
+  const settingsStart = performance.now();
   await button("设置").click();
+  const firstSettings = page.locator(".settings-dialog");
+  await expect(firstSettings).toBeVisible();
+  const panelMs = Math.round(performance.now() - settingsStart);
+  if ((await page.locator("html").getAttribute("data-material")) === "liquid") {
+    await expect(firstSettings).toHaveAttribute("data-glass-ready", "", { timeout: 30000 });
+  }
+  const drawnMs = Math.round(performance.now() - settingsStart);
   await page.getByRole("tab", { name: "刮削来源" }).click();
+  console.log(
+    "WebView2: cold settings, visible / drawn / tab click (ms)",
+    panelMs,
+    drawnMs,
+    Math.round(performance.now() - settingsStart) - drawnMs,
+  );
   const providers = page.getByRole("dialog").getByRole("radio");
   await expect(providers).toHaveCount(4);
   for (const name of ["JavBus", "JavDB", "Jav321", "JavLibrary"]) {
@@ -184,8 +208,18 @@ try {
   await page.locator("#library-name").fill("便携测试");
   await page.locator("#library-path").fill(media);
   await button("创建").click();
+  const menuStart = performance.now();
   await button("添加").click();
-  await page.getByRole("menuitem", { name: "扫描文件夹" }).click();
+  const scan = page.getByRole("menuitem", { name: "扫描文件夹" });
+  await expect(scan).toBeVisible({ timeout: 30000 });
+  const menuMs = Math.round(performance.now() - menuStart);
+  // The first surface prepares the GPU program for all menus in this fresh profile.
+  await scan.click({ timeout: 30000 });
+  console.log(
+    "WebView2: first add menu, visible / scan selected (ms)",
+    menuMs,
+    Math.round(performance.now() - menuStart),
+  );
   await button("查看待处理").click();
   await expect(page.getByRole("dialog")).toContainText("无编号视频.mov");
   await page.keyboard.press("Escape");
@@ -302,8 +336,11 @@ try {
   const restored = await api("getMovie", first.id);
   assert.equal(restored.title, "手工标题");
   assert.deepEqual(await readFile(restored.cover_portrait), image);
+  const reloadStart = performance.now();
   await page.reload();
+  await waitForShell();
   api = await bindApi();
+  console.log("WebView2: restored shell after navigation (ms)", Math.round(performance.now() - reloadStart));
   await expect(button("打开 QA-001 详情")).toBeVisible();
   await expect(page.locator('.cover-frame img[alt="QA-001 封面"]').first()).toBeVisible();
   await expect
@@ -397,6 +434,10 @@ try {
       return { api, page };
     },
   });
+}
+
+try {
+  if (!process.argv.includes("--graphite-only")) await checkLibraryAndUpgrade();
   await checkGraphite({
     root,
     release,
@@ -408,8 +449,10 @@ try {
   });
   assert.deepEqual(errors, []);
 } finally {
-  source.close();
-  source.closeAllConnections();
+  if (source.listening) {
+    source.close();
+    source.closeAllConnections();
+  }
   await closeApp();
   // Delete only the random directory allocated by this test.
   if (resolve(root).startsWith(join(resolve(tmpdir()), "vaultra-desktop-")))

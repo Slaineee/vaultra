@@ -1,5 +1,6 @@
 import { useEffect, useState, type Ref, type RefObject } from "react";
-import { Progress as GlassProgress } from "glisse";
+import { GlassButton } from "@/components/liquid-glass/glass-button";
+import { AppTitleBar } from "./app-title-bar";
 import {
   Archive,
   ArrowDownWideNarrow,
@@ -98,24 +99,8 @@ type LibraryHeaderProps = {
 };
 
 const views = [
-  {
-    value: "grid",
-    label: (
-      <>
-        <LayoutGrid size={16} aria-hidden />
-        <span className="sr-only">网格视图</span>
-      </>
-    ),
-  },
-  {
-    value: "list",
-    label: (
-      <>
-        <List size={17} aria-hidden />
-        <span className="sr-only">列表视图</span>
-      </>
-    ),
-  },
+  { value: "grid", label: <LayoutGrid aria-hidden />, "aria-label": "网格视图" },
+  { value: "list", label: <List aria-hidden />, "aria-label": "列表视图" },
 ];
 const sorts = { added: "添加时间", code: "番号", title: "标题" };
 
@@ -136,11 +121,7 @@ function ToolbarMaterial({ scrollRef }: Pick<LibraryHeaderProps, "scrollRef">) {
   }, [scrollRef]);
   return (
     <div className="toolbar-surface" data-scrolled={scrolled} aria-hidden>
-      {scrolled && (
-        <div className="toolbar-lens">
-          <Material />
-        </div>
-      )}
+      <Material toolbar />
     </div>
   );
 }
@@ -166,35 +147,34 @@ function LibraryActions({
   return (
     <>
       <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button aria-label="添加" size="sm" disabled={processing || scanning}>
-            <Plus aria-hidden />
-            添加
-            <ChevronDown className="size-3.5" aria-hidden />
-          </Button>
+        <DropdownMenuTrigger
+          className="add-trigger"
+          aria-label="添加"
+          data-glass-fill=""
+          disabled={processing || scanning}
+        >
+          <Plus aria-hidden />
+          添加
+          <ChevronDown aria-hidden />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-48">
-          <DropdownMenuGroup>
-            <DropdownMenuItem onSelect={onScan}>
-              <ScanLine aria-hidden />
-              扫描文件夹
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={onPickFiles}>
-              <Files aria-hidden />
-              选择视频文件…
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={onManualPath}>
-              <TextCursorInput aria-hidden />
-              手动输入路径…
-            </DropdownMenuItem>
-          </DropdownMenuGroup>
+          <DropdownMenuItem onSelect={onScan}>
+            <ScanLine aria-hidden />
+            扫描文件夹
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={onPickFiles}>
+            <Files aria-hidden />
+            选择视频文件…
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={onManualPath}>
+            <TextCursorInput aria-hidden />
+            手动输入路径…
+          </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
       <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button aria-label="更多操作" title="更多操作" size="icon-sm" variant="ghost">
-            <Ellipsis size={19} aria-hidden />
-          </Button>
+        <DropdownMenuTrigger className="w-10 !px-0" aria-label="更多操作" title="更多操作">
+          <Ellipsis aria-hidden />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-60" collisionPadding={8}>
           <DropdownMenuGroup>
@@ -240,6 +220,53 @@ function LibraryActions({
   );
 }
 
+function ToolButton({
+  name,
+  icon,
+  children,
+  active,
+  disabled,
+  onClick,
+}: {
+  name: string;
+  icon: React.ReactNode;
+  children?: React.ReactNode;
+  active?: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  const { material, reduced } = useAppearance();
+  const common = { "aria-label": name, title: name, "aria-pressed": active, disabled, onClick };
+  if (material === "liquid" && !reduced) {
+    return (
+      <GlassButton
+        {...common}
+        icon={icon}
+        iconPosition="start"
+        material="tinted"
+        className={
+          children
+            ? "tool-action bg-surface-raised text-primary"
+            : "tool-action w-10 !px-0 bg-surface-raised text-primary"
+        }
+      >
+        {children}
+      </GlassButton>
+    );
+  }
+  return (
+    <Button
+      {...common}
+      className="tool-action"
+      size={children ? "lg" : "icon-lg"}
+      variant="secondary"
+    >
+      {icon}
+      {children}
+    </Button>
+  );
+}
+
 function ViewControls({
   settings,
   layout,
@@ -253,16 +280,13 @@ function ViewControls({
   return (
     <>
       <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button
-            aria-label="排序"
-            title={"排序 · " + sorts[settings.sort_key]}
-            variant="ghost"
-            size="sm"
-          >
-            <ArrowDownWideNarrow aria-hidden />
-            <span className="tool-label">排序</span>
-          </Button>
+        <DropdownMenuTrigger
+          className="sort-trigger"
+          aria-label="排序"
+          title={"排序 · " + sorts[settings.sort_key]}
+        >
+          <ArrowDownWideNarrow aria-hidden />
+          <span className="tool-label">排序</span>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-40">
           <DropdownMenuRadioGroup
@@ -279,15 +303,12 @@ function ViewControls({
         </DropdownMenuContent>
       </DropdownMenu>
       <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button
-            aria-label="视图设置"
-            title={"视图设置 · " + COVER_MODES[mode].label}
-            size="icon-sm"
-            variant="ghost"
-          >
-            <MonitorCog aria-hidden />
-          </Button>
+        <DropdownMenuTrigger
+          className="w-10 !px-0"
+          aria-label="视图设置"
+          title={"视图设置 · " + COVER_MODES[mode].label}
+        >
+          <MonitorCog aria-hidden />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-40">
           <DropdownMenuGroup>
@@ -313,21 +334,19 @@ function ViewControls({
         </DropdownMenuContent>
       </DropdownMenu>
       {settings.view_mode === "grid" && (
-        <div className="column-tools" title={"每行 " + layout.effectiveColumns + " 列"}>
-          <ColumnSlider
-            min={layout.minColumns}
-            max={layout.maxColumns}
-            value={layout.effectiveColumns}
-            onPreview={onColumnPreview}
-            onCommit={(next) =>
-              onSettingsChange(
-                mode === "portrait" ? "cover_columns_portrait" : "cover_columns_landscape",
-                next,
-              )
-            }
-          />
-          <output aria-hidden>{layout.effectiveColumns} 列</output>
-        </div>
+        <ColumnSlider
+          key={mode}
+          min={layout.minColumns}
+          max={layout.maxColumns}
+          value={layout.effectiveColumns}
+          onPreview={onColumnPreview}
+          onCommit={(next) =>
+            onSettingsChange(
+              mode === "portrait" ? "cover_columns_portrait" : "cover_columns_landscape",
+              next,
+            )
+          }
+        />
       )}
       <Segments
         className="view-toggle"
@@ -337,17 +356,13 @@ function ViewControls({
         onChange={(value) => onSettingsChange("view_mode", value as UiSettings["view_mode"])}
       />
       <span className="tool-divider" />
-      <Button
-        aria-label="批量选择"
-        aria-pressed={selectionMode}
-        title="批量选择"
-        size="icon-sm"
-        variant={selectionMode ? "secondary" : "ghost"}
+      <ToolButton
+        name="批量选择"
+        icon={<CheckSquare2 aria-hidden />}
+        active={selectionMode}
         disabled={!totalCount && !selectionMode}
         onClick={onToggleSelectionMode}
-      >
-        <CheckSquare2 aria-hidden />
-      </Button>
+      />
     </>
   );
 }
@@ -359,8 +374,6 @@ function TaskProgress({
   backingUp,
   onCancelScrape,
 }: LibraryHeaderProps) {
-  const { material, reduced } = useAppearance();
-  const Bar = material === "liquid" && !reduced ? GlassProgress : Progress;
   if (!progress && !scrapeProgress && !scrapeBusy) return null;
   const percent = ({ current, total }: ScanProgress) =>
     total > 0 ? Math.min(100, Math.round((current * 100) / total)) : 0;
@@ -371,7 +384,12 @@ function TaskProgress({
           <span className="truncate">
             {progress.message || (progress.phase === "importing" ? "正在导入" : "正在扫描")}
           </span>
-          <Bar className="h-1 flex-1" aria-label="扫描进度" max={100} value={percent(progress)} />
+          <Progress
+            className="h-1 flex-1"
+            aria-label="扫描进度"
+            max={100}
+            value={percent(progress)}
+          />
           {progress.total > 0 && (
             <span>
               {progress.current}/{progress.total}
@@ -388,7 +406,7 @@ function TaskProgress({
                 ? scrapeProgress.code + " " + scrapeProgress.message
                 : "正在刮削 " + scrapeProgress.code}
           </span>
-          <Bar
+          <Progress
             className="h-1 flex-1"
             aria-label="刮削进度"
             max={100}
@@ -444,7 +462,7 @@ export function LibraryHeader(props: LibraryHeaderProps) {
   return (
     <header ref={ref} className="shell-toolbar @container">
       <ToolbarMaterial scrollRef={scrollRef} />
-      <div className="tool-row library-row-top">
+      <AppTitleBar>
         {entity ? (
           <EntityPageHeading
             entity={entity}
@@ -453,14 +471,20 @@ export function LibraryHeader(props: LibraryHeaderProps) {
             onChange={onGroupChange}
           />
         ) : (
-          <div className="library-heading">
-            <h1 title={library.name + " · " + library.path}>{library.name}</h1>
+          <div
+            className="library-heading"
+            data-tauri-drag-region
+            title={library.name + " · " + library.path}
+          >
+            <h1>{library.name}</h1>
             {totalCount !== null && <span>{formatCount(totalCount)} 部</span>}
           </div>
         )}
         <LibrarySearch inputRef={searchRef} query={query} onChange={onQueryChange} />
-        <LibraryActions {...props} />
-      </div>
+        <div className="library-actions" data-tauri-drag-region>
+          <LibraryActions {...props} />
+        </div>
+      </AppTitleBar>
       <div className="tool-row browse-row">
         <div className="scope-label">
           <h2>{scope}</h2>
@@ -473,27 +497,12 @@ export function LibraryHeader(props: LibraryHeaderProps) {
         <FilterChips filter={filter} onChange={onFilterChange} onOpen={onFilter} />
         <div className="browse-tools">
           {(filterCount > 0 || query) && (
-            <Button
-              aria-label="清除筛选"
-              title="清除筛选"
-              variant="ghost"
-              size="icon-sm"
-              onClick={onReset}
-            >
-              <X aria-hidden />
-            </Button>
+            <ToolButton name="清除筛选" icon={<X aria-hidden />} onClick={onReset} />
           )}
-          <Button
-            aria-label="组合筛选"
-            title="组合筛选"
-            size="sm"
-            variant="ghost"
-            onClick={onFilter}
-          >
-            <ListFilter aria-hidden />
+          <ToolButton name="组合筛选" icon={<ListFilter aria-hidden />} onClick={onFilter}>
             <span className="tool-label">筛选</span>
-            {filterCount > 0 && filterCount}
-          </Button>
+            {filterCount > 0 ? <span>{filterCount}</span> : null}
+          </ToolButton>
           <ViewControls {...props} />
         </div>
       </div>

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { isOverlayOpen } from "@/lib/overlays";
 import { api } from "@/lib/api";
 import {
   ALL,
@@ -103,11 +104,7 @@ export function useCollection(id: number | null, sort: SortKey) {
   useEffect(() => {
     if (!selectionMode) return;
     const handle = (e: KeyboardEvent) => {
-      if (
-        e.key === "Escape" &&
-        !e.defaultPrevented &&
-        !document.querySelector('[role="dialog"],[role="menu"],[role="listbox"]')
-      ) {
+      if (e.key === "Escape" && !e.defaultPrevented && !isOverlayOpen()) {
         setSelectionMode(false);
         clearSelection();
       }

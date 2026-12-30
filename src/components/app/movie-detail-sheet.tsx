@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence } from "motion/react";
 import {
   ChevronDown,
@@ -17,6 +17,9 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { GlassButton } from "@/components/liquid-glass/glass-button";
+import { openDialog } from "@/lib/overlays";
+import { useAppearance } from "@/hooks/use-motion-mode";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -146,16 +149,11 @@ function MetadataValue({
           .filter(Boolean)
       : [value];
   return (
-    <div className="entity-links" data-tag={kind === "category"}>
+    <div className="entity-links">
       {Array.from(new Set(entries)).map((name) => (
-        <Button
-          key={name}
-          className="h-auto max-w-full justify-start p-0 text-left leading-6 whitespace-normal"
-          variant="link"
-          onClick={() => onNavigate({ kind, value: name })}
-        >
-          <span className="break-all">{name}</span>
-        </Button>
+        <button key={name} type="button" onClick={() => onNavigate({ kind, value: name })}>
+          {name}
+        </button>
       ))}
     </div>
   );
@@ -194,21 +192,68 @@ function FilmTitle({ title }: { title: string }) {
   );
 }
 
+function DetailAction({
+  icon,
+  children,
+  primary = false,
+  disabled,
+  onClick,
+}: {
+  icon: ReactNode;
+  children: string;
+  primary?: boolean;
+  disabled: boolean;
+  onClick: () => void;
+}) {
+  const { material, reduced } = useAppearance();
+  return material === "liquid" && !reduced ? (
+    <GlassButton
+      size="sm"
+      icon={icon}
+      iconPosition="start"
+      material="tinted"
+      className={primary ? "bg-primary text-primary-foreground" : "bg-selected text-foreground"}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      {children}
+    </GlassButton>
+  ) : (
+    <Button
+      size="sm"
+      variant={primary ? "default" : "secondary"}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      {icon}
+      {children}
+    </Button>
+  );
+}
+
 function DetailMenu({
   summary,
   actions,
   busy,
+  open,
+  onOpenChange,
 }: {
   summary: MovieSummary;
   actions: MovieActions;
   busy: boolean;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
 }) {
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button size="icon-sm" variant="ghost" aria-label="影片操作" disabled={busy}>
-          <Ellipsis aria-hidden />
-        </Button>
+    <DropdownMenu open={open} onOpenChange={onOpenChange}>
+      <DropdownMenuTrigger
+        size="sm"
+        aria-label="影片操作"
+        title="影片操作"
+        className="w-8 !px-0"
+        disabled={busy}
+      >
+        <Ellipsis aria-hidden />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-44">
         <DropdownMenuGroup>
@@ -245,11 +290,13 @@ export function MovieDetailSheet(props: MovieDetailSheetProps) {
   const { open, onOpenChange } = props;
   const panel = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLElement | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
   // Radix leaves the dialog mounted for its exit. Hold only that movie's
   // presentation data until close autofocus, never expose it to a new open.
   const last = useRef<Pick<MovieDetailSheetProps, "detail" | "files" | "summary"> | null>(null);
   useLayoutEffect(() => {
     if (open) last.current = { detail: props.detail, files: props.files, summary: props.summary };
+    else setMenuOpen(false);
   }, [open, props.detail, props.files, props.summary]);
   const current = open ? props : (last.current ?? props);
   const id = current.detail?.id ?? current.summary?.id;
@@ -258,6 +305,12 @@ export function MovieDetailSheet(props: MovieDetailSheetProps) {
       <SheetContent
         ref={panel}
         className="movie-detail"
+        onEscapeKeyDown={(event) => {
+          // Radix handles Escape during capture, before the nested UI SDK menu.
+          if (!menuOpen) return;
+          event.preventDefault();
+          setMenuOpen(false);
+        }}
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           const origin = document.querySelector<HTMLElement>(`[data-movie-id="${id}"]`);
@@ -275,7 +328,7 @@ export function MovieDetailSheet(props: MovieDetailSheetProps) {
           last.current = null;
           const previous = opener.current;
           opener.current = null;
-          if (document.querySelector('[role="dialog"][data-state="open"]')) return;
+          if (document.querySelector(openDialog)) return;
           const destination = previous?.isConnected
             ? previous
             : (document.querySelector<HTMLElement>(`[data-open="${id}"]`) ??
@@ -289,6 +342,17 @@ export function MovieDetailSheet(props: MovieDetailSheetProps) {
           detail={current.detail}
           files={current.files}
           summary={current.summary}
+          actionMenu={
+            current.summary && (
+              <DetailMenu
+                summary={current.summary}
+                actions={props.actions}
+                busy={props.busyAction !== null || !current.detail}
+                open={open && menuOpen}
+                onOpenChange={setMenuOpen}
+              />
+            )
+          }
         />
       </SheetContent>
     </Sheet>
@@ -316,8 +380,8 @@ function DetailContents({
   mode,
   ambient,
   summary,
-  actions,
-}: MovieDetailSheetProps) {
+  actionMenu,
+}: MovieDetailSheetProps & { actionMenu: ReactNode }) {
   const [protect, setProtect] = useState(false);
   const [remove, setRemove] = useState<CoverKind | null>(null);
   const [editing, setEditing] = useState(startEditing);
@@ -566,14 +630,17 @@ function DetailContents({
             </span>
           </SheetDescription>
           <div className="detail-actions">
-            <Button size="sm" disabled={busy || !detail} onClick={() => detail && onPlay(detail)}>
-              <Play fill="currentColor" aria-hidden />
-              播放
-            </Button>
-            <Button
-              size="sm"
+            <DetailAction
+              primary
+              icon={<Play fill="currentColor" aria-hidden />}
               disabled={busy || !detail}
-              variant="secondary"
+              onClick={() => detail && onPlay(detail)}
+            >
+              播放
+            </DetailAction>
+            <DetailAction
+              icon={<Pencil aria-hidden />}
+              disabled={busy || !detail}
               onClick={() => {
                 if (!detail) return;
                 setForm(formFrom(detail));
@@ -581,10 +648,9 @@ function DetailContents({
                 setEditing(true);
               }}
             >
-              <Pencil aria-hidden />
               编辑资料
-            </Button>
-            {summary && <DetailMenu summary={summary} actions={actions} busy={busy || !detail} />}
+            </DetailAction>
+            {actionMenu}
           </div>
         </div>
       </SheetHeader>

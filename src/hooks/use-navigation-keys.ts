@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { isOverlayOpen } from "@/lib/overlays";
 import type { UiSettings } from "@/lib/types";
 
 /** Keep the live rail state even if remembering it between launches is disabled. */
@@ -27,13 +28,7 @@ export function useNavigationKeys(
       )
         return;
       const key = event.key.toLowerCase();
-      if (
-        (key !== "b" && key !== "k") ||
-        document.querySelector(
-          '[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"]',
-        )
-      )
-        return;
+      if ((key !== "b" && key !== "k") || isOverlayOpen()) return;
       event.preventDefault();
       if (key === "b") toggleSidebar();
       else {

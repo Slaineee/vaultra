@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef } from "react";
+import { openDialog } from "@/lib/overlays";
 
 /** Many controlled dialogs open from a transient menu instead of a Radix
  * DialogTrigger. Capture the durable control before the portal takes focus. */
@@ -18,7 +19,7 @@ export function useReturnFocus(open: boolean | undefined) {
     if (!previous?.isConnected || previous.closest("[inert]")) return;
     // A completed removal can disable its own trigger (for example the
     // last saved preset). Stay in the parent dialog's keyboard sequence.
-    const parent = previous.closest<HTMLElement>('[role="dialog"][data-state="open"]');
+    const parent = previous.closest<HTMLElement>(openDialog);
     const destination = previous.matches(":disabled")
       ? (parent?.querySelector<HTMLElement>(
           'input:not(:disabled, [type="hidden"]), textarea:not(:disabled)',
@@ -27,7 +28,7 @@ export function useReturnFocus(open: boolean | undefined) {
     if (!destination) return;
     // A child dialog may close into the detail sheet. Never steal focus from
     // an unrelated confirmation that opened as part of the same action.
-    const dialogs = document.querySelectorAll('[role="dialog"][data-state="open"]');
+    const dialogs = document.querySelectorAll(openDialog);
     const top = dialogs[dialogs.length - 1];
     if (top && !top.contains(destination)) return;
     event.preventDefault();

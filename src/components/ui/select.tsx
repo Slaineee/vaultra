@@ -1,187 +1,149 @@
-import * as React from "react"
-import { cn } from "cn"
-import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react"
-import { Select as SelectPrimitive } from "radix-ui"
+import {
+  Children,
+  cloneElement,
+  isValidElement,
+  useContext,
+  type ComponentProps,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
+import * as SelectParts from "@ui-sdk/react/select";
+import { Check, ChevronDown } from "lucide-react";
+import {
+  GlassPopupAnchor,
+  GlassPopupContext,
+  GlassPopupSurface,
+  useGlassPopup,
+} from "@/components/liquid-glass/glass-popup";
+import { useAppearance } from "@/hooks/use-motion-mode";
+import { cn } from "@/lib/utils";
 
-function Select({
-  ...props
-}: React.ComponentProps<typeof SelectPrimitive.Root>) {
-  return <SelectPrimitive.Root data-slot="select" {...props} />
-}
+type SelectProps = {
+  children: ReactNode;
+  value: string;
+  onValueChange: (value: string) => void;
+  disabled?: boolean;
+};
 
-function SelectGroup({
-  ...props
-}: React.ComponentProps<typeof SelectPrimitive.Group>) {
-  return <SelectPrimitive.Group data-slot="select-group" {...props} />
-}
-
-function SelectValue({
-  ...props
-}: React.ComponentProps<typeof SelectPrimitive.Value>) {
-  return <SelectPrimitive.Value data-slot="select-value" {...props} />
-}
-
-function SelectTrigger({
-  className,
-  size = "default",
-  children,
-  ...props
-}: React.ComponentProps<typeof SelectPrimitive.Trigger> & {
-  size?: "sm" | "default"
-}) {
+/**
+ * GlassSelect's public popup parts preserve the app's external field labels,
+ * descriptions and dense filter rows. UI SDK manages the list and its focus
+ * inside the enclosing dialog, including in solid mode.
+ */
+export function Select({ children, value, onValueChange, disabled }: SelectProps) {
+  const { material, reduced } = useAppearance();
+  const glass = material === "liquid" && !reduced;
+  // Recreate the popup's canvas state on every return from the solid preview.
+  // The SDK field, its current value and its keyboard focus stay mounted.
+  const popup = useGlassPopup({ matchWidth: glass, opening: "grow" });
   return (
-    <SelectPrimitive.Trigger
+    <GlassPopupContext.Provider value={glass ? popup : null}>
+      <SelectParts.Select<string>
+        value={value === "" ? null : value}
+        disabled={disabled}
+        onValueChange={(next) => {
+          if (next !== null) onValueChange(next);
+        }}
+      >
+        {children}
+      </SelectParts.Select>
+    </GlassPopupContext.Provider>
+  );
+}
+
+type TriggerProps = Omit<
+  ComponentProps<typeof SelectParts.SelectTrigger>,
+  "children" | "className" | "render"
+> & {
+  children: ReactNode;
+  className?: string;
+  size?: "sm" | "default";
+};
+
+export function SelectTrigger({ children, className, size = "default", ...props }: TriggerProps) {
+  const popup = useContext(GlassPopupContext);
+  return (
+    <SelectParts.SelectTrigger
       data-slot="select-trigger"
+      data-glass-host={popup ? "" : undefined}
+      data-glass-fill={popup ? "" : undefined}
       data-size={size}
-      className={cn(
-        "flex w-fit items-center justify-between gap-2 rounded-md border border-input/80 bg-input/20 px-3 py-2 text-sm whitespace-nowrap shadow-[inset_0_1px_0_rgb(255_255_255_/_2%)] transition-[color,background-color,border-color,box-shadow,transform] duration-200 ease-out outline-none hover:border-primary/30 hover:bg-input/30 active:translate-y-px focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 data-[placeholder]:text-muted-foreground data-[size=default]:h-9 data-[size=sm]:h-8 *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-2 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-muted-foreground",
-        className
-      )}
+      className={cn("popup-control popup-select", className)}
       {...props}
     >
+      {popup && <GlassPopupAnchor popup={popup} />}
       {children}
-      <SelectPrimitive.Icon asChild>
-        <ChevronDownIcon className="size-4 opacity-50" />
-      </SelectPrimitive.Icon>
-    </SelectPrimitive.Trigger>
-  )
+      <ChevronDown aria-hidden />
+    </SelectParts.SelectTrigger>
+  );
 }
 
-function SelectContent({
-  className,
-  children,
-  position = "item-aligned",
-  align = "center",
-  ...props
-}: React.ComponentProps<typeof SelectPrimitive.Content>) {
-  return (
-    <SelectPrimitive.Portal>
-      <SelectPrimitive.Content
-        data-slot="select-content"
-        className={cn(
-          "relative z-50 max-h-(--radix-select-content-available-height) min-w-[8rem] origin-(--radix-select-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-lg border border-border/80 bg-popover text-popover-foreground shadow-[0_18px_48px_rgb(0_0_0_/_42%)] data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95",
-          position === "popper" &&
-            "data-[side=bottom]:translate-y-1 data-[side=left]:-translate-x-1 data-[side=right]:translate-x-1 data-[side=top]:-translate-y-1",
-          className
-        )}
-        position={position}
-        align={align}
-        {...props}
-      >
-        <SelectScrollUpButton />
-        <SelectPrimitive.Viewport
-          className={cn(
-            "p-1",
-            position === "popper" &&
-              "h-[var(--radix-select-trigger-height)] w-full min-w-[var(--radix-select-trigger-width)] scroll-my-1"
-          )}
-        >
-          {children}
-        </SelectPrimitive.Viewport>
-        <SelectScrollDownButton />
-      </SelectPrimitive.Content>
-    </SelectPrimitive.Portal>
-  )
+export function SelectValue(props: ComponentProps<typeof SelectParts.SelectValue>) {
+  return <SelectParts.SelectValue data-slot="select-value" {...props} />;
 }
 
-function SelectLabel({
-  className,
-  ...props
-}: React.ComponentProps<typeof SelectPrimitive.Label>) {
+type ContentProps = {
+  children: ReactNode;
+  className?: string;
+  align?: "start" | "center" | "end";
+  position?: "popper" | "item-aligned";
+};
+
+export function SelectContent({ children, className, align = "center", position }: ContentProps) {
+  const popup = useContext(GlassPopupContext);
   return (
-    <SelectPrimitive.Label
-      data-slot="select-label"
-      className={cn("px-2 py-1.5 text-xs text-muted-foreground", className)}
-      {...props}
-    />
-  )
+    <SelectParts.SelectContent
+      data-slot="select-content"
+      data-glass-popup={popup ? "" : undefined}
+      data-glass-skip=""
+      className={cn("menu-surface", className)}
+      align={align}
+      alignItemWithTrigger={position === "item-aligned"}
+      sideOffset={12}
+    >
+      {popup && <GlassPopupSurface popup={popup} />}
+      <SelectParts.SelectList className="popup-list">{children}</SelectParts.SelectList>
+    </SelectParts.SelectContent>
+  );
 }
 
-function SelectItem({
-  className,
-  children,
-  ...props
-}: React.ComponentProps<typeof SelectPrimitive.Item>) {
+export function SelectGroup({ children }: { children: ReactNode }) {
   return (
-    <SelectPrimitive.Item
-      data-slot="select-item"
-      className={cn(
-        "relative flex w-full cursor-default items-center gap-2 rounded-sm py-1.5 pr-8 pl-2 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-muted-foreground *:[span]:last:flex *:[span]:last:items-center *:[span]:last:gap-2",
-        className
+    <SelectParts.SelectGroup data-slot="select-group">
+      {Children.map(children, (item, index) =>
+        isValidElement<{ style?: CSSProperties }>(item)
+          ? cloneElement(item, {
+              style: { "--glass-i": index, ...item.props.style } as CSSProperties,
+            })
+          : item,
       )}
+    </SelectParts.SelectGroup>
+  );
+}
+
+type ItemProps = {
+  value: string;
+  children: ReactNode;
+  disabled?: boolean;
+  style?: CSSProperties;
+};
+
+export function SelectItem({ children, ...props }: ItemProps) {
+  return (
+    <SelectParts.SelectItem
+      data-slot="select-item"
+      label={typeof children === "string" ? children : undefined}
       {...props}
     >
       <span
-        data-slot="select-item-indicator"
-        className="absolute right-2 flex size-3.5 items-center justify-center"
+        className="min-w-0 truncate"
+        title={typeof children === "string" ? children : undefined}
       >
-        <SelectPrimitive.ItemIndicator>
-          <CheckIcon className="size-4" />
-        </SelectPrimitive.ItemIndicator>
+        {children}
       </span>
-      <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
-    </SelectPrimitive.Item>
-  )
-}
-
-function SelectSeparator({
-  className,
-  ...props
-}: React.ComponentProps<typeof SelectPrimitive.Separator>) {
-  return (
-    <SelectPrimitive.Separator
-      data-slot="select-separator"
-      className={cn("pointer-events-none -mx-1 my-1 h-px bg-border", className)}
-      {...props}
-    />
-  )
-}
-
-function SelectScrollUpButton({
-  className,
-  ...props
-}: React.ComponentProps<typeof SelectPrimitive.ScrollUpButton>) {
-  return (
-    <SelectPrimitive.ScrollUpButton
-      data-slot="select-scroll-up-button"
-      className={cn(
-        "flex cursor-default items-center justify-center py-1",
-        className
-      )}
-      {...props}
-    >
-      <ChevronUpIcon className="size-4" />
-    </SelectPrimitive.ScrollUpButton>
-  )
-}
-
-function SelectScrollDownButton({
-  className,
-  ...props
-}: React.ComponentProps<typeof SelectPrimitive.ScrollDownButton>) {
-  return (
-    <SelectPrimitive.ScrollDownButton
-      data-slot="select-scroll-down-button"
-      className={cn(
-        "flex cursor-default items-center justify-center py-1",
-        className
-      )}
-      {...props}
-    >
-      <ChevronDownIcon className="size-4" />
-    </SelectPrimitive.ScrollDownButton>
-  )
-}
-
-export {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectLabel,
-  SelectScrollDownButton,
-  SelectScrollUpButton,
-  SelectSeparator,
-  SelectTrigger,
-  SelectValue,
+      <SelectParts.SelectItemIndicator className="ml-auto shrink-0">
+        <Check aria-hidden />
+      </SelectParts.SelectItemIndicator>
+    </SelectParts.SelectItem>
+  );
 }

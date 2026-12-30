@@ -40,7 +40,7 @@ export function LibraryErrorState({ message, onRetry }: { message: string; onRet
   return (
     <div role="alert" className="flex justify-center px-6 py-10">
       <div className="surface-content flex w-full max-w-xl flex-col items-start gap-3 rounded-xl p-6">
-        <span className="inline-flex size-9 items-center justify-center rounded-lg bg-destructive/15 text-destructive">
+        <span className="inline-flex size-9 items-center justify-center rounded-full bg-destructive/15 text-destructive">
           <TriangleAlert className="size-4" strokeWidth={1.5} aria-hidden />
         </span>
         <div className="min-w-0">

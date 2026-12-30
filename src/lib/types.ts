@@ -100,7 +100,7 @@ export type CoverMode = CoverKind;
 export type ViewMode = "grid" | "list";
 export type SortKey = "added" | "code" | "title";
 export type MotionMode = "system" | "full" | "reduced";
-export type MaterialMode = "liquid" | "frosted" | "solid";
+export type MaterialMode = "liquid" | "solid";
 
 export type UiSettings = {
   cover_mode: CoverMode;

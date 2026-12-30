@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 const radio = (page: Page, name: string) => page.getByRole("radio", { name, exact: true });
@@ -14,16 +14,159 @@ const exit = async (page: Page) => {
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
 };
+async function waitForShell(page: Page) {
+  // Native startup has the same gate. Wait for preferences, the database
+  // and the initial library before starting the per-control assertions.
+  await page.locator('.app-foundation[aria-busy="false"]').waitFor();
+}
 async function start(page: Page) {
   page.on("pageerror", (error) => {
     throw error;
   });
   await page.goto("/");
+  await waitForShell(page);
   await expect(first(page)).toBeVisible();
 }
+
+const drawTimeout = { timeout: 15_000 };
+
+async function startLiquid(page: Page) {
+  test.setTimeout(90_000);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  // Let headless Chromium use its software WebGL2 implementation for the
+  // rendering tests. A missing context or an unrendered layer must still fail.
+  await page.addInitScript(() => {
+    const original = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (
+      this: HTMLCanvasElement,
+      kind: string,
+      options?: WebGLContextAttributes,
+    ) {
+      if (kind === "webgl2" && options?.failIfMajorPerformanceCaveat) {
+        options = { ...options, failIfMajorPerformanceCaveat: false };
+      }
+      return Reflect.apply(original, this, [kind, options]);
+    } as typeof original;
+  });
+  await start(page);
+  await expect(page.locator("html")).toHaveAttribute("data-material", "liquid");
+  await expect(page.locator("html")).toHaveAttribute("data-reduce-motion", "false");
+  await checkMaterial(page.locator(".library-search > [data-glass-host]"));
+}
+
+async function review(page: Page, name: string) {
+  if (!process.env.VAULTRA_REVIEW) return;
+  await page.screenshot({ path: ".impeccable/review/liquid-" + name + ".png" });
+}
+
+async function checkMaterial(host: Locator, mode: string = "liquid") {
+  await expect(host).toBeVisible();
+  const canvas = host.locator(":scope > canvas");
+  if (mode === "solid") {
+    await expect(canvas).toHaveCount(0);
+    await expect(host).not.toHaveAttribute("data-glass-ready");
+    await expect(host).toHaveCSS("backdrop-filter", "none");
+    return;
+  }
+  await expect(host).toHaveAttribute("data-glass-host");
+  await expect(host).toHaveAttribute("data-glass-ready", "", drawTimeout);
+  await expect(canvas).toBeVisible(drawTimeout);
+  await expect(canvas).toHaveCSS("pointer-events", "none");
+}
+
+async function checkPills(controls: Locator) {
+  await expect(controls.first()).toBeVisible();
+  const square = await controls.evaluateAll((nodes) =>
+    nodes
+      .filter((node) => {
+        const rect = node.getBoundingClientRect();
+        const style = getComputedStyle(node);
+        const minimum = Math.min(rect.width, rect.height) / 2;
+        return [
+          style.borderTopLeftRadius,
+          style.borderTopRightRadius,
+          style.borderBottomLeftRadius,
+          style.borderBottomRightRadius,
+        ].some((radius) => parseFloat(radius) < minimum - 0.5);
+      })
+      .map((node) => node.getAttribute("aria-label") || node.textContent),
+  );
+  expect(square).toEqual([]);
+}
+
 async function ratio(page: Page, name: string) {
   await button(page, "视图设置").click();
   await page.getByRole("menuitemradio", { name, exact: true }).click();
+  await expect(page.locator(".menu-surface[data-open]")).toHaveCount(0);
+}
+
+// GlassLens marks the host only after its first draw. Record the complete
+// draw-to-rest cycle even if it is shorter than Playwright's polling interval.
+async function checkTravel(track: Locator, targets: Locator[]) {
+  const marker = track.locator("[data-glass-highlight]");
+  const canvas = await track.locator(":scope > canvas").last().elementHandle();
+  const cycles = await track.evaluateHandle((node) => {
+    const state = {
+      completed: 0,
+      observer: new MutationObserver((changes) => {
+        for (const change of changes) {
+          if (change.oldValue === "" && !node.hasAttribute("data-glass-moving")) state.completed++;
+        }
+      }),
+    };
+    state.observer.observe(node, {
+      attributeFilter: ["data-glass-moving"],
+      attributeOldValue: true,
+    });
+    return state;
+  });
+  const x = () => marker.evaluate((node) => node.getBoundingClientRect().x);
+  for (const [i, target] of targets.entries()) {
+    const from = await x();
+    await target.click();
+    await expect(target.locator("[data-glass-highlight]")).toBeVisible();
+    await expect.poll(() => cycles.evaluate((state) => state.completed), drawTimeout).toBe(i + 1);
+    await expect(marker).toHaveCSS("opacity", "1");
+    expect(Math.abs((await x()) - from)).toBeGreaterThan(10);
+    expect(await canvas!.evaluate((node) => node.isConnected)).toBe(true);
+  }
+  await cycles.evaluate((state) => state.observer.disconnect());
+  await cycles.dispose();
+}
+
+// Switch and RangeSlider render their springs directly into a small canvas.
+// Compare actual pixels on successive frames, including a frame in transit.
+async function checkAnimatedCanvas(canvas: Locator, act: () => Promise<void>) {
+  await expect(canvas).toBeVisible(drawTimeout);
+  await expect
+    .poll(
+      () =>
+        canvas.evaluate(
+          (node: HTMLCanvasElement) =>
+            node.width > 1 &&
+            node.height > 1 &&
+            node
+              .getContext("2d")!
+              .getImageData(0, 0, node.width, node.height)
+              .data.some((v) => v > 0),
+        ),
+      drawTimeout,
+    )
+    .toBe(true);
+  const frames = await canvas.evaluateHandle((node) => {
+    if (!(node instanceof HTMLCanvasElement)) throw new Error("Expected a control canvas");
+    const seen = new Set<string>();
+    const sample = () => {
+      if (!node.isConnected) return;
+      seen.add(node.toDataURL());
+      if (seen.size < 3) requestAnimationFrame(sample);
+    };
+    sample();
+    return seen;
+  });
+  await act();
+  await expect.poll(() => frames.evaluate((seen) => seen.size), drawTimeout).toBeGreaterThan(2);
+  await frames.dispose();
 }
 
 test("rail remembers collapse and permits pointer and Alt+Arrow reordering while folded", async ({
@@ -34,10 +177,15 @@ test("rail remembers collapse and permits pointer and Alt+Arrow reordering while
   const libraries = page.locator("[data-library-id]");
   const one = page.locator('[data-library-id="1"]');
   const two = page.locator('[data-library-id="2"]');
+  await expect(page.locator(".app-titlebar .caption-buttons button")).toHaveCount(3);
+  await expect(rail.getByRole("button", { name: "收起侧栏" })).toBeVisible();
+  expect(await rail.evaluate((el) => el.getBoundingClientRect().top)).toBeLessThan(12);
   await expect(rail).toHaveCSS("width", "224px");
   await button(page, "收起侧栏").click();
   await expect(rail).toHaveCSS("width", "56px");
+  await expect(rail.getByRole("button", { name: "展开侧栏" })).toBeInViewport();
   await page.reload();
+  await waitForShell(page);
   await expect(rail).toHaveCSS("width", "56px");
   await expect(one).toBeVisible();
   await expect(one.locator(".library-monogram")).toContainText("本");
@@ -72,6 +220,103 @@ test("rail remembers collapse and permits pointer and Alt+Arrow reordering while
   await expect(libraries).toHaveCount(2);
 });
 
+test("a single inset glass surface follows the wall under both toolbar rows", async ({ page }) => {
+  await startLiquid(page);
+  const surface = page.locator(".toolbar-surface");
+  const plane = surface.locator(".material-plane");
+  const caption = page.locator(".app-titlebar .caption-buttons");
+  await expect(surface).toHaveCount(1);
+  await expect(surface).toHaveCSS("opacity", "0");
+  await checkMaterial(plane);
+  await checkMaterial(caption);
+  await checkMaterial(page.locator(".library-search > [data-glass-host]"));
+  await checkPills(caption.locator("button"));
+  await expect(page.locator(".library-heading")).toHaveAttribute("data-tauri-drag-region");
+  for (const name of ["最小化", "最大化", "关闭"]) {
+    const button = caption.getByRole("button", { name, exact: true });
+    await expect(button).toBeInViewport();
+    await expect(button).not.toHaveAttribute("data-tauri-drag-region");
+  }
+  const geometry = await surface.evaluate((host) => {
+    const rect = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+    const box = host.getBoundingClientRect();
+    const nav = getComputedStyle(document.querySelector("#navigation")!, "::before");
+    const outer = parseFloat(
+      getComputedStyle(document.querySelector("#root")!).borderTopLeftRadius,
+    );
+    const inner = parseFloat(getComputedStyle(host).borderTopRightRadius);
+    const aligned = [
+      ".brand img",
+      ".library-heading",
+      ".library-search",
+      ".add-trigger",
+      ".caption-buttons",
+    ]
+      .map(rect)
+      .map((r) => r.y + r.height / 2);
+    return {
+      offsets: [box.top, innerWidth - box.right, parseFloat(nav.left), parseFloat(nav.top)],
+      outer,
+      inner,
+      nav: parseFloat(nav.borderTopLeftRadius),
+      deviation: Math.max(...aligned) - Math.min(...aligned),
+      coversControls: [".library-heading", ".caption-buttons", ".library-search", ".browse-tools"]
+        .map(rect)
+        .every(
+          (r) =>
+            r.top >= box.top &&
+            r.bottom <= box.bottom &&
+            r.left >= box.left &&
+            r.right <= box.right,
+        ),
+    };
+  });
+  expect(geometry.inner).toBeGreaterThan(0);
+  expect(geometry.nav).toBe(geometry.inner);
+  for (const gap of geometry.offsets) expect(gap + geometry.inner).toBe(geometry.outer);
+  expect(geometry.deviation).toBeLessThanOrEqual(1);
+  expect(geometry.coversControls).toBe(true);
+
+  // Read a narrow strip of the actual rendered layer behind each row. A
+  // stretched static fill or a backdrop restricted to the second row fails.
+  const samples = () =>
+    plane.locator("canvas").evaluate((canvas: HTMLCanvasElement) => {
+      const strip = document.createElement("canvas");
+      strip.width = 64;
+      strip.height = 1;
+      const ctx = strip.getContext("2d")!;
+      const bounds = canvas.getBoundingClientRect();
+      return [".library-row-top", ".browse-row"].map((selector) => {
+        const row = document.querySelector(selector)!.getBoundingClientRect();
+        const y = ((row.top + row.height / 2 - bounds.top) * canvas.height) / bounds.height;
+        ctx.drawImage(canvas, 0, y, canvas.width, 1, 0, 0, strip.width, 1);
+        return strip.toDataURL();
+      });
+    });
+  const wall = page.locator(".collection-scroll");
+  const before = await samples();
+  await wall.evaluate((node) => {
+    node.scrollTop = 205;
+  });
+  await expect(surface).toHaveAttribute("data-scrolled", "true");
+  await expect(surface).toHaveCSS("opacity", "1");
+  await expect
+    .poll(async () => (await samples()).every((v, i) => v !== before[i]), drawTimeout)
+    .toBe(true);
+  await review(page, "scrolled");
+  await page.keyboard.press("Control+k");
+  await expect(search(page)).toBeFocused();
+  await search(page).fill("ABP-901");
+  await button(page, "清空搜索").click();
+  await expect(search(page)).toBeFocused();
+  await expect(search(page)).toHaveValue("");
+  await wall.evaluate((node) => {
+    node.scrollTop = 0;
+  });
+  await expect(surface).toHaveCSS("opacity", "0");
+  await expect(first(page)).toBeInViewport();
+});
+
 test("search, IME composition, keyboard shortcuts and entity navigation stay scoped", async ({
   page,
 }) => {
@@ -91,6 +336,11 @@ test("search, IME composition, keyboard shortcuts and entity navigation stay sco
   await expect(first(page)).toBeVisible();
   await search(page).fill("ABP-902.mp4");
   await expect(first(page)).toHaveCount(0);
+  await page.keyboard.press("Control+k");
+  await expect(search(page)).toBeFocused();
+  expect(
+    await search(page).evaluate((el: HTMLInputElement) => el.selectionEnd! - el.selectionStart!),
+  ).toBe("ABP-902.mp4".length);
   await search(page).press("Escape");
   await expect(search(page)).toHaveValue("");
   await button(page, "演员").click();
@@ -107,6 +357,7 @@ test("search, IME composition, keyboard shortcuts and entity navigation stay sco
   for (const name of ["系列", "制作商", "发行商", "类别"]) {
     await button(page, name).click();
     await expect(page.getByRole("tab", { name })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByLabel("查找名称")).toBeFocused();
     await exit(page);
     await expect(button(page, name)).toBeFocused();
   }
@@ -133,6 +384,7 @@ test("ratio, keyboard slider and list preferences persist independently", async 
   await expect(radio(page, "列表视图")).toBeChecked();
   await expect(page.locator(".row-path").first()).toContainText("ABP-901.mp4");
   await page.reload();
+  await waitForShell(page);
   await expect(radio(page, "列表视图")).toBeChecked();
   await button(page, "修改 ABP-901 信息").click();
   await expect(page.getByLabel("番号", { exact: true })).toHaveValue("ABP-901");
@@ -144,11 +396,27 @@ test("ratio, keyboard slider and list preferences persist independently", async 
   await expect(slider).toHaveValue("4");
 });
 
-test("appearance persists and reduced motion substitutes static controls", async ({ page }) => {
+test("appearance persists and reduced motion keeps the controls usable", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await start(page);
+  const root = page.locator("html");
+  const initialMode = await root.getAttribute("data-material");
+  expect(["liquid", "solid"]).toContain(initialMode);
+  await page.emulateMedia({ forcedColors: "active" });
+  await expect(root).toHaveAttribute("data-material", "solid");
+  await page.emulateMedia({ forcedColors: "none", reducedMotion: "no-preference" });
+  await expect(root).toHaveAttribute("data-material", initialMode!);
+  await settings(page);
+  await expect(radio(page, "液态玻璃")).toBeChecked();
+  await radio(page, "实色").click();
+  await expect(root).toHaveAttribute("data-material", "solid");
+  await expect(page.getByRole("dialog")).toHaveCSS("backdrop-filter", "none");
+  await button(page, "取消").click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(root).toHaveAttribute("data-material", initialMode!);
   await button(page, "收起侧栏").click();
   await settings(page);
+  await expect(radio(page, "液态玻璃")).toBeChecked();
   await radio(page, "实色").click();
   await page.getByRole("switch", { name: "详情页动态环境色" }).click();
   await page.getByRole("switch", { name: "记住侧栏状态" }).click();
@@ -156,13 +424,16 @@ test("appearance persists and reduced motion substitutes static controls", async
   await page.getByRole("option", { name: "减少动效" }).click();
   await save(page);
   await page.reload();
+  await waitForShell(page);
   await expect(first(page)).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute("data-material", "solid");
   await expect(page.locator("html")).toHaveAttribute("data-reduce-motion", "true");
   await expect(button(page, "收起侧栏")).toBeVisible();
-  await expect(page.locator(".flat-slider")).toBeVisible();
+  await expect(page.getByRole("slider", { name: "每行封面数量" })).toBeVisible();
+  await checkMaterial(page.locator(".column-slider"), "solid");
+  await expect(page.locator(".column-slider canvas,.view-toggle canvas")).toHaveCount(0);
   await first(page).click({ button: "right" });
-  await expect(page.locator(".menu-surface .material-plane")).toHaveCSS("backdrop-filter", "none");
+  await checkMaterial(page.locator(".context-surface"), "solid");
   await menu(page, "修改信息").click();
   await expect(page.getByLabel("标题", { exact: true })).toBeVisible();
   await button(page, "取消").click();
@@ -173,13 +444,37 @@ test("appearance persists and reduced motion substitutes static controls", async
   await expect(radio(page, "实色")).toBeChecked();
   await expect(page.getByRole("switch", { name: "记住侧栏状态" })).not.toBeChecked();
   await expect(page.getByRole("switch", { name: "详情页动态环境色" })).not.toBeChecked();
-  await radio(page, "磨砂玻璃").click();
+  await expect(page.getByRole("dialog")).toHaveCSS("backdrop-filter", "none");
+  await expect(page.getByRole("dialog").getByRole("radio")).toHaveCount(2);
+  await radio(page, "液态玻璃").click();
+  await expect(root).toHaveAttribute("data-material", initialMode!);
   await save(page);
+  await expect(root).toHaveAttribute("data-material", initialMode!);
   await button(page, "批量选择").click();
-  await expect(page.locator(".selection-bar .material-plane")).toHaveCSS(
-    "backdrop-filter",
-    /^blur/,
-  );
+  await checkMaterial(page.locator(".selection-bar .material-plane"), initialMode!);
+  await expect(page.locator("html")).toHaveAttribute("data-reduce-motion", "true");
+  await expect(page.locator(".column-slider canvas,.view-toggle canvas")).toHaveCount(0);
+});
+
+test("legacy frosted preferences map to solid and are saved in the two-mode format", async ({
+  page,
+}) => {
+  const key = "vaultra.demo.settings";
+  await start(page);
+  await page.evaluate((key) => {
+    localStorage.setItem(key, JSON.stringify({ material_mode: "frosted", ambient_color: false }));
+  }, key);
+  await page.reload();
+  await waitForShell(page);
+  await expect(first(page)).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("data-material", "solid");
+  await settings(page);
+  await expect(radio(page, "实色")).toBeChecked();
+  await expect(radio(page, "磨砂玻璃")).toHaveCount(0);
+  await expect(page.getByRole("switch", { name: "详情页动态环境色" })).not.toBeChecked();
+  await save(page);
+  const stored = await page.evaluate((key) => JSON.parse(localStorage.getItem(key) || "{}"), key);
+  expect(stored).toMatchObject({ material_mode: "solid", ambient_color: false });
 });
 
 test("GPU fallback and system contrast preserve keyboard interactions", async ({ page }) => {
@@ -194,7 +489,8 @@ test("GPU fallback and system contrast preserve keyboard interactions", async ({
     } as typeof original;
   });
   await start(page);
-  await expect(page.locator("html")).toHaveAttribute("data-material", "frosted");
+  await expect(page.locator("html")).toHaveAttribute("data-material", "solid");
+  await checkMaterial(page.locator(".view-toggle"), "solid");
   await expect(page.locator("html")).toHaveAttribute("data-reduce-motion", "true");
   await page.emulateMedia({ forcedColors: "active", reducedMotion: "no-preference" });
   await expect(page.locator("html")).toHaveAttribute("data-material", "solid");
@@ -204,7 +500,239 @@ test("GPU fallback and system contrast preserve keyboard interactions", async ({
   await radio(page, "网格视图").press("ArrowRight");
   await expect(radio(page, "列表视图")).toBeChecked();
   await page.emulateMedia({ forcedColors: "none" });
-  await expect(page.locator("html")).toHaveAttribute("data-material", "frosted");
+  await expect(page.locator("html")).toHaveAttribute("data-material", "solid");
+  await settings(page);
+  await expect(radio(page, "液态玻璃")).toBeChecked();
+  await expect(page.getByRole("dialog")).toHaveCSS("backdrop-filter", "none");
+});
+
+test("view, switches and dialog tabs animate every change with their own glass", async ({
+  page,
+}) => {
+  await startLiquid(page);
+  const list = radio(page, "列表视图");
+  const grid = radio(page, "网格视图");
+  await checkTravel(page.locator(".view-toggle"), [list, grid, list, grid]);
+  await expect(grid).toBeChecked();
+  await expect(first(page)).toBeVisible();
+
+  const dialog = page.getByRole("dialog");
+  const tab = (name: string) => dialog.getByRole("tab", { name, exact: true });
+  await settings(page);
+  await checkMaterial(dialog);
+  await checkTravel(dialog.getByRole("tablist"), [tab("网络与缓存"), tab("外观与动效")]);
+  const toggle = dialog.getByRole("switch", { name: "详情页动态环境色" });
+  const knob = toggle.locator("canvas");
+  await expect(toggle).toBeChecked();
+  await review(page, "settings");
+  for (const checked of [false, true, false]) {
+    await checkAnimatedCanvas(knob, () => toggle.click());
+    await expect(toggle).toBeChecked({ checked });
+  }
+  await checkAnimatedCanvas(knob, () => toggle.press("Space"));
+  await expect(toggle).toBeChecked();
+  await exit(page);
+
+  await button(page, "演员").click();
+  await checkMaterial(dialog);
+  await checkTravel(dialog.getByRole("tablist"), [tab("类别"), tab("演员")]);
+  await review(page, "actors");
+  const find = dialog.getByLabel("查找名称");
+  await find.fill("甲");
+  const actor = dialog.getByRole("button", { name: /示例演员乙/ });
+  await expect(actor).toHaveCount(0);
+  await button(page, "清空名称搜索").click();
+  await expect(find).toBeFocused();
+  await expect(actor).toBeVisible();
+  await exit(page);
+  await expect(button(page, "演员")).toBeFocused();
+});
+
+test("every popup reveals its list through glass on both the first and second opening", async ({
+  page,
+}) => {
+  await startLiquid(page);
+  const surface = page.locator(".menu-surface[data-open][data-glass-popup]");
+  const reopen = async (trigger: Locator, name: string) => {
+    await checkPills(trigger);
+    await checkMaterial(trigger);
+    for (let i = 0; i < 2; i++) {
+      // The grow effect fades the list. The stretch effect staggers its items.
+      // Neither may flash a fully painted list before the canvas is visible.
+      const opening = await page.evaluateHandle(() => {
+        const state = { animated: false, flash: false, settled: false };
+        const sample = () => {
+          const host = document.querySelector<HTMLElement>(
+            ".menu-surface[data-open][data-glass-popup]",
+          );
+          if (host) {
+            const canvas = host.querySelector<HTMLCanvasElement>(":scope > canvas");
+            const list = host.querySelector("[data-glass-list], .popup-list");
+            const item = host.querySelector(
+              ':is([role^="menuitem"],[role="option"]):not([data-disabled])',
+            );
+            const drawn = !!canvas && canvas.clientWidth > 1 && canvas.clientHeight > 1;
+            if (
+              getComputedStyle(host).opacity !== "1" ||
+              !canvas ||
+              host.hasAttribute("data-glass-off")
+            )
+              state.flash = true;
+            if (list && item) {
+              const opacity =
+                Number(getComputedStyle(list).opacity) * Number(getComputedStyle(item).opacity);
+              if (opacity > 0 && !drawn) state.flash = true;
+              if (opacity > 0 && opacity < 1) state.animated = true;
+              if (opacity === 1 && !state.animated) state.flash = true;
+              state.settled =
+                opacity === 1 &&
+                !host.hasAttribute("data-glass-arriving") &&
+                Number(host.style.getPropertyValue("--glass-out")) === 1;
+            }
+          }
+          if (!state.settled) requestAnimationFrame(sample);
+        };
+        requestAnimationFrame(sample);
+        return state;
+      });
+      await trigger.click();
+      await expect(surface.locator(":scope > canvas")).toBeVisible(drawTimeout);
+      await expect.poll(() => opening.evaluate((s) => s.settled), drawTimeout).toBe(true);
+      expect(await opening.jsonValue()).toEqual({ animated: true, flash: false, settled: true });
+      await opening.dispose();
+      const corners = await surface.evaluate((host) => {
+        const style = getComputedStyle(host);
+        const row = host.querySelector('[role^="menuitem"], [role="option"]')!;
+        return (
+          parseFloat(style.borderRadius) -
+          parseFloat(style.paddingLeft) -
+          parseFloat(getComputedStyle(row).borderRadius)
+        );
+      });
+      expect(Math.abs(corners)).toBeLessThan(1);
+      if (i === 0) await review(page, name);
+      await page.keyboard.press("Escape");
+      await expect(surface).toHaveCount(0);
+      await expect(trigger).toBeFocused();
+      await expect(page.locator(".menu-surface[data-ending-style]")).toHaveCount(0, drawTimeout);
+    }
+  };
+  await reopen(button(page, "添加"), "add");
+  await reopen(button(page, "更多操作"), "more");
+  await reopen(button(page, "视图设置"), "ratio");
+  await settings(page);
+  await reopen(page.getByRole("combobox", { name: "动效" }), "motion");
+  await exit(page);
+});
+
+test("keyboard menus confine shortcuts and return focus after confirming the cover ratio", async ({
+  page,
+}) => {
+  await start(page);
+  const trigger = button(page, "视图设置");
+  await trigger.press("ArrowDown");
+  const popup = page.locator(".menu-surface[data-open]");
+  await checkMaterial(popup, "solid");
+  await page.keyboard.press("Control+k");
+  await expect(search(page)).not.toBeFocused();
+  await page.keyboard.press("End");
+  await expect(page.getByRole("menuitemradio", { name: "横版封面" })).toHaveAttribute(
+    "data-highlighted",
+  );
+  await page.keyboard.press("Enter");
+  await expect(popup).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await expect(page.getByRole("slider", { name: "每行封面数量" })).toHaveValue("3");
+  await page.keyboard.press("Control+k");
+  await expect(search(page)).toBeFocused();
+});
+
+test("hover keeps one stable play control and the detail sheet shares the same corner system", async ({
+  page,
+}) => {
+  await startLiquid(page);
+  const card = page.locator('[data-movie-id="1"]');
+  const play = button(page, "播放 ABP-901");
+  const actions = card.locator(".cover-actions");
+  await expect(card.locator("img")).toHaveAttribute("data-cover-state", "ready");
+  await expect(actions).toHaveCSS("opacity", "0");
+  const original = await play.elementHandle();
+  const frame = await first(page).boundingBox();
+  for (let i = 0; i < 2; i++) {
+    // A moving hit target can cause an enter/leave loop at the outer edge.
+    // Track the entire fade and the handoff from the cover to the play icon.
+    const probe = await play.evaluateHandle((node) => {
+      const state = { running: true, opacity: 0, flicker: false };
+      const sample = () => {
+        if (!state.running) return;
+        if (!node.isConnected) {
+          state.flicker = true;
+          return;
+        }
+        const opacity =
+          Number(getComputedStyle(node.parentElement!).opacity) *
+          Number(getComputedStyle(node).opacity);
+        if (opacity < state.opacity - 0.01) state.flicker = true;
+        state.opacity = opacity;
+        requestAnimationFrame(sample);
+      };
+      sample();
+      return state;
+    });
+    await first(page).hover({ position: { x: 1, y: frame!.height / 2 } });
+    await expect(actions).toHaveCSS("opacity", "1");
+    await play.hover();
+    await expect(play).toHaveCSS("pointer-events", "auto");
+    await checkPills(play);
+    await expect(play.locator("canvas")).toHaveCount(0);
+    await first(page).hover();
+    await expect(actions).toHaveCSS("opacity", "1");
+    await expect.poll(() => probe.evaluate((state) => state.opacity)).toBe(1);
+    expect(
+      await probe.evaluate((state) => {
+        state.running = false;
+        return state.flicker;
+      }),
+    ).toBe(false);
+    await probe.dispose();
+    expect(await original!.evaluate((node) => node.isConnected)).toBe(true);
+    expect(await first(page).boundingBox()).toEqual(frame);
+    if (i === 0) {
+      await review(page, "cover-hover");
+      await page.mouse.move(0, 0);
+      await expect(actions).toHaveCSS("opacity", "0");
+    }
+  }
+  const overlayRadius = await page
+    .locator(".toolbar-surface")
+    .evaluate((node) => getComputedStyle(node).borderRadius);
+  const coverRadius = await card
+    .locator(".cover-frame")
+    .evaluate((node) => getComputedStyle(node).borderRadius);
+  await first(page).click();
+  const detail = page.locator(".movie-detail");
+  await expect(detail).toHaveCSS("border-radius", overlayRadius);
+  await expect(detail.locator(".detail-poster")).toHaveCSS("border-radius", coverRadius);
+  await expect(detail.getByRole("button", { name: "示例演员甲" })).toBeVisible();
+  await expect(detail.locator("[data-slot=badge]")).toContainText("默认播放");
+  await expect(detail.locator("[data-slot=sheet-close]")).toBeInViewport();
+  await expect(page.locator(".cover-flight")).toHaveCount(0);
+  await checkPills(
+    detail.locator(
+      ".entity-links button, .detail-actions button, [data-slot=badge], [data-slot=sheet-close]",
+    ),
+  );
+  await checkMaterial(detail.getByRole("button", { name: "播放", exact: true }));
+  await review(page, "detail");
+  const trigger = button(page, "影片操作");
+  await trigger.click();
+  await expect(menu(page, "打开位置")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".menu-surface[data-open]")).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await expect(detail).toBeVisible();
+  await exit(page);
+  await expect(first(page)).toBeFocused();
 });
 
 test("shared cover travels once, restores scroll and focus, and degrades on a missing image", async ({
@@ -298,19 +826,51 @@ test("dialog, context menu and nested confirmations return to the originating co
 test("drag commits the final column count and a cancelled gesture restores it", async ({
   page,
 }) => {
-  await page.emulateMedia({ reducedMotion: "no-preference" });
-  await start(page);
+  await startLiquid(page);
   const slider = page.getByRole("slider", { name: "每行封面数量" });
-  const box = await slider.boundingBox();
+  const control = page.locator(".column-slider");
+  const track = control.locator('[data-slot="slider-track"]');
+  const thumb = track.locator("canvas");
+  await expect(thumb).toBeVisible(drawTimeout);
+  // The native range lives inside the SDK thumb and is only one pixel wide.
+  // Pointer gestures are captured by the track across the full control.
+  const box = await control.boundingBox();
   const point = (t: number) =>
     page.mouse.move(box!.x + box!.width * t, box!.y + box!.height / 2, { steps: 6 });
   await expect(slider).toHaveValue("6");
-  await point(0.5);
-  await page.mouse.down();
-  await point(0.78);
+  const min = Number(await slider.getAttribute("min"));
+  const span = Number(await slider.getAttribute("max")) - min;
+  await point((6 - min) / span);
+  await checkAnimatedCanvas(thumb, () => page.mouse.down());
+  await expect(page.locator(".column-tools")).toHaveCSS("outline-style", "none");
+  await expect(control).toHaveCSS("outline-style", "none");
+  await expect(track).toHaveCSS("outline-style", "none");
+  await point((6.25 - min) / span);
+  await expect(slider).toHaveValue("6");
+  await checkAnimatedCanvas(thumb, () => point(0.78));
   const next = Number(await slider.inputValue());
   expect(next).toBeGreaterThan(6);
+  await expect(slider).toHaveAttribute("aria-valuetext", String(next));
+  await expect(page.locator(".column-tools output")).toHaveText(next + " 列");
   await expect(page.locator(".movie-line").first().locator("article")).toHaveCount(next);
+  // Ignore the transparent margin reserved for the shader's soft shadow.
+  const brightOutside = await thumb.evaluate((node: HTMLCanvasElement) => {
+    const { width, height } = node;
+    const pixels = node.getContext("2d")!.getImageData(0, 0, width, height).data;
+    const rect = node.getBoundingClientRect();
+    const track = node.parentElement!.getBoundingClientRect();
+    for (let row = 0; row < height; row++) {
+      const y = rect.top + ((row + 0.5) * rect.height) / height;
+      if (y >= track.top - 1 && y <= track.bottom + 1) continue;
+      for (let x = 0; x < width; x++) {
+        const offset = (row * width + x) * 4;
+        if (pixels[offset] > 170 && pixels[offset + 3] > 150) return true;
+      }
+    }
+    return false;
+  });
+  expect(brightOutside).toBe(false);
+  await review(page, "slider-held");
   const savedColumns = () =>
     page.evaluate(
       () =>
@@ -318,21 +878,30 @@ test("drag commits the final column count and a cancelled gesture restores it", 
     );
   // The mock bridge is asynchronous, just like the release IPC. Observe its
   // write, then create a new document to verify loading the persisted value.
+  expect(await savedColumns()).not.toBe(next);
   await page.mouse.up();
+  await expect(control).toHaveCSS("outline-style", "none");
   await expect.poll(savedColumns).toBe(next);
   await page.reload();
+  await waitForShell(page);
   await expect(slider).toHaveValue(String(next));
   await slider.press("ArrowLeft");
   await expect(slider).toHaveValue(String(next - 1));
+  await expect(control).toHaveCSS("outline-style", "solid");
   await expect.poll(savedColumns).toBe(next - 1);
-  const fresh = await slider.boundingBox();
+  const fresh = await control.boundingBox();
   await page.mouse.move(fresh!.x + 8, fresh!.y + fresh!.height / 2);
   await page.mouse.down();
+  await point(0.18);
   await expect(slider).not.toHaveValue(String(next - 1));
-  await slider.dispatchEvent("pointercancel", { pointerId: 1, pointerType: "mouse" });
+  await expect(control).toHaveCSS("outline-style", "none");
+  await track.dispatchEvent("pointercancel", { pointerId: 1, pointerType: "mouse" });
   await page.mouse.up();
   await expect(slider).toHaveValue(String(next - 1));
+  await expect(page.locator(".movie-line").first().locator("article")).toHaveCount(next - 1);
+  expect(await savedColumns()).toBe(next - 1);
   await page.reload();
+  await waitForShell(page);
   await expect(slider).toHaveValue(String(next - 1));
 });
 
@@ -342,7 +911,7 @@ test("overwriting and deleting a named preset require confirmation and update th
   await start(page);
   const preset = button(page, "年度清单");
   const filter = button(page, "组合筛选");
-  const saved = page.getByLabel("已保存的方案");
+  const saved = page.getByRole("combobox", { name: "已保存的方案" });
   await filter.click();
   await page.getByLabel("发行年份下限").fill("2025");
   await page.getByLabel("方案名称").fill("年度清单");

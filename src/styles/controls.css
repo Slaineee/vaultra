@@ -1,31 +1,25 @@
-/* Covers the material plane only. Each host establishes one stacking context. */
-[aria-hidden].material-plane {
+/* Ordinary controls and the flat fallback use the same outline as a lens.
+   Liquid Glass UI owns the rendering and motion of its own hosts. */
+.material-plane {
   position: absolute;
   inset: 0;
   z-index: -1;
   pointer-events: none;
   border-radius: inherit;
+  background: var(--surface-panel);
+  box-shadow: inset 0 0 0 1px var(--input), var(--shadow-floating);
 }
-
-.material-flat {
-  background: var(--glass-tint);
-  box-shadow: var(--glass-edge);
-}
-
-[data-material="frosted"] .material-flat {
-  backdrop-filter: blur(var(--glass-blur));
-}
-
-[data-slot="button"] {
+[data-slot="button"]:not([data-glass-host]) {
+  border-radius: var(--radius-pill);
+  transition-property: color, background-color, border-color, box-shadow, scale, transform;
   transition-duration: var(--time-hover);
   transition-timing-function: var(--ease-out);
 }
-
-[data-slot="button"]:active { transition-duration: var(--time-press); }
+[data-slot="button"]:not([data-glass-host]):active { transition-duration: var(--time-press); }
 [data-slot="button"][data-variant="ghost"][data-state="open"] { background: var(--selected); }
-
-:is([data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"]) {
-  border-radius: var(--radius-control);
+[data-slot="input"]:not([data-slot="input-group"][data-glass-host] *), [data-slot="dialog-close"] { border-radius: var(--radius-pill); }
+[data-slot="textarea"] { border-radius: var(--radius-control); }
+:is([data-slot="input"], [data-slot="textarea"]):not([data-slot="input-group"][data-glass-host] *) {
   border-color: var(--input);
   background-color: var(--surface-nav);
   color: var(--foreground);
@@ -33,13 +27,22 @@
   transition-duration: var(--time-hover);
 }
 
-:is([data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"]):hover {
+:is([data-slot="input"], [data-slot="textarea"]):not([data-slot="input-group"][data-glass-host] *):hover {
   border-color: var(--highlight);
 }
 
-:is([data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"]):focus-visible {
+:is([data-slot="input"], [data-slot="textarea"]):not([data-slot="input-group"][data-glass-host] *):focus-visible {
   border-color: var(--primary);
   box-shadow: 0 0 0 3px var(--brand-soft);
+}
+
+/* Use a real outline so glass highlights cannot replace the keyboard ring. */
+:is([data-slot="button"],[data-slot="dialog-close"],[data-slot="dropdown-menu-trigger"],
+  [data-slot="select-trigger"],[data-slot="input"],[data-slot="textarea"]):not([data-slot="input-group"][data-glass-host] *):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  --tw-ring-shadow: 0 0 #0000;
+  --tw-ring-offset-shadow: 0 0 #0000;
 }
 
 [aria-invalid="true"][data-slot] { border-color: var(--destructive); }
@@ -48,26 +51,20 @@
   border-color: color-mix(in srgb, var(--muted-foreground) 75%, var(--popover));
 }
 
-[data-slot="tabs-list"][data-variant="default"] {
-  border-radius: 10px;
-  background: var(--background);
+[data-slot="dialog-backdrop"], [data-slot="sheet-overlay"], [data-slot="dialog-overlay"], .drop-plane {
+  border-radius: var(--radius-window);
 }
-[data-slot="tabs-trigger"] { font-size: 13px; transition-duration: var(--time-hover); }
-[data-slot="tabs-list"][data-variant="default"] [data-slot="tabs-trigger"][data-state="active"] {
-  background: var(--selected);
-  color: var(--foreground);
-  box-shadow: inset 0 1px var(--input), var(--shadow-control);
-}
-
 [data-slot="dialog-overlay"], [data-slot="sheet-overlay"] {
   background: var(--surface-overlay);
   animation: shade var(--time-dialog) var(--ease-out) both;
 }
 
 [data-slot="dialog-content"] {
-  border-radius: 20px;
+  border-radius: var(--radius-panel);
   border-color: var(--input);
   box-shadow: var(--shadow-panel);
+}
+[data-slot="dialog-positioner"] > [data-slot="dialog-content"] {
   animation: reveal-dialog var(--time-dialog) var(--ease-out) both;
 }
 
@@ -107,50 +104,6 @@ html[data-reduce-motion="true"] :is(
 @keyframes reveal-sheet { from { opacity: 0; transform: translateX(64px); } }
 @keyframes hide-sheet { to { opacity: 0; transform: translateX(48px); } }
 
-/* Radix provides each menu's transform origin from its trigger and collision offsets. */
-.menu-surface {
-  isolation: isolate;
-  padding: 5px;
-  border: none;
-  border-radius: var(--radius-overlay);
-  background: transparent;
-  box-shadow: var(--glass-shadow);
-  --glass-tint: rgb(27 27 30 / 95%);
-  --destructive: var(--danger-over-glass);
-}
-
-[data-material="solid"] .menu-surface { --glass-tint: var(--surface-raised); }
-
-.menu-surface[data-state="open"] {
-  animation: reveal-menu var(--time-menu) var(--ease-out);
-}
-
-.menu-surface[data-state="closed"] {
-  animation: hide-menu var(--time-hover) ease-in both;
-}
-
-@keyframes reveal-menu { from { opacity: 0; transform: scale(.9, .84); } }
-@keyframes hide-menu { to { opacity: 0; transform: scale(.96); } }
-
-[data-slot="select-content"] {
-  border-radius: 12px;
-  box-shadow: var(--glass-shadow);
-  background-color: var(--surface-raised);
-  animation-duration: var(--time-menu);
-}
-
-:is(.menu-surface [role^="menuitem"], [data-slot="select-item"]) {
-  gap: 10px;
-  min-height: 34px;
-  border-radius: 10px;
-  font-size: 13px;
-}
-
-:is(.menu-surface [role^="menuitem"], [data-slot="select-item"])[data-highlighted]:not([data-variant="destructive"]) {
-  background: var(--input);
-}
-.menu-surface [role="separator"] { margin: 4px 6px; }
-.menu-surface [data-slot$="-label"] { color: var(--muted-foreground); font-size: 12px; }
 [data-slot="tooltip-content"] {
   max-width: min(400px, 80vw);
   overflow-wrap: anywhere;
@@ -158,7 +111,7 @@ html[data-reduce-motion="true"] :is(
   background: var(--selected);
   color: var(--foreground);
   border: 1px solid var(--input);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   animation-duration: var(--time-tooltip);
   box-shadow: var(--shadow-raised);
 }
@@ -169,13 +122,9 @@ html[data-reduce-motion="true"] :is(
   color: var(--foreground);
   padding: 12px 16px;
   border: 1px solid var(--input);
-  border-radius: 14px;
-  background: var(--glass-tint);
-  box-shadow: var(--glass-shadow);
-}
-
-html:not([data-material="solid"]) :is(.toaster [data-sonner-toast], .status-toast) {
-  backdrop-filter: blur(var(--glass-blur));
+  border-radius: var(--radius-overlay);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-floating);
 }
 
 .toaster [data-type="success"] [data-icon] { color: var(--success); }

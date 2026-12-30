@@ -29,6 +29,127 @@ const settle = (page) =>
   );
 const code = (i) => "SYN-" + String(i).padStart(4, "0");
 const item = (page, i) => button(page, "打开 " + code(i) + " 详情");
+const drawTimeout = { timeout: 15_000 };
+
+async function checkCanvas(host) {
+  const canvas = host.locator(":scope > canvas");
+  await expect(canvas).toBeVisible(drawTimeout);
+  await expect
+    .poll(
+      () =>
+        canvas.evaluate((el) => {
+          const rect = el.getBoundingClientRect();
+          return (
+            el.width > 1 &&
+            el.height > 1 &&
+            rect.width > 1 &&
+            rect.height > 1 &&
+            getComputedStyle(el).pointerEvents === "none"
+          );
+        }),
+      drawTimeout,
+    )
+    .toBe(true);
+}
+
+async function checkMaterial(host, mode = "liquid") {
+  await expect(host).toBeVisible(drawTimeout);
+  if (mode === "solid") {
+    await expect(host.locator(":scope > canvas")).toHaveCount(0);
+    await expect(host).not.toHaveAttribute("data-glass-ready");
+    await expect(host).toHaveCSS("backdrop-filter", "none");
+    return;
+  }
+  await expect(host).toHaveAttribute("data-glass-host");
+  await expect(host).toHaveAttribute("data-glass-ready", "", drawTimeout);
+  await checkCanvas(host);
+}
+
+async function checkPopup(page, role) {
+  const popup = page.locator(".menu-surface[data-open][data-glass-popup]");
+  await checkCanvas(popup);
+  await expect(page.getByRole(role)).toHaveCSS("opacity", "1", drawTimeout);
+  // The label can be fully opaque while the spring is still stretching the list.
+  await expect
+    .poll(
+      () =>
+        popup.evaluate((el) => {
+          const list = el.querySelector("[data-glass-list], .popup-list");
+          return (
+            !el.matches("[data-glass-off], [data-glass-arriving]") &&
+            Number(el.style.getPropertyValue("--glass-out")) === 1 &&
+            !!list &&
+            getComputedStyle(list).opacity === "1" &&
+            !list.style.getPropertyValue("--glass-soft") &&
+            !list.style.getPropertyValue("--glass-zoom") &&
+            ["--glass-ride-x", "--glass-ride-y"].every(
+              (name) => parseFloat(list.style.getPropertyValue(name) || "0") === 0,
+            )
+          );
+        }),
+      drawTimeout,
+    )
+    .toBe(true);
+}
+
+// The shared WebGL renderer copies each control into a small 2D canvas.
+// Its spring isn't a CSS animation. Wait for two identical, nonempty frames.
+async function settledSlider(canvas, previous) {
+  await expect(canvas).toBeVisible(drawTimeout);
+  let last;
+  await expect
+    .poll(async () => {
+      const frame = await canvas.evaluate((el) => {
+        if (!el.hasAttribute("width") || !el.hasAttribute("height")) return null;
+        const ctx = el.getContext("2d");
+        const pixels = ctx.getImageData(0, 0, el.width, el.height).data;
+        return pixels.some((a, i) => i % 4 === 3 && a > 0) ? el.toDataURL() : null;
+      });
+      const ready = !!frame && frame !== previous && frame === last;
+      last = frame;
+      return ready;
+    }, drawTimeout)
+    .toBe(true);
+  return last;
+}
+
+async function review(page, name) {
+  if (!process.env.VAULTRA_REVIEW_DIR) return;
+  await settle(page);
+  await expect
+    .poll(
+      () =>
+        page.locator('img[data-cover-state="loading"]').evaluateAll((images) =>
+          images.some((image) => {
+            const rect = image.getBoundingClientRect();
+            return rect.bottom > 0 && rect.top < innerHeight;
+          }),
+        ),
+      drawTimeout,
+    )
+    .toBe(false);
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await Promise.allSettled(
+      document
+        .getAnimations()
+        // glass-hold retains the closing portal for the SDK's spring. It is
+        // not a visible animation and has a 60-second fallback lifetime.
+        .filter(
+          (a) =>
+            a.playState === "running" &&
+            a.animationName !== "glass-hold" &&
+            a.effect?.getTiming().iterations !== Infinity,
+        )
+        .map((a) => a.finished),
+    );
+  });
+  await expect(page.locator("[data-glass-moving]")).toHaveCount(0, drawTimeout);
+  await settle(page);
+  await page.screenshot({
+    path: join(process.env.VAULTRA_REVIEW_DIR, "desktop-" + name + ".png"),
+  });
+}
 
 async function createImages(page) {
   // Generate local JPEG fixtures before loading the library. Files have separate
@@ -120,7 +241,38 @@ async function seed(directory, covers) {
   return media;
 }
 
+async function checkFrame(page, maximized) {
+  const root = page.locator("html");
+  if (maximized) await expect(root).toHaveAttribute("data-maximized", "");
+  else await expect(root).not.toHaveAttribute("data-maximized");
+  const frame = await page.evaluate(() => {
+    const shell = document.querySelector(".app-foundation");
+    const rail = getComputedStyle(document.querySelector("#navigation"), "::before");
+    return {
+      transparent: [document.documentElement, document.body].every(
+        (el) => getComputedStyle(el).backgroundColor === "rgba(0, 0, 0, 0)",
+      ),
+      radii: [document.body, document.querySelector("#root"), shell].map((el) =>
+        parseFloat(getComputedStyle(el).borderTopLeftRadius),
+      ),
+      clipped: getComputedStyle(shell).overflow === "hidden",
+      railRadius: parseFloat(rail.borderTopLeftRadius),
+      inset: [parseFloat(rail.top), parseFloat(rail.left)],
+      edge: getComputedStyle(document.body, "::after").display,
+    };
+  });
+  assert.ok(frame.transparent && frame.clipped, JSON.stringify(frame));
+  assert.equal(frame.edge === "none", maximized);
+  if (!maximized) {
+    assert.ok(frame.railRadius > 0 && frame.inset[0] > 0);
+    assert.equal(frame.inset[0], frame.inset[1]);
+  }
+  const radius = maximized ? 0 : frame.railRadius + frame.inset[0];
+  assert.deepEqual(frame.radii, [radius, radius, radius]);
+}
+
 async function checkSizes(page, cdp) {
+  await page.mouse.move(6, 16);
   for (const scale of scales) {
     for (const [width, height] of sizes) {
       await cdp.send("Emulation.setDeviceMetricsOverride", {
@@ -133,20 +285,30 @@ async function checkSizes(page, cdp) {
       const result = await page.evaluate(() => {
         const row = document.querySelector(".movie-line");
         const bar = document.querySelector(".shell-toolbar").getBoundingClientRect();
+        const caption = document.querySelector(".caption-buttons").getBoundingClientRect();
+        const search = document.querySelector(".library-search").getBoundingClientRect();
         const card = row.querySelector(".cover-frame").getBoundingClientRect();
         const next = row.nextElementSibling.querySelector(".cover-frame").getBoundingClientRect();
-        // Glisse uses buttons and can mirror labels into the decorative lens.
-        // The non-refracting and reduced-motion controls use native radios.
+        // Glass shadows extend beyond the toolbar. Inspect actual targets,
+        // excluding the slider's 1px keyboard input and decorative canvases.
         const tools = [
           ...document.querySelectorAll(
-            ".browse-tools button, .library-row-top button, .browse-tools input[type=range], .view-toggle input[type=radio], .library-search",
+            ".browse-tools button, .library-row-top button, .column-slider, .library-search",
           ),
         ]
+          .filter((el) => !el.matches(".library-search button"))
           .filter((el) => !el.closest('[aria-hidden="true"],[inert]'))
-          .map((el) => el.getBoundingClientRect())
-          .filter((r) => r.width > 0);
-        const overlap = tools.some((rect, i) =>
-          tools
+          .map((el) => ({ el, rect: el.getBoundingClientRect() }))
+          .filter(({ rect }) => rect.width > 0 && rect.height > 0);
+        const rects = tools.map(({ rect }) => rect);
+        const missed = tools
+          .filter(({ el, rect }) => {
+            const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+            return !el.contains(hit);
+          })
+          .map(({ el }) => el.getAttribute("aria-label") || el.className);
+        const overlap = rects.some((rect, i) =>
+          rects
             .slice(i + 1)
             .some(
               (b) =>
@@ -161,19 +323,33 @@ async function checkSizes(page, cdp) {
           gap: card.top - bar.bottom,
           first: card.top,
           spaced: next.top > card.bottom,
+          missed,
           visible:
-            tools.length >= 10 && tools.every((r) => r.left >= 0 && r.right <= innerWidth + 1),
-          overflow: [
-            document.documentElement,
-            document.querySelector(".collection-scroll"),
-            document.querySelector(".shell-toolbar"),
-          ].some((el) => el.scrollWidth > el.clientWidth + 1),
+            tools.length >= 13 &&
+            tools.filter(({ el }) => el.matches('.view-toggle button[role="radio"]')).length === 2 &&
+            tools.filter(({ el }) => el.matches(".caption-buttons button")).length === 3 &&
+            caption.top < 24 &&
+            Math.abs(caption.y + caption.height / 2 - search.y - search.height / 2) <= 1 &&
+            rects.every(
+              (r) =>
+                r.left >= bar.left - 1 &&
+                r.right <= Math.min(innerWidth, bar.right) + 1 &&
+                r.top >= 0 &&
+                r.bottom <= bar.bottom + 1,
+            ),
+          overflow: [document.documentElement, document.querySelector(".collection-scroll")].some(
+            (el) => el.scrollWidth > el.clientWidth + 1,
+          ),
           overlap,
         };
       });
       assert.deepEqual(result.viewport, [width, height, scale]);
       assert.ok(result.gap >= 11.5 && result.first <= 155 && result.spaced, JSON.stringify(result));
+      assert.deepEqual(result.missed, [], JSON.stringify(result));
       assert.ok(result.visible && !result.overflow && !result.overlap, JSON.stringify(result));
+      if (scale === 1 && width === 960 && process.env.VAULTRA_REVIEW_DIR) {
+        await review(page, "minimum-" + (await page.locator("html").getAttribute("data-material")));
+      }
     }
   }
   await cdp.send("Emulation.clearDeviceMetricsOverride");
@@ -187,6 +363,7 @@ async function checkSizes(page, cdp) {
 async function scrollSample(page, mode) {
   const result = await page.evaluate(async () => {
     const host = document.querySelector(".collection-scroll");
+    const top = document.querySelector(".shell-toolbar").getBoundingClientRect().bottom + 12;
     const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
     const gaps = [];
     let maxCards = 0;
@@ -200,7 +377,7 @@ async function scrollSample(page, mode) {
       if (
         !nodes.length ||
         nodes[0].getBoundingClientRect().top > innerHeight ||
-        nodes[nodes.length - 1].getBoundingClientRect().bottom < 135
+        nodes[nodes.length - 1].getBoundingClientRect().bottom < top
       )
         blank++;
       if (i >= 10) gaps.push(next - previous);
@@ -236,11 +413,37 @@ async function checkCollection(page, api) {
     });
   await page.mouse.move(6, 16);
   await scrollSample(page, "grid");
-  await expect(page.locator(".toolbar-lens .material-plane")).toBeAttached();
+  const backdrop = page.locator(".toolbar-surface");
+  await expect(backdrop).toHaveAttribute("data-scrolled", "true");
+  await expect(backdrop).toHaveCSS("opacity", "1");
+  const plane = backdrop.locator(".material-plane");
+  await checkMaterial(plane);
+  const coversBothRows = await plane.evaluate((el) => {
+    const bounds = el.getBoundingClientRect();
+    const controls = [
+      ".library-heading",
+      ".library-search",
+      ".caption-buttons",
+      ".scope-label",
+      ".browse-tools",
+    ];
+    return controls.every((selector) => {
+      const r = document.querySelector(selector).getBoundingClientRect();
+      return (
+        r.top >= bounds.top - 1 &&
+        r.bottom <= bounds.bottom + 1 &&
+        r.left >= bounds.left - 1 &&
+        r.right <= bounds.right + 1
+      );
+    });
+  });
+  assert.ok(coversBothRows, "The scrolled glass must cover window controls and both toolbar rows");
+  await review(page, "scrolled");
   const first = await firstVisible();
   assert.ok(first > 1);
   await page.keyboard.press("Control+b");
   await expect(rail).toHaveCSS("width", "56px");
+  await checkFrame(page, false);
   await page.waitForTimeout(340);
   assert.ok(
     Math.abs((await firstVisible()) - first) < 10,
@@ -253,9 +456,11 @@ async function checkCollection(page, api) {
   await settle(page);
   assert.ok(Math.abs((await firstVisible()) - first) < 10, "density lost the anchor");
   await view(page, "列表视图").click();
+  await expect(view(page, "列表视图")).toBeChecked();
   await expect(page.locator(".row-path").first()).toBeVisible();
   await settle(page);
   assert.ok(Math.abs((await firstVisible()) - first) < 10, "list lost the anchor");
+  await review(page, "collapsed-list");
   await scrollSample(page, "list");
   await scroll.evaluate((el) => {
     el.scrollTop = el.scrollHeight;
@@ -265,8 +470,11 @@ async function checkCollection(page, api) {
   await expect(page.locator('[data-movie-id="2"] [data-cover-state="failed"]')).toBeVisible();
   await expect(page.locator('[data-movie-id="3"] [data-cover-state="missing"]')).toBeVisible();
   await view(page, "网格视图").click();
+  await expect(view(page, "网格视图")).toBeChecked();
   await expect(item(page, 1)).toBeInViewport();
   await top();
+  await expect(backdrop).toHaveAttribute("data-scrolled", "false");
+  await expect(backdrop).toHaveCSS("opacity", "0");
   await page.keyboard.press("Control+k");
   await expect(search).toBeFocused();
   await search.fill(code(1167));
@@ -275,12 +483,17 @@ async function checkCollection(page, api) {
   await button(page, "清空搜索").click();
   await expect(item(page, count)).toBeVisible();
   await button(page, "演员").click();
+  await expect(page.getByRole("tab", { name: "演员" })).toHaveAttribute("aria-selected", "true");
+  await checkMaterial(page.locator(".directory-dialog"));
+  await review(page, "actors");
   await page
     .getByRole("dialog")
     .getByRole("button", { name: /测试演员/ })
     .click();
   await expect(page.getByRole("heading", { name: "测试演员" })).toBeVisible();
   await expect(page.locator(".scope-label")).toContainText("500 部");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await review(page, "actor-library");
   await button(page, "全部影片").click();
   await button(page, "组合筛选").click();
   await page.getByLabel("发行年份下限").fill("2027");
@@ -305,6 +518,64 @@ async function checkCollection(page, api) {
   );
 }
 
+async function checkHover(page) {
+  const card = page.locator('.cover-card[data-movie-id="2000"]');
+  const actions = card.locator(".cover-actions");
+  const play = button(page, "播放 " + code(count));
+  await page.locator(".library-heading").hover();
+  await expect(actions).toHaveCSS("opacity", "0");
+  await expect(play).toHaveCSS("pointer-events", "none");
+  const original = await play.elementHandle();
+  try {
+    for (let i = 0; i < 2; i++) {
+      // A stable final frame alone misses a one-frame flash on pointer entry.
+      const fade = await original.evaluateHandle((node) => {
+        const group = node.closest(".cover-actions");
+        const state = { id: 0, last: 0, flicker: false };
+        const sample = () => {
+          const style = getComputedStyle(node);
+          const opacity = node.isConnected && style.visibility === "visible"
+            ? Number(style.opacity) * Number(getComputedStyle(group).opacity)
+            : 0;
+          if (opacity < state.last) state.flicker = true;
+          state.last = opacity;
+          state.id = requestAnimationFrame(sample);
+        };
+        sample();
+        return state;
+      });
+      await item(page, count).hover();
+      await expect(actions).toHaveCSS("opacity", "1");
+      await play.hover();
+      await expect(play).toHaveCSS("pointer-events", "auto");
+      await settle(page);
+      const visible = await fade.evaluate((state) => {
+        cancelAnimationFrame(state.id);
+        return state.last === 1 && !state.flicker;
+      });
+      await fade.dispose();
+      assert.ok(visible, "The play control faded out while entering or hovering the cover");
+      assert.ok(
+        await play.evaluate((node, before) => {
+          const r = node.getBoundingClientRect();
+          return (
+            node === before &&
+            node.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) &&
+            r.width === r.height &&
+            parseFloat(getComputedStyle(node).borderRadius) >= r.height / 2
+          );
+        }, original),
+        "The same circular play target should stay in place throughout hover",
+      );
+      if (!i) await review(page, "hover");
+      await page.locator(".library-heading").hover();
+      await expect(actions).toHaveCSS("opacity", "0");
+    }
+  } finally {
+    await original.dispose();
+  }
+}
+
 async function checkDetailTransitions(page) {
   const origin = item(page, count);
   const dialog = page.getByRole("dialog");
@@ -315,6 +586,7 @@ async function checkDetailTransitions(page) {
     });
   await reset();
   await expect(origin).toBeInViewport();
+  await checkHover(page);
   await page.evaluate(() => {
     const samples = new Set();
     let maximum = 0;
@@ -351,6 +623,21 @@ async function checkDetailTransitions(page) {
   assert.ok((await height()) > initial);
   await button(page, "收起片名").click();
   assert.equal(await height(), initial);
+  await dialog.locator(".detail-scroll").evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  await expect(button(dialog, "测试演员")).toBeInViewport();
+  await expect(button(dialog, "制作 0")).toBeInViewport();
+  const rounded = await dialog.locator(".entity-links button, [data-slot=sheet-close]").evaluateAll(
+    (nodes) =>
+      nodes.length >= 3 &&
+      nodes.every((node) => {
+        const radius = parseFloat(getComputedStyle(node).borderTopLeftRadius);
+        return radius >= Math.min(node.offsetHeight, node.offsetWidth) / 2;
+      }),
+  );
+  assert.ok(rounded, "Detail tags and close control should have fully rounded corners");
+  await review(page, "detail");
   // Removing the source from the virtual window while the sheet is open
   // should skip the reverse flight and return focus to the list itself.
   await scroll.evaluate((el) => {
@@ -407,9 +694,22 @@ async function interactions(page, cdp) {
     }
     await button(page, "组合筛选").click();
     await expect(dialog).toContainText("组合筛选");
+    await checkMaterial(page.locator(".filter-dialog"));
+    if (n === 0) await review(page, "filter");
     await close();
     await button(page, "设置").click();
     await expect(dialog).toContainText("界面材质");
+    await checkMaterial(page.locator(".settings-dialog"));
+    if (n === 0) {
+      await review(page, "settings");
+      const motion = page.getByRole("combobox", { name: "动效" });
+      await motion.click();
+      await checkPopup(page, "listbox");
+      await review(page, "settings-menu");
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("listbox")).toHaveCount(0);
+      await expect(motion).toBeFocused();
+    }
     await close();
     await page.mouse.move(4, 12);
     await page.waitForTimeout(500);
@@ -454,17 +754,18 @@ async function interactions(page, cdp) {
 
 async function changeMaterial(page, name, mode) {
   await button(page, "设置").click();
+  await expect(page.getByRole("dialog").getByRole("radio")).toHaveCount(2);
   await view(page, name).click();
+  await expect(view(page, name)).toBeChecked();
+  await expect(page.locator("html")).toHaveAttribute("data-material", mode);
+  await checkMaterial(page.locator(".settings-dialog"), mode);
+  if (name === "实色") await review(page, "settings-solid");
   await button(page, "保存设置").click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.locator("html")).toHaveAttribute("data-material", mode);
   await button(page, "批量选择").click();
   const plane = page.locator(".selection-bar .material-plane");
-  await expect(plane).toBeVisible();
-  if (mode === "solid") await expect(plane).toHaveCSS("backdrop-filter", "none");
-  else if (mode === "frosted")
-    await expect(plane).toHaveCSS("backdrop-filter", /^blur\([\d.]+px\)$/);
-  else await expect(plane).toHaveCSS("backdrop-filter", /url\(/);
+  await checkMaterial(plane, mode);
   await button(page, "退出批量选择").click();
   await expect(plane).toHaveCount(0);
 }
@@ -500,6 +801,7 @@ export async function checkGraphite({ root, release, closeApp, launch }) {
       dpi: devicePixelRatio,
     }));
   assert.ok(raster.asset && raster.width > 0, "Local cover should use the scoped asset protocol");
+  assert.equal(raster.material, "liquid");
   console.log(
     "WebView2: isolated startup to first decoded image",
     firstMs,
@@ -515,37 +817,64 @@ export async function checkGraphite({ root, release, closeApp, launch }) {
     true,
     "A desktop component stylesheet was blocked",
   );
-  if (process.env.VAULTRA_REVIEW_DIR) {
-    await page.screenshot({ path: join(process.env.VAULTRA_REVIEW_DIR, "desktop-2000.png") });
-  }
+  await checkFrame(page, false);
+  await checkMaterial(page.locator(".caption-buttons"));
+  await settledSlider(page.locator(".column-slider canvas"));
+  await review(page, "2000");
   // These target only the temporary Tauri window, including a real titlebar
   // double click rather than calling a window command through the test bridge.
   await button(page, "最大化").click();
   await expect(button(page, "还原")).toBeVisible();
+  await checkFrame(page, true);
   await button(page, "还原").click();
   await expect(button(page, "最大化")).toBeVisible();
-  await page.locator(".app-titlebar").dblclick({ position: { x: 360, y: 18 } });
+  await checkFrame(page, false);
+  await page.locator(".library-heading[data-tauri-drag-region]").dblclick();
   await expect(button(page, "还原")).toBeVisible();
+  await checkFrame(page, true);
   await button(page, "还原").click();
   await expect(button(page, "最大化")).toBeVisible();
+  await checkFrame(page, false);
   console.log("WebView2: actual titlebar maximize, restore and double click passed");
   await checkSizes(page, cdp);
+  for (const [name, file] of [
+    ["添加", "add"],
+    ["更多操作", "more"],
+    ["视图设置", "ratio"],
+  ]) {
+    const trigger = button(page, name);
+    await trigger.click();
+    const menu = page.getByRole("menu");
+    await checkPopup(page, "menu");
+    await review(page, file);
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+  }
   await checkCollection(page, api);
   await checkDetailTransitions(page);
   await interactions(page, cdp);
   await changeMaterial(page, "实色", "solid");
   await checkSizes(page, cdp);
-  await changeMaterial(page, "磨砂玻璃", "frosted");
-  await checkSizes(page, cdp);
   await changeMaterial(page, "液态玻璃", raster.material);
   const slider = page.getByRole("slider", { name: "每行封面数量" });
-  const box = await slider.boundingBox();
+  const sliderTrack = page.locator(".column-slider");
+  const sliderCanvas = sliderTrack.locator("canvas");
+  const resting = await settledSlider(sliderCanvas);
+  const box = await sliderTrack.boundingBox();
+  assert.ok(box && box.width >= 100 && box.height > 1);
   const previous = Number(await slider.inputValue());
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
   await page.mouse.move(box.x + 5, box.y + box.height / 2, { steps: 6 });
+  await expect.poll(async () => Number(await slider.inputValue())).toBeLessThan(previous);
   const columns = Number(await slider.inputValue());
   assert.ok(columns < previous);
+  await expect(sliderTrack).toHaveCSS("outline-style", "none");
+  await expect(page.locator(".column-tools output")).toHaveText(columns + " 列");
+  await expect(page.locator(".movie-line").first().locator("article")).toHaveCount(columns);
+  await settledSlider(sliderCanvas, resting);
+  await review(page, "slider");
   // The interim layout is visible but no IPC write occurs until pointer up.
   assert.equal((await api("getUiSettings")).cover_columns_portrait, previous);
   await page.mouse.up();
@@ -558,8 +887,12 @@ export async function checkGraphite({ root, release, closeApp, launch }) {
   const fallback = await launch(data, executable, "--disable-webgl");
   await waitForShell(fallback.page);
   await expect(item(fallback.page, count)).toBeVisible();
-  await expect(fallback.page.locator("html")).toHaveAttribute("data-material", "frosted");
+  await expect(fallback.page.locator("html")).toHaveAttribute("data-material", "solid");
+  await checkMaterial(fallback.page.locator(".view-toggle"), "solid");
+  await checkMaterial(fallback.page.locator(".toolbar-surface .material-plane"), "solid");
+  await expect(fallback.page.locator(".shell-toolbar canvas")).toHaveCount(0);
   await expect(fallback.page.locator("#navigation")).toHaveCSS("width", "56px");
+  await checkFrame(fallback.page, false);
   const stored = await fallback.api("getUiSettings");
   assert.equal(stored.material_mode, "liquid");
   assert.equal(stored.sidebar_collapsed, true);

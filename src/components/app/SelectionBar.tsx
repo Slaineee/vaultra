@@ -40,11 +40,11 @@ function SelectionActions({
       role="group"
       aria-label="批量操作"
       inert={!present}
-      initial={reduced ? false : { opacity: 0, y: 22, scale: 0.97 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
+      initial={reduced ? false : { y: 28, scale: 0.92 }}
+      animate={{ y: 0, scale: 1 }}
       exit={{
-        opacity: 0,
-        y: reduced ? 0 : 12,
+        y: reduced ? 0 : 24,
+        scale: reduced ? 1 : 0.94,
         transition: { duration: reduced ? 0 : duration.dismiss, ease },
       }}
       transition={reduced ? { duration: 0 } : spring}

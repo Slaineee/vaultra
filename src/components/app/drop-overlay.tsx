@@ -12,17 +12,22 @@ export function DropOverlay({ active }: { active: boolean }) {
         <motion.div
           role="status"
           className="drop-plane"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
+          initial={{ backgroundColor: "rgb(8 8 10 / 0%)" }}
+          animate={{ backgroundColor: "var(--surface-overlay)" }}
+          exit={{ backgroundColor: "rgb(8 8 10 / 0%)" }}
           transition={reduced ? { duration: 0 } : fade}
         >
-          <div className="drop-notice">
+          <motion.div
+            className="drop-notice"
+            initial={reduced ? false : { scale: 0.94, y: 12 }}
+            animate={{ scale: 1, y: 0 }}
+            exit={reduced ? undefined : { scale: 0.96, y: 8 }}
+          >
             <Material />
             <FileVideo className="size-8 text-primary" aria-hidden />
             <p className="text-base font-medium">松开以添加视频文件</p>
             <p className="text-xs text-muted-foreground">仅加入当前影片库，原视频保持不变。</p>
-          </div>
+          </motion.div>
         </motion.div>
       )}
     </AnimatePresence>

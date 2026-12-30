@@ -15,11 +15,14 @@ export default defineConfig(() => ({
 
   // Keep React's runtime separate from view code and optional dialog chunks.
   build: {
+    license: { fileName: "licenses/dependencies.md" },
     rolldownOptions: {
       output: {
         codeSplitting: {
           groups: [
-            { name: "glass", test: /node_modules[\\/]glisse[\\/]/ },
+            // Keep the control renderer's import("./runtime") lazy.
+            { name: "glass", test: /[\\/]components[\\/]liquid-glass[\\/][^\\/]+\.tsx?$/ },
+            { name: "ui-sdk", test: /node_modules[\\/]@ui-sdk[\\/]/ },
             {
               name: "motion",
               test: /node_modules[\\/](?:framer-motion|motion(?:-dom|-utils)?)[\\/]/,

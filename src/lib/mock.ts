@@ -146,7 +146,7 @@ function readSettings(): UiSettings {
     if (!raw) {
       return DEFAULT_SETTINGS;
     }
-    const stored = JSON.parse(raw) as Partial<UiSettings>;
+    const stored = JSON.parse(raw) as Partial<Omit<UiSettings, "material_mode">> & { material_mode?: string };
     return {
       ...DEFAULT_SETTINGS,
       ...stored,
@@ -155,7 +155,7 @@ function readSettings(): UiSettings {
         Object.prototype.hasOwnProperty.call(SOURCE_NAMES, stored.scrape_source)
           ? stored.scrape_source
           : DEFAULT_SETTINGS.scrape_source,
-      material_mode: stored.material_mode === "frosted" || stored.material_mode === "solid" ? stored.material_mode : "liquid",
+      material_mode: stored.material_mode === "frosted" || stored.material_mode === "solid" ? "solid" : "liquid",
       ambient_color: stored.ambient_color !== false,
       remember_sidebar: stored.remember_sidebar !== false,
       sidebar_collapsed: stored.sidebar_collapsed === true,
@@ -673,6 +673,9 @@ export async function invokeMock<T>(command: string, args: MockArgs): Promise<T>
       case "set_ui_settings": {
         const values = args?.values as Record<string, string>;
         const next = { ...settings };
+        if ("material_mode" in values && !["liquid", "solid"].includes(values.material_mode)) {
+          throw new Error("界面材质无效");
+        }
         for (const [key, value] of Object.entries(values)) {
           Object.assign(next, {
             [key]: typeof settings[key as keyof UiSettings] === "number" ? Number(value) :
@@ -693,6 +696,9 @@ export async function invokeMock<T>(command: string, args: MockArgs): Promise<T>
       case "set_ui_setting": {
         const key = args?.key as keyof UiSettings;
         const raw = args?.value as string;
+        if (key === "material_mode" && !["liquid", "solid"].includes(raw)) {
+          throw new Error("界面材质无效");
+        }
         if (key === "motion_mode") {
           if (!["system", "full", "reduced"].includes(raw)) {
             throw new Error("动效设置无效");

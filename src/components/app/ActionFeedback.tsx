@@ -11,7 +11,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription } from "@/components/ui/empty";
-import { Field, FieldLabel } from "@/components/ui/field";
+import { Field } from "@/components/ui/field";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
@@ -65,6 +65,7 @@ type ConfirmProps = {
   danger?: boolean;
   onClose: () => void;
   onConfirm: () => void;
+  finalFocus?: () => HTMLElement | null;
   children?: ReactNode;
 };
 export function ConfirmAction({
@@ -75,6 +76,7 @@ export function ConfirmAction({
   danger = false,
   onClose,
   onConfirm,
+  finalFocus,
   children,
 }: ConfirmProps) {
   return (
@@ -84,7 +86,7 @@ export function ConfirmAction({
         if (!open && !busy) onClose();
       }}
     >
-      <DialogContent showCloseButton={!busy} className="sm:max-w-md">
+      <DialogContent showCloseButton={!busy} finalFocus={finalFocus} className="sm:max-w-md">
         <DialogHeader className="gap-3 pr-5">
           <DialogTitle className="leading-snug">{title}</DialogTitle>
           <DialogDescription className="leading-relaxed break-words">
@@ -130,11 +132,10 @@ export function ConfirmReplace({
     >
       <Field orientation="horizontal">
         <Checkbox
-          id="before-replace"
+          label="开始前备份所有影片库和封面"
           checked={backup}
           onCheckedChange={(v) => setBackup(v === true)}
         />
-        <FieldLabel htmlFor="before-replace">开始前备份所有影片库和封面</FieldLabel>
       </Field>
     </ConfirmAction>
   );

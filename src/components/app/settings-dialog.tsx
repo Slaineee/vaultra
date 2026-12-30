@@ -1,7 +1,7 @@
 import { AnimatePresence } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { Archive, FileText, Globe, Palette, RadioTower, Save, ShieldCheck } from "lucide-react";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsList } from "@/components/ui/tabs";
 import { LensSwitch, Segments } from "@/components/ui/LensControls";
 import { useAppearance } from "@/hooks/use-motion-mode";
 import { BackupsDialog } from "./StoragePanel";
@@ -27,7 +27,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 
-import type { MotionMode, ScrapeSource, UiSettings } from "@/lib/types";
+import type { MaterialMode, MotionMode, ScrapeSource, UiSettings } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 type SettingsDialogProps = {
@@ -35,6 +35,8 @@ type SettingsDialogProps = {
   busy: boolean;
   settings: UiSettings;
   logPath: string | null;
+  material: MaterialMode;
+  onMaterialChange: (value: MaterialMode) => void;
   onOpenChange: (open: boolean) => void;
   onSave: (values: Partial<UiSettings>) => Promise<boolean>;
   onVerify: (values: Partial<UiSettings>) => Promise<void>;
@@ -50,7 +52,6 @@ type Draft = {
   delayMs: string;
   timeoutSecs: string;
   motionMode: MotionMode;
-  material: UiSettings["material_mode"];
   ambient: boolean;
   remember: boolean;
 };
@@ -69,7 +70,6 @@ function draftFrom(settings: UiSettings): Draft {
     delayMs: String(settings.scrape_delay_ms),
     timeoutSecs: String(settings.scrape_timeout_secs),
     motionMode: settings.motion_mode,
-    material: settings.material_mode,
     ambient: settings.ambient_color,
     remember: settings.remember_sidebar,
   };
@@ -111,7 +111,7 @@ const MOTION_OPTIONS: Array<{
   {
     value: "full",
     label: "正常动效",
-    hint: "始终播放完整过渡，忽略 Windows 的动画开关。",
+    hint: "启用页面和面板过渡。玻璃控件仍遵循 Windows 的减少动效偏好。",
   },
   {
     value: "reduced",
@@ -121,8 +121,7 @@ const MOTION_OPTIONS: Array<{
 ];
 
 const materials = [
-  { value: "liquid", label: "液态玻璃", hint: "在播放按钮、菜单和滑块上显示局部折射。" },
-  { value: "frosted", label: "磨砂玻璃", hint: "保留模糊和边缘高光，关闭实时折射。" },
+  { value: "liquid", label: "液态玻璃", hint: "透过面板看到柔和的背景色，控件随操作产生折射。" },
   { value: "solid", label: "实色", hint: "使用不透明的石墨色面板，关闭模糊和折射。" },
 ] as const;
 const materialChoices = materials.map(({ value, label }) => ({ value, label }));
@@ -138,6 +137,8 @@ export function SettingsDialog({
   busy,
   settings,
   logPath,
+  material,
+  onMaterialChange,
   onOpenChange,
   onSave,
   onVerify,
@@ -145,6 +146,7 @@ export function SettingsDialog({
   onOpenLogFolder,
 }: SettingsDialogProps) {
   const appearance = useAppearance();
+  const [tab, setTab] = useState("appearance");
   const [backups, setBackups] = useState(false);
   const [draft, setDraft] = useState<Draft>(() => draftFrom(settings));
   const verified = settings.scrape_verified_javlibrary;
@@ -184,7 +186,7 @@ export function SettingsDialog({
     scrape_delay_ms: number(draft.delayMs, settings.scrape_delay_ms),
     scrape_timeout_secs: number(draft.timeoutSecs, settings.scrape_timeout_secs),
     motion_mode: draft.motionMode,
-    material_mode: draft.material,
+    material_mode: material,
     ambient_color: draft.ambient,
     remember_sidebar: draft.remember,
     sidebar_collapsed: draft.remember && settings.sidebar_collapsed,
@@ -211,6 +213,7 @@ export function SettingsDialog({
 
   return (
     <Dialog
+      workspace="preferences"
       open={open}
       onOpenChange={(next) => {
         if (!submittingRef.current) onOpenChange(next);
@@ -218,57 +221,79 @@ export function SettingsDialog({
     >
       <DialogContent
         aria-describedby={undefined}
-
         showCloseButton={!submitting}
         className="settings-dialog overflow-hidden p-0 sm:max-w-[min(780px,94vw)]"
       >
-        <div className="flex h-[min(584px,calc(100dvh-2.25rem))] min-h-0 flex-col">
+        <div className="flex h-[min(558px,calc(100dvh-2.25rem))] min-h-0 flex-col">
           <DialogHeader className="shrink-0 px-6 pt-5 pb-3">
             <DialogTitle>
               设置 <span className="app-version">Vaultra v{__APP_VERSION__}</span>
             </DialogTitle>
           </DialogHeader>
-          <Tabs defaultValue="appearance" className="min-h-0 flex-1 gap-0">
-            <TabsList variant="line" className="settings-tabs">
-              <TabsTrigger value="appearance">
-                <Palette aria-hidden />
-                外观与动效
-              </TabsTrigger>
-              <TabsTrigger value="sources">
-                <RadioTower aria-hidden />
-                刮削来源
-              </TabsTrigger>
-              <TabsTrigger value="network">
-                <Globe aria-hidden />
-                网络与缓存
-              </TabsTrigger>
-              <TabsTrigger value="data">
-                <FileText aria-hidden />
-                数据与日志
-              </TabsTrigger>
-            </TabsList>
+          <Tabs value={tab} onValueChange={setTab} className="min-h-0 flex-1 gap-0">
+            <TabsList
+              aria-label="设置分组"
+              className="settings-tabs"
+              value={tab}
+              items={[
+                {
+                  value: "appearance",
+                  label: (
+                    <>
+                      <Palette aria-hidden />
+                      外观与动效
+                    </>
+                  ),
+                },
+                {
+                  value: "sources",
+                  label: (
+                    <>
+                      <RadioTower aria-hidden />
+                      刮削来源
+                    </>
+                  ),
+                },
+                {
+                  value: "network",
+                  label: (
+                    <>
+                      <Globe aria-hidden />
+                      网络与缓存
+                    </>
+                  ),
+                },
+                {
+                  value: "data",
+                  label: (
+                    <>
+                      <FileText aria-hidden />
+                      数据与日志
+                    </>
+                  ),
+                },
+              ]}
+            />
             <TabsContent value="appearance" className="settings-pane">
               <section className="preference">
                 <div>
                   <h3>界面材质</h3>
-                  <p>{materials.find((item) => item.value === draft.material)?.hint}</p>
+                  <p>{materials.find((item) => item.value === material)?.hint}</p>
                 </div>
                 <div inert={disabled}>
                   <Segments
                     className="material-options"
+                    stable
                     label="界面材质"
-                    value={draft.material}
+                    value={material}
                     options={materialChoices}
-                    onChange={(value) =>
-                      setDraft({ ...draft, material: value as Draft["material"] })
-                    }
+                    onChange={(value) => onMaterialChange(value as MaterialMode)}
                   />
                 </div>
               </section>
-              {appearance.material !== settings.material_mode && (
+              {appearance.material !== material && (
                 <p role="status" className="mb-2 text-xs text-warning">
-                  根据系统显示偏好或设备能力，当前使用
-                  {materials.find((item) => item.value === appearance.material)?.label}。
+                  当前系统显示偏好或设备不支持折射，已暂时使用实色。
                 </p>
               )}
               <section className="preference">
@@ -565,7 +590,7 @@ export function SettingsDialog({
               </section>
             </TabsContent>
           </Tabs>
-          <DialogFooter className="shrink-0 border-t border-border/60 bg-popover px-6 py-4">
+          <DialogFooter className="shrink-0 px-6 py-4">
             <Button
               disabled={disabled}
               className="mr-auto"

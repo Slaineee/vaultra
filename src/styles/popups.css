@@ -1,0 +1,122 @@
+/* A popup and its button share one surface. The kit owns the glass, the
+   reveal, the hit highlight and the return. Only the inner list can scroll. */
+.popup-control {
+  display: inline-flex;
+  flex: none;
+  min-width: 0;
+  height: 40px;
+  gap: 8px;
+  padding-inline: 16px;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--input);
+  background-color: var(--surface-raised);
+  color: var(--foreground);
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  user-select: none;
+  cursor: pointer;
+}
+.popup-control[data-size="sm"] { height: 32px; font-size: 13px; padding-inline: 12px; }
+.popup-control:is([data-size="lg"], [data-size="default"]) { height: 48px; }
+.popup-control svg, .menu-surface svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  pointer-events: none;
+}
+.popup-control:disabled { cursor: not-allowed; opacity: .5; }
+.popup-control:not([data-glass-host], [data-glass-fill], :disabled):is(:hover, [data-open]) {
+  background-color: var(--selected);
+}
+.popup-control[data-glass-fill]:not([data-glass-host], :disabled):is(:hover, [data-open]) {
+  background-color: var(--brand-strong);
+}
+.popup-select { justify-content: space-between; text-align: start; }
+.popup-select > [data-slot="select-value"] {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.popup-select > svg, .add-trigger > span > svg:last-child {
+  transition: rotate var(--time-navigation) var(--ease-out);
+}
+.popup-select > svg { opacity: .7; }
+.popup-select[data-open] > svg, .add-trigger[data-open] > span > svg:last-child { rotate: 180deg; }
+
+.menu-surface {
+  z-index: 60;
+  min-width: 128px;
+  max-width: min(90vw, var(--available-width, 90vw));
+  padding: 6px;
+  border-radius: var(--radius-overlay);
+  color: var(--foreground);
+  font: 400 13px/1.5 var(--font-sans);
+  outline: none;
+  white-space: nowrap;
+  user-select: none;
+  --popup-danger: var(--danger-over-glass);
+}
+:is(.menu-surface, .popup-control)[data-glass-tone="light"] {
+  color: #171719;
+  --popup-danger: #98202b;
+}
+.menu-surface:not([data-glass-host], [data-glass-popup]) {
+  background-color: var(--surface-raised);
+  box-shadow: inset 0 0 0 1px var(--input), var(--shadow-raised);
+}
+.menu-surface[data-slot="select-content"] {
+  min-width: 0;
+  width: var(--anchor-width);
+}
+.menu-surface > :is(.popup-list, [data-glass-list]) {
+  max-height: calc(var(--available-height, var(--radix-context-menu-content-available-height, 92vh)) - 12px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: var(--radius-control);
+  outline: none;
+}
+.menu-surface[data-slot="select-content"] > .popup-list {
+  max-height: min(288px, calc(var(--available-height, 92vh) - 12px));
+}
+.menu-surface :is([role^="menuitem"], [role="option"]) {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  padding-inline: 12px;
+  height: 40px;
+  border-radius: var(--radius-control);
+  font-weight: 400;
+  cursor: pointer;
+  outline: none;
+}
+.menu-surface :is([aria-checked="true"], [aria-selected="true"]) {
+  background-color: color-mix(in srgb, currentColor 6%, transparent);
+  font-weight: 500;
+}
+.menu-surface :is([data-highlighted], [data-slot="context-menu-sub-trigger"][data-state="open"]) {
+  background-color: color-mix(in srgb, currentColor 13%, transparent);
+}
+.menu-surface [data-destructive] { color: var(--popup-danger); }
+.menu-surface [data-disabled] { cursor: not-allowed; }
+.menu-surface:not([data-glass-popup]) [data-disabled] { opacity: .5; }
+.menu-surface [role="separator"] {
+  height: 1px;
+  margin: 4px 10px;
+  background-color: color-mix(in srgb, currentColor 12%, transparent);
+}
+.menu-surface [data-slot="dropdown-menu-label"] {
+  padding: 7px 12px 4px;
+  opacity: .75;
+  font-size: 12px;
+}
+@media (forced-colors: active) {
+  .menu-surface :is([role^="menuitem"], [role="option"])[data-highlighted] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}

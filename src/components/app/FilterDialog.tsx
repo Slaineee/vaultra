@@ -1,5 +1,5 @@
 import { AnimatePresence } from "motion/react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { BookmarkPlus, Check, Minus, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -145,7 +145,7 @@ function FacetPicker({
         {values.slice(0, limit).map((value) => (
           <div
             key={value}
-            className="flex min-w-0 items-center gap-1 rounded-md py-0.5 pr-1 hover:bg-muted"
+            className="flex min-w-0 items-center gap-1 rounded-full py-0.5 pr-1 hover:bg-muted"
           >
             <span className="min-w-0 flex-1 truncate pl-1 text-sm" title={value}>
               {value}
@@ -196,6 +196,8 @@ export function FilterDialog({ id, saved, facets, filter, query, group, onClose,
   const [name, setName] = useState("");
   const [chosen, setChosen] = useState("");
   const [pending, setPending] = useState<"delete" | "save" | null>(null);
+  const removePreset = useRef<HTMLButtonElement>(null);
+  const presetName = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const entries = saved.data ?? [];
   const error = validateFilter(draft);
@@ -242,12 +244,13 @@ export function FilterDialog({ id, saved, facets, filter, query, group, onClose,
   };
   return (
     <Dialog
+      workspace="task"
       open
       onOpenChange={(v) => {
         if (!v && !busy) onClose();
       }}
     >
-      <DialogContent className="filter-dialog flex h-[min(680px,93dvh)] flex-col gap-4 sm:max-w-[880px]">
+      <DialogContent className="filter-dialog sm:max-w-[880px]">
         <DialogHeader className="gap-1.5">
           <DialogTitle>组合筛选</DialogTitle>
           <DialogDescription>
@@ -283,6 +286,7 @@ export function FilterDialog({ id, saved, facets, filter, query, group, onClose,
           <Button
             size="icon-sm"
             variant="ghost"
+            ref={removePreset}
             aria-label="删除方案"
             disabled={busy || !chosen}
             onClick={() => setPending("delete")}
@@ -292,6 +296,7 @@ export function FilterDialog({ id, saved, facets, filter, query, group, onClose,
           <Input
             className="ml-auto h-8 max-w-56"
             placeholder="方案名称"
+            ref={presetName}
             aria-label="方案名称"
             maxLength={40}
             value={name}
@@ -439,6 +444,7 @@ export function FilterDialog({ id, saved, facets, filter, query, group, onClose,
               description={
                 "仅影响当前影片库的方案「" + (pending === "delete" ? chosen : name.trim()) + "」。"
               }
+              finalFocus={() => (removePreset.current?.disabled ? presetName.current : null)}
               onClose={() => setPending(null)}
               onConfirm={() => void update(pending === "delete")}
               danger

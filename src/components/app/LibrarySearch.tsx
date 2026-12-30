@@ -1,5 +1,5 @@
 import { useRef, useState, type RefObject } from "react";
-import { SearchField } from "glisse";
+import { GlassInput } from "@/components/liquid-glass/glass-input";
 import { Search, X } from "lucide-react";
 import { useAppearance } from "@/hooks/use-motion-mode";
 
@@ -7,12 +7,16 @@ export function LibrarySearch({
   inputRef,
   query,
   onChange,
+  directoryPlaceholder,
 }: {
   inputRef: RefObject<HTMLInputElement | null>;
   query: string;
   onChange: (text: string) => void;
+  directoryPlaceholder?: string;
 }) {
-  const { material } = useAppearance();
+  const directory = directoryPlaceholder !== undefined;
+  const clearLabel = directory ? "清空名称搜索" : "清空搜索";
+  const { material, reduced } = useAppearance();
   const composing = useRef(false);
   const [preedit, setPreedit] = useState<string | null>(null);
   const change = (text: string) => {
@@ -24,7 +28,7 @@ export function LibrarySearch({
   const trailing = value ? (
     <button
       type="button"
-      aria-label="清空搜索"
+      aria-label={clearLabel}
       className="clear-search"
       onClick={() => {
         setPreedit(null);
@@ -34,15 +38,15 @@ export function LibrarySearch({
     >
       <X size={14} aria-hidden />
     </button>
-  ) : (
+  ) : directory ? null : (
     <kbd aria-hidden>Ctrl K</kbd>
   );
   const props = {
     ref: inputRef,
-    "aria-label": "搜索番号、标题、演员或路径",
-    "aria-keyshortcuts": "Control+k",
-    title: "搜索番号、标题、演员、类别或文件路径",
-    placeholder: "搜索影片",
+    "aria-label": directory ? "查找名称" : "搜索番号、标题、演员或路径",
+    "aria-keyshortcuts": directory ? undefined : "Control+k",
+    title: directory ? undefined : "搜索番号、标题、演员、类别或文件路径",
+    placeholder: directoryPlaceholder ?? "搜索影片",
     autoComplete: "off",
     spellCheck: false,
     value,
@@ -62,14 +66,16 @@ export function LibrarySearch({
     },
   };
   return (
-    <div className="library-search">
-      {material === "liquid" ? (
-        <SearchField
+    <div className={directory ? "directory-search" : "library-search"}>
+      {material === "liquid" && !reduced ? (
+        <GlassInput
           {...props}
+          type="search"
           size="md"
-          clearable={false}
-          icon={icon}
-          trailing={trailing}
+          clearLabel={clearLabel}
+          start={icon}
+          end={value ? undefined : trailing}
+          className="w-full"
           onValueChange={change}
         />
       ) : (
