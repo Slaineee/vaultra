@@ -1,6 +1,6 @@
 {
   "status": "ok",
-  "out": "F:\\AVLIBRARY\\design\\vaultra-icon",
+  "out": ".",
   "style_report": "tmp/reports/style-report.json",
   "reports_dir": "tmp/reports",
   "target_platforms": [
@@ -56,11 +56,7 @@
       "layers/04-play-glyph.svg",
       "tmp/README.md",
       "tmp/reports/style-report.json",
-      "tmp/reports/package-verification.json",
-      "tmp/reports/reference-diff.png",
-      "tmp/reports/reference-overlay.png",
-      "tmp/reports/reference-side-by-side.png",
-      "tmp/reports/visual-review.json"
+      "tmp/reports/package-verification.json"
     ],
     "problems": []
   },

@@ -29,19 +29,14 @@ const CLEARED = [
  * store. Movies, covers and video files are untouched, so the confirmation
  * says that explicitly.
  */
-export function ResetScrapeDialog({
-  open,
-  busy,
-  onOpenChange,
-  onConfirm,
-}: ResetScrapeDialogProps) {
+export function ResetScrapeDialog({ open, busy, onOpenChange, onConfirm }: ResetScrapeDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-[460px]">
         <DialogHeader>
           <DialogTitle>重置刮削状态？</DialogTitle>
           <DialogDescription className="space-y-2">
-            <span className="block">会清除：</span>
+            <span className="block">将清除以下应用数据</span>
             <span className="block">
               {CLEARED.map((item) => (
                 <span className="block pl-4" key={item}>
@@ -54,7 +49,7 @@ export function ResetScrapeDialog({
             </span>
             <span className="block">
               清空后需要重新点击「验证」通过一次人机验证，才能继续用 JavLibrary
-              刮削；之后刮削会重新联网获取（不再命中缓存）。
+              刮削。下次刮削会重新请求数据。
             </span>
           </DialogDescription>
         </DialogHeader>
@@ -62,7 +57,7 @@ export function ResetScrapeDialog({
           <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
             取消
           </Button>
-          <Button disabled={busy} type="button" onClick={onConfirm}>
+          <Button variant="destructive" disabled={busy} type="button" onClick={onConfirm}>
             <RotateCcw className="size-4" aria-hidden />
             重置
           </Button>

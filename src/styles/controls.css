@@ -1,0 +1,183 @@
+/* Covers the material plane only. Each host establishes one stacking context. */
+[aria-hidden].material-plane {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+}
+
+.material-flat {
+  background: var(--glass-tint);
+  box-shadow: var(--glass-edge);
+}
+
+[data-material="frosted"] .material-flat {
+  backdrop-filter: blur(var(--glass-blur));
+}
+
+[data-slot="button"] {
+  transition-duration: var(--time-hover);
+  transition-timing-function: var(--ease-out);
+}
+
+[data-slot="button"]:active { transition-duration: var(--time-press); }
+[data-slot="button"][data-variant="ghost"][data-state="open"] { background: var(--selected); }
+
+:is([data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"]) {
+  border-radius: var(--radius-control);
+  border-color: var(--input);
+  background-color: var(--surface-nav);
+  color: var(--foreground);
+  font-size: 13px;
+  transition-duration: var(--time-hover);
+}
+
+:is([data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"]):hover {
+  border-color: var(--highlight);
+}
+
+:is([data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"]):focus-visible {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--brand-soft);
+}
+
+[aria-invalid="true"][data-slot] { border-color: var(--destructive); }
+
+:is([data-slot="radio-group-item"], [data-slot="checkbox"])[data-state="unchecked"] {
+  border-color: color-mix(in srgb, var(--muted-foreground) 75%, var(--popover));
+}
+
+[data-slot="tabs-list"][data-variant="default"] {
+  border-radius: 10px;
+  background: var(--background);
+}
+[data-slot="tabs-trigger"] { font-size: 13px; transition-duration: var(--time-hover); }
+[data-slot="tabs-list"][data-variant="default"] [data-slot="tabs-trigger"][data-state="active"] {
+  background: var(--selected);
+  color: var(--foreground);
+  box-shadow: inset 0 1px var(--input), var(--shadow-control);
+}
+
+[data-slot="dialog-overlay"], [data-slot="sheet-overlay"] {
+  background: var(--surface-overlay);
+  animation: shade var(--time-dialog) var(--ease-out) both;
+}
+
+[data-slot="dialog-content"] {
+  border-radius: 20px;
+  border-color: var(--input);
+  box-shadow: var(--shadow-panel);
+  animation: reveal-dialog var(--time-dialog) var(--ease-out) both;
+}
+
+[data-slot="dialog-header"] { padding-right: 28px; }
+[data-slot="dialog-title"] { font: 600 18px/1.35 var(--font-display); }
+[data-slot="dialog-description"] { font-size: 13px; line-height: 1.6; }
+[data-slot="dialog-content"] [data-slot="label"] { font-size: 13px; }
+[data-slot="sheet-content"] {
+  animation: reveal-sheet var(--time-detail) var(--ease-out) both;
+  box-shadow: var(--shadow-panel);
+}
+
+:is([data-slot="dialog-overlay"], [data-slot="sheet-overlay"])[data-state="closed"] {
+  animation: dim var(--time-dismiss) ease-in both;
+}
+/* The positioner is the direct child retained by Radix Portal. */
+[data-slot="dialog-positioner"]:has(> [data-state="closed"]) {
+  animation: dim var(--time-dismiss) ease-in both;
+}
+[data-slot="dialog-content"][data-state="closed"] {
+  pointer-events: none !important;
+  animation: hide-dialog var(--time-dismiss) ease-in both;
+}
+[data-slot="sheet-content"][data-state="closed"] {
+  animation: hide-sheet var(--time-close) ease-in both;
+}
+
+html[data-reduce-motion="true"] :is(
+  [data-slot="dialog-positioner"], [data-slot="dialog-content"], [data-slot="dialog-overlay"],
+  [data-slot="sheet-content"], [data-slot="sheet-overlay"]
+) { animation: none !important; }
+
+@keyframes shade { from { opacity: 0; } }
+@keyframes dim { to { opacity: 0; } }
+@keyframes reveal-dialog { from { opacity: 0; transform: scale(.974) translateY(8px); } }
+@keyframes hide-dialog { to { transform: scale(.985) translateY(6px); } }
+@keyframes reveal-sheet { from { opacity: 0; transform: translateX(64px); } }
+@keyframes hide-sheet { to { opacity: 0; transform: translateX(48px); } }
+
+/* Radix provides each menu's transform origin from its trigger and collision offsets. */
+.menu-surface {
+  isolation: isolate;
+  padding: 5px;
+  border: none;
+  border-radius: var(--radius-overlay);
+  background: transparent;
+  box-shadow: var(--glass-shadow);
+  --glass-tint: rgb(27 27 30 / 95%);
+  --destructive: var(--danger-over-glass);
+}
+
+[data-material="solid"] .menu-surface { --glass-tint: var(--surface-raised); }
+
+.menu-surface[data-state="open"] {
+  animation: reveal-menu var(--time-menu) var(--ease-out);
+}
+
+.menu-surface[data-state="closed"] {
+  animation: hide-menu var(--time-hover) ease-in both;
+}
+
+@keyframes reveal-menu { from { opacity: 0; transform: scale(.9, .84); } }
+@keyframes hide-menu { to { opacity: 0; transform: scale(.96); } }
+
+[data-slot="select-content"] {
+  border-radius: 12px;
+  box-shadow: var(--glass-shadow);
+  background-color: var(--surface-raised);
+  animation-duration: var(--time-menu);
+}
+
+:is(.menu-surface [role^="menuitem"], [data-slot="select-item"]) {
+  gap: 10px;
+  min-height: 34px;
+  border-radius: 10px;
+  font-size: 13px;
+}
+
+:is(.menu-surface [role^="menuitem"], [data-slot="select-item"])[data-highlighted]:not([data-variant="destructive"]) {
+  background: var(--input);
+}
+.menu-surface [role="separator"] { margin: 4px 6px; }
+.menu-surface [data-slot$="-label"] { color: var(--muted-foreground); font-size: 12px; }
+[data-slot="tooltip-content"] {
+  max-width: min(400px, 80vw);
+  overflow-wrap: anywhere;
+  padding: 6px 10px;
+  background: var(--selected);
+  color: var(--foreground);
+  border: 1px solid var(--input);
+  border-radius: 8px;
+  animation-duration: var(--time-tooltip);
+  box-shadow: var(--shadow-raised);
+}
+[data-slot="progress-indicator"] { transition: transform var(--time-progress) var(--ease-out); }
+
+.toaster [data-sonner-toast][data-styled="true"], .status-toast {
+  font-size: 13px;
+  color: var(--foreground);
+  padding: 12px 16px;
+  border: 1px solid var(--input);
+  border-radius: 14px;
+  background: var(--glass-tint);
+  box-shadow: var(--glass-shadow);
+}
+
+html:not([data-material="solid"]) :is(.toaster [data-sonner-toast], .status-toast) {
+  backdrop-filter: blur(var(--glass-blur));
+}
+
+.toaster [data-type="success"] [data-icon] { color: var(--success); }
+.toaster [data-type="warning"] [data-icon] { color: var(--warning); }
+.toaster [data-type="error"] [data-icon] { color: var(--destructive); }

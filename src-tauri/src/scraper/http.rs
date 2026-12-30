@@ -96,6 +96,10 @@ pub async fn fetch_text(
         .await
         .map_err(|error| FetchError::transport(format!("请求失败：{error}")))?;
 
+    read_page(response).await
+}
+
+pub(super) async fn read_page(response: reqwest::Response) -> Result<String, FetchError> {
     let status = response.status();
     if status == reqwest::StatusCode::FORBIDDEN {
         return Err(FetchError {
@@ -116,10 +120,42 @@ pub async fn fetch_text(
         });
     }
 
-    response
-        .text()
+    // Enforce the budget on decoded chunks too. A compressed or chunked
+    // response might not declare a reliable Content-Length.
+    const MAX_PAGE: usize = 8 * 1024 * 1024;
+    let encoding = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(page_encoding)
+        .unwrap_or(encoding_rs::UTF_8);
+    let mut body = Vec::new();
+    let mut response = response;
+    while let Some(chunk) = response
+        .chunk()
         .await
-        .map_err(|error| FetchError::transport(error.to_string()))
+        .map_err(|error| FetchError::transport(error.to_string()))?
+    {
+        if body.len().saturating_add(chunk.len()) > MAX_PAGE {
+            return Err(FetchError {
+                message: "来源页面过大，已停止读取".into(),
+                status: Some(status.as_u16()),
+            });
+        }
+        body.extend_from_slice(&chunk);
+    }
+    let (text, _, _) = encoding.decode(&body);
+    Ok(text.into_owned())
+}
+
+fn page_encoding(content_type: &str) -> Option<&'static encoding_rs::Encoding> {
+    content_type.split(';').skip(1).find_map(|item| {
+        let (key, name) = item.trim().split_once('=')?;
+        if !key.trim().eq_ignore_ascii_case("charset") {
+            return None;
+        }
+        encoding_rs::Encoding::for_label(name.trim().trim_matches('"').as_bytes())
+    })
 }
 
 /// Download a binary asset (cover, preview) with a sane size ceiling.
@@ -156,12 +192,34 @@ pub async fn fetch_bytes(
         }
     }
 
-    let bytes = response
-        .bytes()
+    let mut response = response;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
         .await
-        .map_err(|error| format!("读取失败：{error}"))?;
-    if bytes.len() > max_bytes {
-        return Err(format!("图片过大（{} 字节）", bytes.len()));
+        .map_err(|e| format!("读取失败。{e}"))?
+    {
+        if bytes.len().saturating_add(chunk.len()) > max_bytes {
+            return Err("图片过大".into());
+        }
+        bytes.extend_from_slice(&chunk);
     }
-    Ok(bytes.to_vec())
+    Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn retains_the_declared_encoding_for_legacy_pages() {
+        assert_eq!(
+            page_encoding(r#"text/html; Charset="Big5""#),
+            Some(encoding_rs::BIG5)
+        );
+        assert_eq!(
+            page_encoding("text/html; charset=Shift_JIS"),
+            Some(encoding_rs::SHIFT_JIS)
+        );
+        assert!(page_encoding("application/json").is_none());
+    }
 }

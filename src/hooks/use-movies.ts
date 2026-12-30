@@ -5,9 +5,7 @@ import type { MovieSummary } from "@/lib/types";
 /** The IPC layer rejects with a plain string; make it one readable sentence. */
 function describeListFailure(cause: unknown): string {
   const detail = cause instanceof Error ? cause.message : String(cause ?? "").trim();
-  return detail
-    ? `无法读取影片库列表：${detail}`
-    : "无法读取影片库列表，请查看日志。";
+  return detail ? `无法读取影片库列表：${detail}` : "无法读取影片库列表，请查看日志。";
 }
 
 /**
@@ -27,6 +25,8 @@ export function useMovies(libraryId: number | null, search: string) {
   // Tagged with the library it belongs to, so a switch never shows the
   // previous library's search hits while the new query is still in flight.
   const [searchMovies, setSearchMovies] = useState<{
+    query: string;
+    error?: string;
     libraryId: number;
     movies: MovieSummary[];
   } | null>(null);
@@ -44,6 +44,12 @@ export function useMovies(libraryId: number | null, search: string) {
   const searchRequest = useRef(0);
   const libraryCache = useRef(new Map<number, MovieSummary[]>());
   const libraryLoads = useRef(new Map<number, Promise<MovieSummary[]>>());
+  /**
+   * Shared movie metadata can be changed while another library's list is being
+   * prefetched. The epoch prevents that older request from repopulating the
+   * cache after all library caches were invalidated.
+   */
+  const cacheEpoch = useRef(0);
 
   const loadLibrary = useCallback((id: number) => {
     const cached = libraryCache.current.get(id);
@@ -54,33 +60,43 @@ export function useMovies(libraryId: number | null, search: string) {
     if (pending) {
       return pending;
     }
-    const request = api
-      .listMovies(id)
-      .then((next) => {
+    const epoch = cacheEpoch.current;
+    const request = api.listMovies(id).then((next) => {
+      if (cacheEpoch.current === epoch) {
         libraryCache.current.set(id, next);
-        libraryLoads.current.delete(id);
-        return next;
-      })
-      .catch((cause) => {
-        libraryLoads.current.delete(id);
-        throw cause;
-      });
+      }
+      return next;
+    });
     libraryLoads.current.set(id, request);
+    void request.then(
+      () => {
+        if (libraryLoads.current.get(id) === request) {
+          libraryLoads.current.delete(id);
+        }
+      },
+      () => {
+        if (libraryLoads.current.get(id) === request) {
+          libraryLoads.current.delete(id);
+        }
+      },
+    );
     return request;
   }, []);
 
-  const preload = useCallback(
-    (id: number) => loadLibrary(id),
-    [loadLibrary],
-  );
-  const getCached = useCallback(
-    (id: number) => libraryCache.current.get(id) ?? null,
-    [],
-  );
+  const preload = useCallback((id: number) => loadLibrary(id), [loadLibrary]);
+  const getCached = useCallback((id: number) => libraryCache.current.get(id) ?? null, []);
+  const invalidateAll = useCallback(() => {
+    cacheEpoch.current += 1;
+    libraryCache.current.clear();
+    libraryLoads.current.clear();
+    libraryRequest.current += 1;
+    searchRequest.current += 1;
+  }, []);
 
   const refresh = useCallback(async () => {
     const request = libraryRequest.current + 1;
     libraryRequest.current = request;
+    const epoch = cacheEpoch.current;
 
     if (libraryId === null) {
       searchRequest.current += 1;
@@ -96,18 +112,18 @@ export function useMovies(libraryId: number | null, search: string) {
       const next = await api.listMovies(libraryId);
       // Only the newest request may write state: switching libraries leaves an
       // older answer in flight and it must not overwrite the new list.
-      if (libraryRequest.current === request) {
+      if (libraryRequest.current === request && cacheEpoch.current === epoch) {
         libraryCache.current.set(libraryId, next);
         setLibraryData({ libraryId, movies: next });
         setError(null);
       }
     } catch (cause) {
-      if (libraryRequest.current === request) {
+      if (libraryRequest.current === request && cacheEpoch.current === epoch) {
         setLibraryData({ libraryId, movies: [] });
         setError(describeListFailure(cause));
       }
     } finally {
-      if (libraryRequest.current === request) {
+      if (libraryRequest.current === request && cacheEpoch.current === epoch) {
         setLoading(false);
       }
     }
@@ -172,40 +188,39 @@ export function useMovies(libraryId: number | null, search: string) {
       .listMovies(libraryId, query)
       .then((next) => {
         if (searchRequest.current === request) {
-          setSearchMovies({ libraryId, movies: next });
+          setSearchMovies({ libraryId, query, movies: next });
         }
       })
-      .catch(() => {
+      .catch((cause) => {
         if (searchRequest.current === request) {
-          setSearchMovies({ libraryId, movies: [] });
+          setSearchMovies({ libraryId, query, movies: [], error: describeListFailure(cause) });
         }
       });
   }, [libraryId, search, refreshToken]);
 
   const hits =
-    searchMovies && searchMovies.libraryId === libraryId ? searchMovies.movies : null;
+    searchMovies && searchMovies.libraryId === libraryId && searchMovies.query === search.trim()
+      ? searchMovies
+      : null;
   const libraryMovies =
     libraryId !== null && libraryData?.libraryId === libraryId
       ? libraryData.movies
       : libraryId !== null
-        ? libraryCache.current.get(libraryId) ?? []
+        ? (libraryCache.current.get(libraryId) ?? [])
         : [];
-  const cachedCurrentLibrary =
-    libraryId !== null && libraryCache.current.has(libraryId);
+  const cachedCurrentLibrary = libraryId !== null && libraryCache.current.has(libraryId);
   const loadingCurrentLibrary =
     loading ||
-    (libraryId !== null &&
-      libraryData?.libraryId !== libraryId &&
-      !cachedCurrentLibrary);
-  const currentError =
-    libraryData?.libraryId === libraryId ? error : null;
+    (libraryId !== null && libraryData?.libraryId !== libraryId && !cachedCurrentLibrary);
+  const currentError = libraryData?.libraryId === libraryId ? error : null;
 
   return {
-    movies: hits ?? libraryMovies,
+    movies: search.trim() ? (hits?.movies ?? []) : libraryMovies,
     libraryMovies,
-    loading: loadingCurrentLibrary,
-    error: currentError,
+    loading: loadingCurrentLibrary || (libraryId !== null && !!search.trim() && !hits),
+    error: currentError ?? hits?.error ?? null,
     refresh,
+    invalidateAll,
     preload,
     getCached,
   };

@@ -1,72 +1,79 @@
 @import "tailwindcss";
 @import "tw-animate-css";
+@import "./controls.css";
+@import "./shell.css";
+@import "./toolbar.css";
+@import "./collection.css";
+@import "./detail.css";
+@import "./dialogs.css";
 
 @custom-variant dark (&:is(.dark *));
 
-/*
- * Vaultra is a dark-only, Operate-first Windows desktop app: cool neutral
- * surfaces, one restrained ice-blue accent, and glass reserved for the
- * navigation rail, the library toolbar and transient overlays.
- */
 :root {
   color-scheme: dark;
+  --radius: 12px;
+  --radius-control: 8px;
+  --radius-overlay: 16px;
+  --background: #121214;
+  --surface-content: var(--background);
+  --surface-nav: #18181b;
+  --surface-panel: #1c1c20;
+  --surface-raised: #242427;
+  --surface-toolbar: var(--background);
+  --surface-overlay: rgb(8 8 10 / 62%);
+  --foreground: #f1f1f2;
+  --muted-foreground: #aaaab0;
+  --subtle: #95959d;
+  --primary: #d1d2d6;
+  --primary-foreground: var(--surface-nav);
+  --secondary: var(--surface-raised);
+  --secondary-foreground: var(--foreground);
+  --card: var(--surface-panel);
+  --card-foreground: var(--foreground);
+  --popover: var(--surface-panel);
+  --popover-foreground: var(--foreground);
+  --muted: var(--surface-raised);
+  --accent: #2c2c30;
+  --accent-foreground: var(--foreground);
+  --selected: #353539;
+  --lens-thumb: #49494f;
+  --brand: var(--primary);
+  --brand-strong: #eaebee;
+  --brand-soft: color-mix(in srgb, var(--brand) 12%, transparent);
+  --ring: var(--brand-strong);
+  --success: #8dbba3;
+  --warning: #d4b483;
+  --destructive: #df8989;
+  --danger-over-glass: #ffb2b2;
+  --destructive-foreground: #240e10;
+  --border: rgb(255 255 255 / 8%);
+  --input: rgb(255 255 255 / 12%);
+  --highlight: rgb(255 255 255 / 20%);
+  --sheen: rgb(255 255 255 / 5%);
+  --shadow-panel: 0 24px 72px rgb(0 0 0 / 48%), inset 0 1px var(--sheen);
+  --shadow-raised: 0 12px 34px rgb(0 0 0 / 30%);
+  --shadow-control: 0 2px 6px rgb(0 0 0 / 16%);
+  --focus: 0 0 0 2px var(--background), 0 0 0 4px var(--ring);
+  --motion-fast: var(--time-hover);
+  --motion-base: var(--time-dialog);
+  --glass-tint: rgb(30 30 34 / 90%);
+  --glass-blur: 20px;
+  --glass-shadow: 0 12px 34px rgb(0 0 0 / 32%), 0 2px 4px rgb(0 0 0 / 12%);
+  --glass-edge: inset 0 1px var(--highlight), inset 0 0 0 1px var(--border);
 
-  --radius: 0.75rem;
-  --radius-control: 0.5rem;
-  --radius-overlay: 1rem;
-
-  --background: #0c0f14;
-  --foreground: #eef4fb;
-  --card: #121821;
-  --card-foreground: #eef4fb;
-  --popover: #151c26;
-  --popover-foreground: #eef4fb;
-  --primary: #5fc0dd;
-  --primary-foreground: #04161d;
-  --secondary: #1a222d;
-  --secondary-foreground: #eef4fb;
-  --muted: #19212b;
-  --muted-foreground: #a8b6c8;
-  --accent: #202a36;
-  --accent-foreground: #f4f8fc;
-  --destructive: #ef7d90;
-  --destructive-foreground: #25070d;
-  --border: #293442;
-  --input: #303c4c;
-  --ring: #5fc0dd;
-
-  --brand: #5fc0dd;
-  --brand-strong: #86d8ef;
-  --brand-soft: color-mix(in srgb, #5fc0dd 16%, transparent);
-  --success: #6fd7b0;
-
-  --surface-content: #10161e;
-  --surface-panel: #141b25;
-  --surface-raised: #18212d;
-  --surface-glass-solid: #18212b;
-  --surface-overlay: rgb(8 12 17 / 88%);
-  --shadow-panel: 0 28px 80px rgb(0 0 0 / 52%);
-  --shadow-raised: 0 12px 34px rgb(0 0 0 / 28%);
-  --shadow-control: 0 8px 24px rgb(3 10 16 / 24%);
-  --shadow-brand: 0 10px 28px rgb(95 192 221 / 18%);
-  --motion-fast: 150ms;
-  --motion-base: 220ms;
-  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
-
-  /* Glass tokens: one semantic set, reused by every translucent surface. */
-  --glass-blur: 24px;
-  --glass-saturate: 118%;
-  --glass-tint: color-mix(in srgb, #101720 82%, transparent);
-  /*
-   * The toolbar sits on top of scrolling cover art, so it uses a denser tint:
-   * content passing underneath must not read as if it overlaps the controls.
-   */
-  --glass-tint-strong: color-mix(in srgb, #111821 91%, transparent);
-  --glass-border: color-mix(in srgb, #ffffff 11%, transparent);
-  --glass-rim: color-mix(in srgb, #ffffff 14%, transparent);
-  --glass-radius: 12px;
-  --glass-shadow: 0 18px 44px rgb(0 0 0 / 34%);
-  --glass-highlight: linear-gradient(180deg, rgb(255 255 255 / 6%), transparent 46%);
+  /* Glisse's public theme tokens. No chromatic split on media or text. */
+  --lg-foreground: var(--foreground);
+  --lg-fill: var(--primary);
+  --lg-glass: var(--glass-tint);
+  --lg-blur: var(--glass-blur);
+  --lg-rim-shine: 0.26;
+  --lg-glass-bend: 0.46;
+  --lg-glass-dispersion: 0;
+  --lg-glass-zoom: 1.015;
+  --lg-on: var(--primary);
+  --lg-off: var(--selected);
+  --lg-corner-shape: round;
+  --lg-press-stretch: normal;
 }
 
 @theme inline {
@@ -90,8 +97,13 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
   --color-brand: var(--brand);
+  --color-brand-soft: var(--brand-soft);
   --color-brand-strong: var(--brand-strong);
   --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-subtle: var(--subtle);
+  --color-selected: var(--selected);
+  --color-nav: var(--surface-nav);
   --color-surface: var(--surface-content);
   --color-surface-panel: var(--surface-panel);
   --color-surface-raised: var(--surface-raised);
@@ -101,229 +113,92 @@
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 0.25rem);
 
-  --font-sans:
-    "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
-  --font-display:
-    "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  --font-sans: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  --font-display: "Segoe UI Variable Display", var(--font-sans);
 }
 
 @layer base {
   * {
     border-color: var(--border);
+    scrollbar-width: thin;
+    scrollbar-color: var(--highlight) transparent;
   }
 
-  html,
-  body,
-  #root {
-    height: 100%;
-  }
-
-  html {
-    color-scheme: dark;
-  }
+  html, body, #root { height: 100%; }
+  html { background-color: var(--background); }
 
   body {
     margin: 0;
-    /* Transparent so the native Mica backdrop can show through the window. */
-    background: transparent;
-    color: var(--foreground);
-    font-family: var(--font-sans);
-    font-size: 0.875rem;
-    -webkit-font-smoothing: antialiased;
-    text-rendering: optimizeLegibility;
     overflow: hidden;
+    background: var(--background);
+    color: var(--foreground);
+    font: 14px/1.5 var(--font-sans);
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
   }
+
+  .lucide { stroke-width: 1.65; }
 
   :focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 2px;
   }
 
-  input,
-  textarea {
-    caret-color: var(--primary);
-  }
-
-  ::selection {
-    background: color-mix(in srgb, var(--primary) 38%, transparent);
-    color: var(--foreground);
-  }
-
-  /* The default Windows scrollbar is light and clashes with the dark shell. */
-  * {
-    scrollbar-width: thin;
-    scrollbar-color: color-mix(in srgb, var(--foreground) 20%, transparent) transparent;
-  }
-
-  ::-webkit-scrollbar {
-    width: 10px;
-    height: 10px;
-  }
-
-  ::-webkit-scrollbar-track {
-    background: transparent;
-  }
-
-  ::-webkit-scrollbar-thumb {
-    border: 3px solid transparent;
-    border-radius: 999px;
-    background-color: color-mix(in srgb, var(--foreground) 20%, transparent);
-    background-clip: padding-box;
-  }
-
-  ::-webkit-scrollbar-thumb:hover {
-    background-color: color-mix(in srgb, var(--foreground) 32%, transparent);
-  }
-
-  /* shadcn components draw their own focus ring. */
-  [data-slot]:focus-visible {
-    outline: none;
-  }
+  input, textarea { caret-color: var(--primary); }
+  ::selection { color: var(--primary-foreground); background-color: var(--primary); }
 }
 
 @layer components {
-  /*
-   * Window foundation. Solid until the native backdrop is confirmed, then
-   * tinted so Mica reads through without losing text contrast.
-   */
-  .app-foundation {
-    background-color: var(--background);
-    background-image:
-      radial-gradient(circle at 8% -10%, rgb(95 192 221 / 11%), transparent 38%),
-      radial-gradient(circle at 100% 110%, rgb(31 40 60 / 42%), transparent 44%),
-      linear-gradient(180deg, rgb(255 255 255 / 1.5%), transparent 28%);
-  }
-
-  :root[data-system-backdrop="active"] .app-foundation {
-    background-color: color-mix(in srgb, var(--background) 82%, transparent);
-  }
-
-  .glass-navigation,
-  .glass-toolbar,
-  .glass-transient {
+  .app-foundation, .surface-content {
+    background-color: var(--surface-content);
     color: var(--foreground);
-    border: 1px solid var(--glass-border);
-    background-color: var(--surface-glass-solid);
-    box-shadow: inset 0 1px 0 var(--glass-rim);
   }
 
-  .glass-toolbar {
-    border-width: 0 0 1px 0;
-    border-radius: 0;
-    box-shadow:
-      inset 0 -1px 0 var(--glass-rim),
-      0 8px 26px rgb(0 0 0 / 18%);
+  .surface-panel, .surface-control {
+    border: 1px solid var(--border);
+    background: var(--surface-panel);
   }
 
-  .app-titlebar {
-    background-color: transparent;
-    box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--border) 72%, transparent);
-  }
-
-  .surface-panel {
-    border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
-    background:
-      linear-gradient(180deg, rgb(255 255 255 / 2.5%), transparent 62%),
-      var(--surface-panel);
-    box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 4%),
-      var(--shadow-raised);
-  }
-
-  .surface-control {
-    border: 1px solid color-mix(in srgb, var(--border) 92%, transparent);
-    background: color-mix(in srgb, var(--surface-raised) 72%, transparent);
-    box-shadow: inset 0 1px 0 rgb(255 255 255 / 3%);
-  }
+  .surface-control { background-color: var(--surface-raised); }
 
   .interactive-lift {
-    transition:
-      transform var(--motion-fast) var(--ease-out),
-      border-color var(--motion-fast) var(--ease-out),
-      background-color var(--motion-fast) var(--ease-out),
-      box-shadow var(--motion-fast) var(--ease-out);
+    transition: background-color var(--time-hover), border-color var(--time-hover),
+      transform var(--time-hover) var(--ease-out);
   }
 
-  .interactive-lift:hover {
-    transform: translateY(-1px);
-  }
-
-  .interactive-lift:active {
-    transform: translateY(0) scale(0.995);
-  }
-
-  @supports (backdrop-filter: blur(1px)) {
-    @media (prefers-reduced-transparency: no-preference) {
-      .glass-navigation,
-      .glass-toolbar,
-      .glass-transient {
-        background-color: var(--glass-tint);
-        background-image: var(--glass-highlight);
-        backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-        -webkit-backdrop-filter: blur(var(--glass-blur))
-          saturate(var(--glass-saturate));
-      }
-
-      .glass-toolbar {
-        background-color: var(--glass-tint-strong);
-      }
-    }
-  }
-
-  /* Dense reading surfaces stay solid. */
-  .surface-content {
-    color: var(--foreground);
-    border: 1px solid var(--border);
-    background-color: var(--surface-content);
-  }
+  .interactive-lift:hover { transform: translateY(-1px); }
+  .interactive-lift:active { transform: none; }
 }
 
-@media (prefers-reduced-transparency: reduce) {
-  .glass-navigation,
-  .glass-toolbar,
-  .glass-transient {
-    background-color: var(--surface-glass-solid);
-    background-image: none;
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-  }
+/* Also applies to Radix and Sonner portals outside #root. */
+html[data-material="solid"] {
+  --glass-tint: var(--surface-raised);
+  --glass-blur: 0px;
+  --glass-edge: inset 0 0 0 1px var(--input);
+}
 
-  [data-slot="dialog-overlay"],
-  [data-slot="sheet-overlay"],
-  [data-slot="dialog-content"],
-  [data-slot="sheet-content"] {
-    background-color: var(--surface-glass-solid);
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-  }
+html[data-reduce-motion="true"] { --lg-press-stretch: none; }
+html[data-reduce-motion="true"] *, html[data-reduce-motion="true"] *::before,
+html[data-reduce-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  animation-delay: 0s !important;
+  transition-delay: 0s !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+@media (prefers-contrast: more) {
+  :root { --muted-foreground: #ddd; --subtle: #ccc; --border: #73737a; --input: #a8a8ad; }
 }
 
 @media (forced-colors: active) {
-  html,
-  body,
-  #root,
-  .app-foundation,
-  .glass-navigation,
-  .glass-toolbar,
-  .glass-transient,
-  .surface-content {
-    color: CanvasText;
-    background: Canvas;
-    background-image: none;
-    border-color: CanvasText;
-    box-shadow: none;
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
+  :root { --foreground: CanvasText; --background: Canvas; --primary: Highlight; }
+  :focus-visible { outline: 2px solid Highlight !important; }
+  [aria-current]:not([aria-current="false"]), [aria-checked="true"],
+  [aria-pressed="true"], [data-state="checked"], [data-state="active"] {
+    outline: 1px solid Highlight;
+    outline-offset: -2px;
   }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
-  }
+  [role="menu"], [role="dialog"], button { border: 1px solid ButtonText; }
 }

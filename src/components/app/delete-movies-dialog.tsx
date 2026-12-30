@@ -13,19 +13,17 @@ import type { MovieSummary } from "@/lib/types";
 type DeleteMoviesDialogProps = {
   open: boolean;
   movies: MovieSummary[];
+  libraryName: string;
   busy: boolean;
   onOpenChange: (open: boolean) => void;
   onConfirm: () => void;
 };
 
-/**
- * Deleting removes the library entry, the scraped metadata and the cover
- * images. The video file stays where it is, so the confirmation says so
- * explicitly.
- */
+/** Metadata and covers survive while another library still references the movie. */
 export function DeleteMoviesDialog({
   open,
   movies,
+  libraryName,
   busy,
   onOpenChange,
   onConfirm,
@@ -46,12 +44,13 @@ export function DeleteMoviesDialog({
           </DialogTitle>
           <DialogDescription className="space-y-2">
             <span className="block text-foreground">
-              {single ? (single.title?.trim() || single.code) : `${preview}${extra}`}
+              {single ? single.title?.trim() || single.code : `${preview}${extra}`}
             </span>
             <span className="block">
-              会从影片库移除记录，并删除刮削到的元数据与封面图片。
+              将从「{libraryName}
+              」移除以上记录。其他库仍在引用的资料和封面会保留，最后一个引用移除后才会清理。
               <span className="text-foreground"> 视频文件不会被删除</span>
-              ，之后仍可通过扫描重新入库。
+              ，之后仍可扫描入库。
             </span>
           </DialogDescription>
         </DialogHeader>

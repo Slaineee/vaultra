@@ -2,32 +2,35 @@
 
 import * as React from "react"
 import { cn } from "cn"
+import { useIsPresent, usePresence } from "motion/react"
+import { useReturnFocus } from "@/hooks/use-return-focus"
 import { XIcon } from "lucide-react"
 import { Dialog as DialogPrimitive } from "radix-ui"
 
 import { Button } from "@/components/ui/button"
 
-function Dialog({
-  ...props
-}: React.ComponentProps<typeof DialogPrimitive.Root>) {
-  return <DialogPrimitive.Root data-slot="dialog" {...props} />
+const FocusContext = React.createContext<ReturnType<typeof useReturnFocus> | undefined>(undefined)
+
+function Dialog({ ...props }: React.ComponentProps<typeof DialogPrimitive.Root>) {
+  const present = useIsPresent()
+  const open = present ? props.open : false
+  const restore = useReturnFocus(open)
+  return (
+    <FocusContext.Provider value={restore}>
+      <DialogPrimitive.Root data-slot="dialog" {...props} open={open} />
+    </FocusContext.Provider>
+  )
 }
 
-function DialogTrigger({
-  ...props
-}: React.ComponentProps<typeof DialogPrimitive.Trigger>) {
+function DialogTrigger({ ...props }: React.ComponentProps<typeof DialogPrimitive.Trigger>) {
   return <DialogPrimitive.Trigger data-slot="dialog-trigger" {...props} />
 }
 
-function DialogPortal({
-  ...props
-}: React.ComponentProps<typeof DialogPrimitive.Portal>) {
+function DialogPortal({ ...props }: React.ComponentProps<typeof DialogPrimitive.Portal>) {
   return <DialogPrimitive.Portal data-slot="dialog-portal" {...props} />
 }
 
-function DialogClose({
-  ...props
-}: React.ComponentProps<typeof DialogPrimitive.Close>) {
+function DialogClose({ ...props }: React.ComponentProps<typeof DialogPrimitive.Close>) {
   return <DialogPrimitive.Close data-slot="dialog-close" {...props} />
 }
 
@@ -38,10 +41,7 @@ function DialogOverlay({
   return (
     <DialogPrimitive.Overlay
       data-slot="dialog-overlay"
-      className={cn(
-        "fixed inset-0 z-50 bg-background/60 backdrop-blur-sm data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0",
-        className
-      )}
+      className={cn("fixed inset-0 z-50 ", className)}
       {...props}
     />
   )
@@ -55,18 +55,39 @@ function DialogContent({
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
 }) {
+  const restore = React.useContext(FocusContext)
+  const [present, remove] = usePresence()
+  const positioner = React.useRef<HTMLDivElement>(null)
+
+  // Conditional dialogs stay mounted only for the Radix exit. Wait for the
+  // actual CSS timeline, including zero-duration transitions and interruptions.
+  React.useLayoutEffect(() => {
+    if (present || !remove) return
+    const animations = positioner.current?.getAnimations() ?? []
+    let cancelled = false
+    void Promise.allSettled(animations.map((a) => a.finished)).then(() => {
+      if (!cancelled) remove()
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [present, remove])
+
   return (
     <DialogPortal data-slot="dialog-portal">
       <DialogOverlay />
       <div
         className="pointer-events-none fixed inset-0 z-50 grid place-items-center overflow-y-auto p-4"
         data-slot="dialog-positioner"
+        ref={positioner}
+        inert={!present}
       >
         <DialogPrimitive.Content
           data-slot="dialog-content"
+          onCloseAutoFocus={restore}
           className={cn(
-            "pointer-events-auto relative grid max-h-full w-full max-w-lg gap-4 overflow-y-auto rounded-xl border border-border/80 bg-popover/96 p-6 text-popover-foreground shadow-[0_30px_90px_rgb(0_0_0_/_58%),inset_0_1px_0_rgb(255_255_255_/_4%)] backdrop-blur-xl duration-200 outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 sm:max-w-lg",
-            className
+            "pointer-events-auto relative grid max-h-full w-full max-w-lg gap-4 overflow-y-auto rounded-xl border border-border/80 bg-popover p-6 text-popover-foreground outline-none sm:max-w-lg",
+            className,
           )}
           {...props}
         >
@@ -77,7 +98,7 @@ function DialogContent({
               className="absolute top-4 right-4 grid size-8 place-items-center rounded-md border border-transparent text-muted-foreground transition-[color,background-color,border-color,transform] duration-200 outline-none hover:border-border/70 hover:bg-accent/80 hover:text-foreground active:scale-95 focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:ring-offset-popover disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4"
             >
               <XIcon />
-              <span className="sr-only">Close</span>
+              <span className="sr-only">关闭</span>
             </DialogPrimitive.Close>
           )}
         </DialogPrimitive.Content>
@@ -107,26 +128,20 @@ function DialogFooter({
   return (
     <div
       data-slot="dialog-footer"
-      className={cn(
-        "flex flex-col-reverse gap-2 sm:flex-row sm:justify-end",
-        className
-      )}
+      className={cn("flex flex-col-reverse gap-2 sm:flex-row sm:justify-end", className)}
       {...props}
     >
       {children}
       {showCloseButton && (
         <DialogPrimitive.Close asChild>
-          <Button variant="outline">Close</Button>
+          <Button variant="outline">关闭</Button>
         </DialogPrimitive.Close>
       )}
     </div>
   )
 }
 
-function DialogTitle({
-  className,
-  ...props
-}: React.ComponentProps<typeof DialogPrimitive.Title>) {
+function DialogTitle({ className, ...props }: React.ComponentProps<typeof DialogPrimitive.Title>) {
   return (
     <DialogPrimitive.Title
       data-slot="dialog-title"

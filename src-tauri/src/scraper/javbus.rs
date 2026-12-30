@@ -76,7 +76,7 @@ pub fn parse_detail(html: &str, base: &str, code: &str) -> Option<ScrapedMovie> 
     let mut scraped = ScrapedMovie {
         source: "javbus".to_string(),
         source_url: detail_url(base, code),
-        code: normalize_code(code),
+        code: String::new(),
         ..ScrapedMovie::default()
     };
 
@@ -115,6 +115,9 @@ pub fn parse_detail(html: &str, base: &str, code: &str) -> Option<ScrapedMovie> 
         }
     }
 
+    if !codes_match(&scraped.code, code) {
+        return None;
+    }
     let title_selector = selector("h3");
     scraped.title = document
         .select(&title_selector)
@@ -123,8 +126,8 @@ pub fn parse_detail(html: &str, base: &str, code: &str) -> Option<ScrapedMovie> 
 
     let cover_img_selector = selector("a.bigImage img");
     let cover_link_selector = selector("a.bigImage");
-    // JavBus only publishes the wide cover; the portrait slot is derived from
-    // it locally (see `media::write_portrait_crop`).
+    // JavBus publishes the wide cover; the portrait slot is derived from that
+    // URL's `pics/thumb` sibling (see `portrait_url_from_cover`).
     scraped.cover_url_landscape = document
         .select(&cover_img_selector)
         .next()
@@ -236,25 +239,10 @@ pub async fn fetch_movie(
     base: &str,
     code: &str,
 ) -> std::result::Result<ScrapedMovie, ScrapeError> {
-    let headers = page_headers(base);
-
-    match fetch_text(client, &detail_url(base, code), &headers).await {
-        Ok(html) => {
-            if let Some(scraped) = parse_detail(&html, base, code) {
-                return Ok(scraped);
-            }
-        }
-        Err(error) => {
-            // A blocking status is worth reporting; a 404/empty page falls through to search.
-            if !error.message.contains("404") && !error.message.contains("HTTP 5") {
-                return Err(ScrapeError::failed(format!("JavBus 详情页：{error}")));
-            }
-        }
-    }
-
+    // A direct detail page may hide a second work reusing this code.
     let hits = search(client, base, code).await?;
     match hits.len() {
-        0 => Err(ScrapeError::not_found(format!("JavBus 没有找到 {code}"))),
+        0 => fetch_detail_url(client, base, code, &detail_url(base, code)).await,
         1 => fetch_detail_url(client, base, code, &hits[0].url).await,
         count => Err(ScrapeError::ambiguous(
             format!("JavBus 有 {count} 部同番号作品，请选择正确的一部"),
@@ -271,7 +259,7 @@ pub async fn search(
 ) -> std::result::Result<Vec<SearchHit>, ScrapeError> {
     let html = fetch_text(client, &search_url(base, code), &search_headers(base))
         .await
-        .map_err(|error| ScrapeError::failed(format!("JavBus 搜索页：{error}")))?;
+        .map_err(super::public_page_error)?;
     Ok(parse_search(&html, base, code)
         .into_iter()
         .filter(|hit| codes_match(&hit.code, code))
@@ -285,15 +273,30 @@ pub async fn fetch_detail_url(
     code: &str,
     url: &str,
 ) -> std::result::Result<ScrapedMovie, ScrapeError> {
+    if super::site_url(base, url).is_none() {
+        return Err(ScrapeError::failed("详情页域名与设置不一致"));
+    }
     let html = fetch_text(client, url, &page_headers(base))
         .await
-        .map_err(|error| ScrapeError::failed(format!("JavBus 详情页：{error}")))?;
-    parse_detail(&html, base, code).ok_or_else(|| ScrapeError::not_found("JavBus 详情页无法解析"))
+        .map_err(super::public_page_error)?;
+    parse_detail(&html, base, code)
+        .map(|mut m| {
+            m.source_url = url.into();
+            m
+        })
+        .ok_or_else(|| ScrapeError::not_found("JavBus 详情页无法解析"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn does_not_accept_a_generic_heading_or_mismatched_article_number() {
+        let url = "https://example.invalid";
+        assert!(parse_detail("<h3>Unavailable</h3>", url, "TEST-001").is_none());
+        assert!(parse_detail(DETAIL, url, "TEST-002").is_none());
+    }
 
     const DETAIL: &str = r#"
 <!doctype html><html><head><title>TEST-001</title></head><body>

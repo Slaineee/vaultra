@@ -2,7 +2,9 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
 import { api } from "./lib/api";
-import "./styles/globals.css";
+import { installMotionTokens } from "./lib/motion";
+
+installMotionTokens();
 
 // Webview errors are invisible in a packaged build; forward them to the log
 // file so real-machine sessions can be diagnosed afterwards.
@@ -12,9 +14,7 @@ window.addEventListener("error", (event) => {
     .catch(() => {});
 });
 window.addEventListener("unhandledrejection", (event) => {
-  void api
-    .logFrontend("error", `unhandled rejection: ${String(event.reason)}`)
-    .catch(() => {});
+  void api.logFrontend("error", `unhandled rejection: ${String(event.reason)}`).catch(() => {});
 });
 
 // Vaultra only offers a menu on movie cards; everywhere else the webview's

@@ -1,8 +1,7 @@
 [package]
 name = "vaultra"
-version = "0.6.6"
-description = "A Tauri App"
-authors = ["you"]
+version = "0.7.0"
+description = "Vaultra local video library for Windows"
 edition = "2021"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
@@ -24,13 +23,18 @@ tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 regex = "1"
-rusqlite = { version = "0.40.1", features = ["bundled"] }
+rusqlite = { version = "0.40.1", features = ["bundled", "backup"] }
 walkdir = "2"
 scraper = "0.27.0"
 urlencoding = "2.1.3"
+encoding_rs = "0.8"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "gzip", "brotli", "socks", "json", "charset", "system-proxy"] }
-tokio = { version = "1.53.1", features = ["rt", "time"] }
+tokio = { version = "1.53.1", features = ["rt", "time", "sync"] }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "bmp"] }
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.38.2"
+windows = "0.61"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

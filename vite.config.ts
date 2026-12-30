@@ -1,11 +1,8 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
-// @ts-expect-error type error without @types/node package
 import { fileURLToPath, URL } from "node:url";
-// @ts-expect-error type error without @types/node package
 import { readFileSync } from "node:fs";
-// @ts-expect-error type error without @types/node package
 import process from "node:process";
 const host = process.env.TAURI_DEV_HOST;
 const packageJson = JSON.parse(
@@ -16,7 +13,25 @@ const packageJson = JSON.parse(
 export default defineConfig(() => ({
   plugins: [react(), tailwindcss()],
 
-  // Surfaced in the sidebar next to the product name.
+  // Keep React's runtime separate from view code and optional dialog chunks.
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: "glass", test: /node_modules[\\/]glisse[\\/]/ },
+            {
+              name: "motion",
+              test: /node_modules[\\/](?:framer-motion|motion(?:-dom|-utils)?)[\\/]/,
+            },
+            { name: "react-runtime", test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
+          ],
+        },
+      },
+    },
+  },
+
+  // Surfaced in the custom title bar.
   define: {
     __APP_VERSION__: JSON.stringify(packageJson.version),
   },

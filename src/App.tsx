@@ -1,4 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion, MotionConfig } from "motion/react";
+import { fade, slide } from "@/lib/motion";
+import { SelectionBar } from "@/components/app/SelectionBar";
+import { useNavigationKeys } from "@/hooks/use-navigation-keys";
+import { useResource } from "@/hooks/use-resource";
 import { SearchX } from "lucide-react";
 import { toast } from "sonner";
 import { AppTitleBar } from "@/components/app/app-title-bar";
@@ -13,110 +18,46 @@ import {
   NoLibraryState,
 } from "@/components/app/empty-states";
 import { LibraryDialog } from "@/components/app/library-dialog";
-import { LibraryHeader, type GroupFilter } from "@/components/app/library-header";
+import { LibraryHeader } from "@/components/app/library-header";
 import { ManualPathDialog } from "@/components/app/manual-path-dialog";
 import { MovieDetailSheet } from "@/components/app/movie-detail-sheet";
-import { MovieList } from "@/components/app/movie-list";
 import { RenameLibraryDialog } from "@/components/app/rename-library-dialog";
 import { ResetScrapeDialog } from "@/components/app/reset-scrape-dialog";
 import { ScrapeCandidateDialog } from "@/components/app/scrape-candidate-dialog";
-import { SettingsDialog } from "@/components/app/settings-dialog";
 import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { useDebouncedValue } from "@/hooks/use-debounced-value";
-import { useDragDrop } from "@/hooks/use-drag-drop";
+import { useCoverLayout } from "@/hooks/use-cover-layout";
 import { useElementHeight } from "@/hooks/use-element-height";
 import { useLibraries } from "@/hooks/use-libraries";
-import { useMovies } from "@/hooks/use-movies";
-import { useScanProgress } from "@/hooks/use-scan-progress";
-import { useScrapeVerification } from "@/hooks/use-scrape-verification";
-import { useScrapeProgress } from "@/hooks/use-scrape-progress";
+import { AppearanceContext, useMotionMode } from "@/hooks/use-motion-mode";
+
 import { useUiSettings } from "@/hooks/use-ui-settings";
-import { api, isDemoMode, scrapeFailure } from "@/lib/api";
-import { clampCoverSize } from "@/lib/covers";
-import { pickCoverImage, pickVideoFiles } from "@/lib/pickers";
+import { useCollection } from "@/hooks/use-collection";
+import { useMovieDetail } from "@/hooks/use-movie-detail";
+import { useIngest } from "@/hooks/use-ingest";
+import { useScraping } from "@/hooks/use-scraping";
+import { useVerification } from "@/hooks/use-verification";
+import { api } from "@/lib/api";
+import { useDesktopStartup } from "@/hooks/use-desktop-startup";
+import { useLibraryNavigation } from "@/hooks/use-library-navigation";
+import { clampCoverColumns } from "@/lib/covers";
+import { ALL, parsePresets, type Entity, type GroupKey } from "@/lib/filters";
+import { SOURCE_NAMES } from "@/lib/preferences";
 import { cn } from "@/lib/utils";
-import type {
-  CoverKind,
-  Library,
-  MovieActions,
-  MovieDetail,
-  MovieFile,
-  MovieMetaInput,
-  MovieSummary,
-  ScrapeCandidate,
-  ScrapeSource,
-  ScrapeVerificationEvent,
-  UiSettings,
-} from "@/lib/types";
+import { EntityDirectory } from "@/components/app/EntityPage";
+import { ConfirmReplace } from "@/components/app/ActionFeedback";
+import type { CoverKind, CoverMode, Library, MovieActions, MovieSummary } from "@/lib/types";
 
-function uniqueValues(values: Array<string | null>): string[] {
-  const set = new Set<string>();
-  values.forEach((value) => {
-    const trimmed = value?.trim();
-    if (trimmed) {
-      set.add(trimmed);
-    }
-  });
-  return [...set].sort((a, b) => a.localeCompare(b, "zh-Hans-CN"));
-}
-
-function useWindowBackdrop() {
-  const [ready, setReady] = useState(isDemoMode);
-
-  useEffect(() => {
-    if (isDemoMode) {
-      return;
-    }
-
-    let disposed = false;
-
-    async function activate() {
-      const userAgentData = (
-        navigator as Navigator & {
-          userAgentData?: {
-            getHighEntropyValues?: (
-              hints: string[],
-            ) => Promise<{ platformVersion?: string }>;
-          };
-        }
-      ).userAgentData;
-
-      let windows11 = false;
-      try {
-        const values = await userAgentData?.getHighEntropyValues?.(["platformVersion"]);
-        const major = Number((values?.platformVersion ?? "0").split(".")[0]);
-        // Windows 11 reports platform version 13.0.0 and newer.
-        windows11 = Number.isFinite(major) && major >= 13;
-      } catch {
-        windows11 = false;
-      }
-
-      try {
-        if (!windows11) {
-          return;
-        }
-
-        const applied = await api.enableWindowBackdrop().catch(() => false);
-        if (!disposed && applied) {
-          document.documentElement.dataset.systemBackdrop = "active";
-        }
-      } finally {
-        if (!disposed) {
-          setReady(true);
-        }
-      }
-    }
-
-    void activate();
-    return () => {
-      disposed = true;
-    };
-  }, []);
-
-  return ready;
-}
+const SettingsDialog = lazy(() =>
+  import("@/components/app/settings-dialog").then((mod) => ({ default: mod.SettingsDialog })),
+);
+const ManagementDialog = lazy(() =>
+  import("@/components/app/ManagementDialog").then((mod) => ({ default: mod.ManagementDialog })),
+);
+const FilterDialog = lazy(() =>
+  import("@/components/app/FilterDialog").then((mod) => ({ default: mod.FilterDialog })),
+);
 
 function App() {
   const {
@@ -131,43 +72,36 @@ function App() {
     reorder: reorderLibraries,
     remove: removeLibrary,
   } = useLibraries();
-  const {
-    settings,
-    ready: settingsReady,
-    update: updateSetting,
-    reload: reloadSettings,
-  } = useUiSettings();
-  const { progress, setProgress, clear: clearProgress } = useScanProgress();
-  const {
-    progress: scrapeProgress,
-    clear: clearScrapeProgress,
-  } = useScrapeProgress();
 
-  const [dbReady, setDbReady] = useState<boolean | null>(null);
-  const [shellReady, setShellReady] = useState(false);
-  const [pendingLibraryId, setPendingLibraryId] = useState<number | null>(null);
-  const windowShownRef = useRef(false);
-  const librarySelectionRequestRef = useRef(0);
-  const [query, setQuery] = useState("");
-
-  // The search box stays responsive while the query itself is debounced: the
-  // match runs in SQLite, and the untouched library list keeps feeding the
-  // filter dropdowns below.
-  const debouncedQuery = useDebouncedValue(query, 160);
+  const preferences = useUiSettings();
+  const { settings, ready: settingsReady, update: updateSetting } = preferences;
+  const appearance = useMotionMode(settings);
+  const { searchRef, collapsed, toggleSidebar } = useNavigationKeys(settings, updateSetting);
+  const saved = useResource(selectedId, async () =>
+    selectedId === null ? [] : parsePresets(await api.savedFilters(selectedId)),
+  );
+  const collection = useCollection(selectedId, settings.sort_key);
   const {
-    movies,
     libraryMovies,
+    visibleMovies,
+    group,
+    query,
+    selectionMode,
+    selectedIds,
+    selectedMovies,
+    toggleSelect,
+    toggleSelectionMode,
+    facets,
     loading: moviesLoading,
     error: moviesError,
     refresh: refreshMovies,
-    preload: preloadMovies,
-    getCached: getCachedMovies,
-  } = useMovies(selectedId, debouncedQuery);
-  const [group, setGroup] = useState<GroupFilter>({ kind: "all", value: null });
-  const [selectedMovieId, setSelectedMovieId] = useState<number | null>(null);
-  const [detail, setDetail] = useState<MovieDetail | null>(null);
-  const [files, setFiles] = useState<MovieFile[]>([]);
-  const [detailLoading, setDetailLoading] = useState(false);
+    invalidateAll: invalidateMovieCache,
+  } = collection;
+  const { dbReady, dbError, shellReady, logPath } = useDesktopStartup(
+    settingsReady && !librariesLoading && (selectedId === null || !moviesLoading),
+  );
+  const { management, setManagement, pendingLibraryId, prefetchLibrary, selectLibrary, manage } =
+    useLibraryNavigation(libraries, selectedId, setSelectedId, collection);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [libraryDialogOpen, setLibraryDialogOpen] = useState(false);
   const [renameLibraryTarget, setRenameLibraryTarget] = useState<Library | null>(null);
@@ -175,423 +109,111 @@ function App() {
   const [manualDialogOpen, setManualDialogOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
-  const [scrapeBusy, setScrapeBusy] = useState(false);
-  /** Set when several works share the code and the user has to choose one. */
-  const [scrapeChoice, setScrapeChoice] = useState<{
-    movieId: number;
-    code: string;
-    force: boolean;
-    candidates: ScrapeCandidate[];
-  } | null>(null);
-  const [logPath, setLogPath] = useState<string | null>(null);
-  const [selectionMode, setSelectionMode] = useState(false);
-  const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set());
-  /** Bumped after a cover write so unchanged asset paths still reload. */
-  const [coverRevision, setCoverRevision] = useState(() => Date.now());
   /** Movies waiting for the delete confirmation dialog. */
   const [deleteTargets, setDeleteTargets] = useState<MovieSummary[] | null>(null);
-  /** Open the detail sheet straight into its edit form. */
-  const [editIntent, setEditIntent] = useState(false);
   const [headerRef, headerHeight] = useElementHeight<HTMLElement>();
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [coverColumnPreview, setCoverColumnPreview] = useState<Partial<Record<CoverMode, number>>>(
+    {},
+  );
 
-  const backdropReady = useWindowBackdrop();
-  const refreshCoverImages = useCallback(() => {
-    setCoverRevision((revision) => revision + 1);
-  }, []);
+  const [directory, setDirectory] = useState<GroupKey | null>(null);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const { saveSettings, verifySettings, resetScrapeState, verifyJavLibrary } = useVerification(
+    preferences,
+    setBusyAction,
+    setResetOpen,
+  );
 
+  // A scan or scrape may finish after a sidebar switch. Always refresh the
+  // currently displayed library and invalidate every shared metadata cache.
+  const latestRefresh = useRef({ refreshMovies, recheck: collection.recheckMissing });
+  latestRefresh.current = { refreshMovies, recheck: collection.recheckMissing };
+  const refreshAll = useCallback(async () => {
+    invalidateMovieCache();
+    await Promise.all([
+      latestRefresh.current.refreshMovies(),
+      latestRefresh.current.recheck(),
+      refreshLibraries(),
+    ]);
+  }, [invalidateMovieCache, refreshLibraries]);
+
+  const {
+    selectedMovieId,
+    visibleDetail,
+    files,
+    detailLoading,
+    closeDetail,
+    refreshDetail,
+    openMovie,
+    editMovie,
+    revealLocation,
+    openCover,
+    playMovie,
+    playMovieFile,
+    saveMeta,
+    editIntent,
+    consumeEditIntent,
+    uploadCover,
+    clearCover,
+  } = useMovieDetail(selectedId, setBusyAction, refreshAll);
   useEffect(() => {
-    api
-      .dbSelfTest()
-      .then(() => setDbReady(true))
-      .catch(() => setDbReady(false));
-  }, []);
-
-  useEffect(() => {
-    api
-      .logFilePath()
-      .then(setLogPath)
-      .catch(() => setLogPath(null));
-  }, []);
-
-  useEffect(() => {
-    setQuery("");
-    setGroup({ kind: "all", value: null });
-    setSelectedMovieId(null);
-    setDetail(null);
-    setFiles([]);
-    setSelectionMode(false);
-    setSelectedIds(new Set());
     scrollRef.current?.scrollTo({ top: 0 });
-  }, [selectedId]);
-
-  const bootstrapReady =
-    backdropReady &&
-    settingsReady &&
-    !librariesLoading &&
-    dbReady !== null &&
-    (selectedId === null || !moviesLoading);
-
-  useEffect(() => {
-    if (!bootstrapReady) {
-      return;
-    }
-    const frame = window.requestAnimationFrame(() => setShellReady(true));
-    return () => window.cancelAnimationFrame(frame);
-  }, [bootstrapReady]);
-
-  useEffect(() => {
-    if (!shellReady || isDemoMode || windowShownRef.current) {
-      return;
-    }
-    const frame = window.requestAnimationFrame(() => {
-      windowShownRef.current = true;
-      void api.showMainWindow().catch(() => {});
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [shellReady]);
-
-  // Drop ids that disappeared (deleted, or filtered out by a library switch).
-  useEffect(() => {
-    setSelectedIds((previous) => {
-      if (previous.size === 0) {
-        return previous;
-      }
-      const alive = new Set(libraryMovies.map((movie) => movie.id));
-      const next = new Set([...previous].filter((id) => alive.has(id)));
-      return next.size === previous.size ? previous : next;
-    });
-  }, [libraryMovies]);
-
-  // Filter options come from the untouched library, not from the search hits.
-  const seriesOptions = useMemo(
-    () => uniqueValues(libraryMovies.map((movie) => movie.series)),
-    [libraryMovies],
-  );
-  const studioOptions = useMemo(
-    () => uniqueValues(libraryMovies.map((movie) => movie.studio)),
-    [libraryMovies],
-  );
-  const makerOptions = useMemo(
-    () => uniqueValues(libraryMovies.map((movie) => movie.maker)),
-    [libraryMovies],
-  );
-  const actorOptions = useMemo(
-    () =>
-      uniqueValues(
-        libraryMovies.flatMap((movie) =>
-          (movie.actors ?? "")
-            .split(/[,，、]/)
-            .map((name) => name.trim())
-            .filter(Boolean),
-        ),
-      ),
-    [libraryMovies],
-  );
-
-  const visibleMovies = useMemo(() => {
-    // movies already carries the SQL search result; only the group filter and
-    // the sort are left for the webview.
-    const filtered = movies.filter((movie) => {
-      const matchesGroup = (() => {
-        if (group.kind === "all") {
-          return true;
-        }
-        if (group.kind === "actor") {
-          return (movie.actors ?? "")
-            .split(/[,，、]/)
-            .map((name) => name.trim())
-            .includes(group.value ?? "");
-        }
-        const field =
-          group.kind === "series"
-            ? movie.series
-            : group.kind === "maker"
-              ? movie.maker
-              : movie.studio;
-        return field === group.value;
-      })();
-      return matchesGroup;
-    });
-
-    const sorted = [...filtered];
-    if (settings.sort_key === "code") {
-      sorted.sort((a, b) =>
-        a.code.localeCompare(b.code, "zh-Hans-CN", { numeric: true }),
-      );
-    } else if (settings.sort_key === "title") {
-      sorted.sort((a, b) =>
-        (a.title?.trim() || a.code).localeCompare(
-          b.title?.trim() || b.code,
-          "zh-Hans-CN",
-          { numeric: true },
-        ),
-      );
-    } else {
-      sorted.sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? ""));
-    }
-    return sorted;
-  }, [movies, group, settings.sort_key]);
-
-  const prefetchLibrary = useCallback(
-    (libraryId: number) => {
-      if (libraryId === selectedId) {
-        return;
-      }
-      void preloadMovies(libraryId).catch(() => {});
-    },
-    [preloadMovies, selectedId],
-  );
-
-  const selectLibrary = useCallback(
-    (libraryId: number) => {
-      if (libraryId === selectedId) {
-        librarySelectionRequestRef.current += 1;
-        setPendingLibraryId(null);
-        return;
-      }
-
-      const cached = getCachedMovies(libraryId);
-      if (cached) {
-        librarySelectionRequestRef.current += 1;
-        setPendingLibraryId(null);
-        setSelectedId(libraryId);
-        return;
-      }
-
-      const request = librarySelectionRequestRef.current + 1;
-      librarySelectionRequestRef.current = request;
-      setPendingLibraryId(libraryId);
-      void preloadMovies(libraryId)
-        .then(() => {
-          if (librarySelectionRequestRef.current === request) {
-            setSelectedId(libraryId);
-            setPendingLibraryId(null);
-          }
-        })
-        .catch((error) => {
-          if (librarySelectionRequestRef.current === request) {
-            setPendingLibraryId(null);
-            toast.error(`读取影片库失败：${error}`);
-          }
-        });
-    },
-    [getCachedMovies, preloadMovies, selectedId, setSelectedId],
-  );
-
-  /** Bumped whenever an in-flight detail load has to be ignored. */
-  const detailRequestRef = useRef(0);
-
-  const loadDetail = useCallback(async (movieId: number) => {
-    // Only the newest request may write state: opening movie B right after A
-    // used to let A's slower answer overwrite B and show the wrong movie.
-    const request = detailRequestRef.current + 1;
-    detailRequestRef.current = request;
-    setDetailLoading(true);
-    try {
-      const [movie, movieFiles] = await Promise.all([
-        api.getMovie(movieId),
-        api.getMovieFiles(movieId),
-      ]);
-      if (detailRequestRef.current !== request) {
-        return;
-      }
-      setDetail(movie);
-      setFiles(movieFiles);
-    } catch (error) {
-      if (detailRequestRef.current !== request) {
-        return;
-      }
-      toast.error(`读取影片详情失败：${error}`);
-      setDetail(null);
-      setFiles([]);
-    } finally {
-      if (detailRequestRef.current === request) {
-        setDetailLoading(false);
-      }
-    }
+  }, [selectedId, group, collection.filter, query]);
+  const openLogFolder = useCallback(() => {
+    void api
+      .openLogFolder()
+      .then((path) => toast.success(`已打开日志目录：${path}`))
+      .catch((error) => toast.error(`打开日志目录失败：${error}`));
   }, []);
 
-  const openMovie = useCallback(
-    (movie: MovieSummary) => {
-      setEditIntent(false);
-      setSelectedMovieId(movie.id);
-      void loadDetail(movie.id);
-    },
-    [loadDetail],
+  const scraping = useScraping(
+    selectedId,
+    settings.scrape_source,
+    refreshDetail,
+
+    verifyJavLibrary,
+    manage,
   );
-
-  const playMovie = useCallback(
-    async (movieId: number) => {
-      try {
-        const message = await api.openMovie(movieId);
-        toast.success(message);
-      } catch (error) {
-        toast.error(`打开影片失败：${error}`);
-      }
-    },
-    [],
-  );
-
-  const reportImport = useCallback(
-    async (
-      runner: () => Promise<{
-        matched: number;
-        unmatched: number;
-        movies_created: number;
-      }>,
-      emptyMessage: string,
-    ) => {
-      try {
-        const stats = await runner();
-        if (stats.matched + stats.unmatched === 0) {
-          toast.error(emptyMessage);
-        } else {
-          toast.success(
-            `入库完成：匹配 ${stats.matched}，未识别 ${stats.unmatched}，新建影片 ${stats.movies_created}。`,
-          );
-        }
-        await Promise.all([refreshMovies(), refreshLibraries()]);
-      } catch (error) {
-        toast.error(`入库失败：${error}`);
-      } finally {
-        if (!isDemoMode) {
-          window.setTimeout(clearProgress, 1200);
-        }
-      }
-    },
-    [clearProgress, refreshLibraries, refreshMovies],
-  );
-
-  const scanLibrary = useCallback(async () => {
-    if (selectedId === null) {
-      return;
-    }
-    setBusyAction("scan");
-    setProgress({ phase: "scanning", current: 0, total: 0 });
-
-    if (isDemoMode) {
-      setProgress({ phase: "importing", current: 24, total: 64 });
-    }
-
-    await reportImport(
-      () => api.scanLibrary(selectedId),
-      "这个文件夹里没有找到视频文件。",
-    );
-    setBusyAction(null);
-  }, [reportImport, selectedId, setProgress]);
-
-  const addPaths = useCallback(
-    async (paths: string[]) => {
-      if (selectedId === null) {
-        toast.error("请先选择影片库。");
-        return;
-      }
-      if (paths.length === 0) {
-        return;
-      }
-      setBusyAction("add");
-      await reportImport(
-        () => api.addVideoFiles(selectedId, paths),
-        "没有可添加的视频文件。",
-      );
-      setBusyAction(null);
-    },
-    [reportImport, selectedId],
-  );
-
-  const dragging = useDragDrop(
-    useCallback(
-      (paths: string[]) => {
-        void addPaths(paths);
-      },
-      [addPaths],
-    ),
-    selectedId !== null &&
-      busyAction === null &&
+  const {
+    request: requestScrape,
+    choice: scrapeChoice,
+    busy: scrapeBusy,
+    progress: scrapeProgress,
+  } = scraping;
+  const { pickFiles, addPaths, scanLibrary, progress, dragging } = useIngest(
+    selectedId,
+    !busyAction &&
       !libraryDialogOpen &&
-      renameLibraryTarget === null &&
-      deleteLibraryTarget === null &&
+      !renameLibraryTarget &&
+      !deleteLibraryTarget &&
+      !deleteTargets &&
       !settingsOpen &&
-      !manualDialogOpen,
+      !manualDialogOpen &&
+      !resetOpen &&
+      !management &&
+      !directory &&
+      !filterOpen &&
+      !scrapeChoice &&
+      !selectedMovieId &&
+      !scraping.replace &&
+      !scrapeBusy,
+    refreshAll,
+    setBusyAction,
+    manage,
+    openLogFolder,
+  );
+  const pendingScrapeCount = useMemo(
+    () => libraryMovies.filter((m) => m.needs_scrape).length,
+    [libraryMovies],
   );
 
-  const pickFiles = useCallback(async () => {
-    try {
-      await addPaths(await pickVideoFiles());
-    } catch (error) {
-      toast.error(`选择文件失败：${error}`);
-    }
-  }, [addPaths]);
-
-  const saveMeta = useCallback(
-    async (input: Omit<MovieMetaInput, "movie_id">) => {
-      if (!detail) {
-        return false;
-      }
-      setBusyAction("meta");
-      try {
-        await api.updateMovieMeta({ ...input, movie_id: detail.id });
-        toast.success("影片信息已保存。");
-        await Promise.all([refreshMovies(), loadDetail(detail.id)]);
-        return true;
-      } catch (error) {
-        toast.error(`保存失败：${error}`);
-        return false;
-      } finally {
-        setBusyAction(null);
-      }
-    },
-    [detail, loadDetail, refreshMovies],
-  );
-
-  const uploadCover = useCallback(
-    async (kind: CoverKind) => {
-      if (!detail) {
-        return;
-      }
-      try {
-        const source = await pickCoverImage(kind);
-        if (!source) {
-          if (isDemoMode) {
-            toast.info("演示模式不会读取本地图片。");
-          }
-          return;
-        }
-        setBusyAction(`cover-${kind}`);
-        await api.setMovieCover(detail.id, kind, source);
-        refreshCoverImages();
-        toast.success(kind === "portrait" ? "竖版封面已更新。" : "横版封面已更新。");
-        await Promise.all([refreshMovies(), loadDetail(detail.id)]);
-      } catch (error) {
-        toast.error(`封面更新失败：${error}`);
-      } finally {
-        setBusyAction(null);
-      }
-    },
-    [detail, loadDetail, refreshCoverImages, refreshMovies],
-  );
-
-  const clearCover = useCallback(
-    async (kind: CoverKind) => {
-      if (!detail) {
-        return;
-      }
-      setBusyAction(`cover-${kind}`);
-      try {
-        await api.setMovieCover(detail.id, kind, null);
-        refreshCoverImages();
-        toast.success("封面已移除。");
-        await Promise.all([refreshMovies(), loadDetail(detail.id)]);
-      } catch (error) {
-        toast.error(`移除封面失败：${error}`);
-      } finally {
-        setBusyAction(null);
-      }
-    },
-    [detail, loadDetail, refreshCoverImages, refreshMovies],
-  );
-
+  const navigate = (entity: Entity) => {
+    setDirectory(null);
+    closeDetail();
+    collection.clearFilters();
+    collection.setGroup(entity);
+  };
   const createLibraryAndSelect = useCallback(
     async (name: string, path: string) => {
       setBusyAction("library");
@@ -634,6 +256,7 @@ function App() {
     setBusyAction("library-delete");
     try {
       const summary = await removeLibrary(deleteLibraryTarget.id);
+      await refreshAll();
       toast.success(
         `已删除影片库“${summary.name}”：移除 ${summary.movies_deleted} 部影片记录，视频文件未改动。`,
       );
@@ -643,666 +266,507 @@ function App() {
     } finally {
       setBusyAction(null);
     }
-  }, [deleteLibraryTarget, removeLibrary]);
-
-  const pendingScrapeCount = useMemo(
-    () =>
-      libraryMovies.filter(
-        (movie) =>
-          !movie.scraped_at ||
-          Boolean(movie.scrape_error) ||
-          !movie.title?.trim() ||
-          !movie.cover_portrait ||
-          !movie.cover_landscape,
-      ).length,
-    [libraryMovies],
-  );
-
-  /**
-   * One-shot reset of everything that can keep a source looking handled: the
-   * saved credential, the metadata cache and the webview's cookies + HTML
-   * cache (a cached page is why the check window once skipped the challenge).
-   */
-  const resetScrapeState = useCallback(async () => {
-    setBusyAction("scrape-reset");
-    try {
-      const summary = await api.resetScrapeState();
-      const parts = [
-        summary.credential_cleared ? "验证凭证已清除" : "没有保存的凭证",
-        `元数据缓存 ${summary.cache_rows} 条`,
-        summary.browsing_data_cleared ? "浏览器数据已清除" : "浏览器数据清除失败",
-      ];
-      const toastFn = summary.browsing_data_cleared ? toast.success : toast.warning;
-      toastFn(`已重置刮削状态：${parts.join(" · ")}`);
-      await reloadSettings();
-      setResetOpen(false);
-      return true;
-    } catch (error) {
-      toast.error(`重置失败：${String(error)}`);
-      return false;
-    } finally {
-      setBusyAction(null);
-    }
-  }, [reloadSettings]);
-
-  /** Open the browser-check window for a source that sits behind Cloudflare. */
-  const startVerification = useCallback(
-    async (
-      source: ScrapeSource = "javlibrary",
-      options?: { resetFirst?: boolean },
-    ) => {
-      if (options?.resetFirst && !(await resetScrapeState())) {
-        return;
-      }
-      try {
-        await api.openScrapeVerification(source);
-      } catch (error) {
-        toast.error(`无法打开验证窗口：${String(error)}`);
-      }
-    },
-    [resetScrapeState],
-  );
-
-  /**
-   * A challenge can mean two different things: no credential yet, or a saved
-   * credential that the site no longer accepts. The latter must clear the stale
-   * credential and browsing cache before reopening the check window.
-   */
-  const verifyJavLibrary = useCallback(() => {
-    void startVerification("javlibrary", {
-      resetFirst: settings.scrape_cookie_javlibrary.trim().length > 0,
-    });
-  }, [settings.scrape_cookie_javlibrary, startVerification]);
-
-  const handleVerification = useCallback(
-    (event: ScrapeVerificationEvent) => {
-      if (event.status === "failed") {
-        toast.error(`验证未通过：${event.message}`, {
-          action: {
-            label: "重新验证",
-            onClick: () => void startVerification("javlibrary"),
-          },
-        });
-        void reloadSettings();
-        return;
-      }
-      if (event.status === "timeout") {
-        toast.warning("还没有检测到通过验证，请在窗口中完成人机验证");
-        return;
-      }
-      if (event.status === "ok") {
-        toast.success("JavLibrary 验证已通过，现在可以刮削了");
-        void reloadSettings();
-      }
-    },
-    [reloadSettings, startVerification],
-  );
-
-  useScrapeVerification(handleVerification);
-
-  const scrapeOne = useCallback(
-    async (movieId: number, code: string, force: boolean, candidateUrl?: string | null) => {
-      setScrapeBusy(true);
-      try {
-        const outcome = await api.scrapeMovie(movieId, force, candidateUrl);
-        if (outcome.candidates.length > 0) {
-          // The source knows several works with this code: ask instead of
-          // guessing which one the user meant.
-          setScrapeChoice({ movieId, code, force, candidates: outcome.candidates });
-          return;
-        }
-        setScrapeChoice(null);
-        if (outcome.cover_saved) {
-          refreshCoverImages();
-        }
-        const filled =
-          outcome.filled.length > 0
-            ? `填充 ${outcome.filled.join("、")}`
-            : "没有新增字段";
-        toast.success(
-          `刮削完成（${outcome.source}）：${filled}；类别 ${outcome.tags}，演员 ${outcome.actors}${
-            outcome.cover_saved ? "，已更新封面" : ""
-          }`,
-        );
-        outcome.warnings.forEach((warning) => toast.warning(warning));
-        await Promise.all([refreshMovies(), loadDetail(movieId)]);
-      } catch (error) {
-        const failure = scrapeFailure(error);
-        if (failure.needs_verification) {
-          // The source wants a browser check, not a retry: offer the window.
-          toast.error(failure.message, {
-            duration: 15000,
-            action: {
-              label: "去验证",
-              onClick: verifyJavLibrary,
-            },
-          });
-        } else {
-          toast.error(`刮削失败：${failure.message}`);
-        }
-        await loadDetail(movieId);
-      } finally {
-        setScrapeBusy(false);
-      }
-    },
-    [loadDetail, refreshCoverImages, refreshMovies, verifyJavLibrary],
-  );
-
-  const scrapeBatch = useCallback(
-    async (onlyMissing: boolean, force: boolean) => {
-      if (selectedId === null) {
-        return;
-      }
-      setScrapeBusy(true);
-      try {
-        const stats = await api.scrapeLibrary(selectedId, onlyMissing, force);
-        if (stats.succeeded > 0) {
-          refreshCoverImages();
-        }
-        if (stats.aborted) {
-          toast.error(
-            `刮削已中止：成功 ${stats.succeeded} / ${stats.total}，失败 ${stats.failed}`,
-          );
-        } else if (stats.stopped) {
-          toast.info(
-            `已停止刮削：成功 ${stats.succeeded} / ${stats.total}，失败 ${stats.failed}`,
-          );
-        } else {
-          toast.success(
-            `刮削完成：成功 ${stats.succeeded} / ${stats.total}，失败 ${stats.failed}`,
-          );
-        }
-        if (stats.needs_verification) {
-          toast.error("JavLibrary 需要人机验证，通过后重新刮削即可", {
-            duration: 15000,
-            action: {
-              label: "去验证",
-              onClick: verifyJavLibrary,
-            },
-          });
-        } else {
-          stats.errors.forEach((error) => toast.error(error));
-        }
-        await Promise.all([refreshMovies(), refreshLibraries()]);
-      } catch (error) {
-        const failure = scrapeFailure(error);
-        if (failure.needs_verification) {
-          toast.error(failure.message, {
-            duration: 15000,
-            action: {
-              label: "去验证",
-              onClick: verifyJavLibrary,
-            },
-          });
-        } else {
-          toast.error(`批量刮削失败：${failure.message}`);
-        }
-      } finally {
-        setScrapeBusy(false);
-        clearScrapeProgress();
-      }
-    },
-    [
-      clearScrapeProgress,
-      refreshLibraries,
-      refreshCoverImages,
-      refreshMovies,
-      selectedId,
-      verifyJavLibrary,
-    ],
-  );
-
-  const saveScrapeSettings = useCallback(
-    (values: Partial<UiSettings>) => {
-      Object.entries(values).forEach(([key, value]) => {
-        if (value !== undefined) {
-          updateSetting(key as keyof UiSettings, value as never);
-        }
-      });
-    },
-    [updateSetting],
-  );
-
-  /** Ask the batch that is running to stop after the current movie. */
-  const cancelScrape = useCallback(() => {
-    void api
-      .cancelScrapeBatch()
-      .catch((error) => toast.error(`停止刮削失败：${error}`));
-  }, []);
-
-  const revealLocation = useCallback(async (movie: MovieSummary) => {
-    try {
-      const path = await api.openMovieLocation(movie.id);
-      toast.success(`已在文件管理器中定位：${path}`);
-    } catch (error) {
-      toast.error(`打开位置失败：${error}`);
-    }
-  }, []);
-
-  const openCover = useCallback(async (movie: MovieSummary, kind: CoverKind) => {
-    try {
-      await api.openCoverFile(movie.id, kind);
-    } catch (error) {
-      toast.error(`查看封面失败：${error}`);
-    }
-  }, []);
-
-  const editMovie = useCallback(
-    (movie: MovieSummary) => {
-      setEditIntent(true);
-      setSelectedMovieId(movie.id);
-      void loadDetail(movie.id);
-    },
-    [loadDetail],
-  );
-
-  const toggleSelect = useCallback((movie: MovieSummary) => {
-    setSelectedIds((previous) => {
-      const next = new Set(previous);
-      if (next.has(movie.id)) {
-        next.delete(movie.id);
-      } else {
-        next.add(movie.id);
-      }
-      return next;
-    });
-  }, []);
-
-  const toggleSelectionMode = useCallback(() => {
-    setSelectionMode((previous) => {
-      if (previous) {
-        setSelectedIds(new Set());
-      }
-      return !previous;
-    });
-  }, []);
-
-  const scrapeSelected = useCallback(async () => {
-    const ids = [...selectedIds];
-    if (ids.length === 0) {
-      return;
-    }
-    setScrapeBusy(true);
-    try {
-      const stats = await api.scrapeMovies(ids, false);
-      if (stats.succeeded > 0) {
-        refreshCoverImages();
-      }
-      if (stats.aborted) {
-        toast.error(
-          `刮削已中止：成功 ${stats.succeeded} / ${stats.total}，失败 ${stats.failed}`,
-        );
-      } else if (stats.stopped) {
-        toast.info(
-          `已停止刮削：成功 ${stats.succeeded} / ${stats.total}，失败 ${stats.failed}`,
-        );
-      } else {
-        toast.success(
-          `刮削完成：成功 ${stats.succeeded} / ${stats.total}，失败 ${stats.failed}`,
-        );
-      }
-      if (stats.needs_verification) {
-        toast.error("JavLibrary 需要人机验证，通过后重新刮削即可", {
-          duration: 15000,
-          action: {
-            label: "去验证",
-            onClick: verifyJavLibrary,
-          },
-        });
-      } else {
-        stats.errors.forEach((error) => toast.error(error));
-      }
-      await refreshMovies();
-    } catch (error) {
-      const failure = scrapeFailure(error);
-      if (failure.needs_verification) {
-        toast.error(failure.message, {
-          duration: 15000,
-          action: {
-            label: "去验证",
-            onClick: verifyJavLibrary,
-          },
-        });
-      } else {
-        toast.error(`批量刮削失败：${failure.message}`);
-      }
-    } finally {
-      setScrapeBusy(false);
-      clearScrapeProgress();
-    }
-  }, [
-    clearScrapeProgress,
-    refreshCoverImages,
-    refreshMovies,
-    selectedIds,
-    verifyJavLibrary,
-  ]);
+  }, [deleteLibraryTarget, removeLibrary, refreshAll]);
 
   const confirmDelete = useCallback(async () => {
     if (!deleteTargets || deleteTargets.length === 0) {
       return;
     }
+    const libraryId = selectedId;
+    if (libraryId === null) {
+      toast.error("请先选择影片库。");
+      return;
+    }
     const removedIds = new Set(deleteTargets.map((movie) => movie.id));
     setBusyAction("delete");
     try {
-      const deleted = await api.deleteMovies([...removedIds]);
+      const deleted = await api.deleteMovies([...removedIds], libraryId);
       if (selectedMovieId !== null && removedIds.has(selectedMovieId)) {
-        // Drop a detail answer that is still in flight for the deleted movie.
-        detailRequestRef.current += 1;
-        setSelectedMovieId(null);
-        setDetail(null);
-        setFiles([]);
+        closeDetail();
       }
-      setSelectedIds((previous) => new Set([...previous].filter((id) => !removedIds.has(id))));
-      toast.success(`已删除 ${deleted} 部影片；视频文件未改动`);
+      collection.clearSelection();
+      toast.success("已移除 " + deleted + " 部影片的库内记录，原视频已保留");
     } catch (error) {
-      toast.error(`删除失败：${error}`);
+      toast.error("删除失败", { description: String(error) });
     } finally {
-      // A partial delete has to show up in the wall and the counts as well.
       setDeleteTargets(null);
-      await Promise.all([refreshMovies(), refreshLibraries()]);
+      await refreshAll();
       setBusyAction(null);
     }
-  }, [deleteTargets, refreshLibraries, refreshMovies, selectedMovieId]);
-
-  // Esc leaves batch-select mode, matching the toolbar toggle.
-  useEffect(() => {
-    if (!selectionMode) {
-      return;
-    }
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setSelectionMode(false);
-        setSelectedIds(new Set());
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [selectionMode]);
-
+  }, [
+    deleteTargets,
+    refreshAll,
+    selectedId,
+    selectedMovieId,
+    closeDetail,
+    collection.clearSelection,
+  ]);
   const movieActions: MovieActions = useMemo(
     () => ({
       open: openMovie,
       edit: editMovie,
       play: (movie: MovieSummary) => void playMovie(movie.id),
-      scrape: (movie: MovieSummary) => void scrapeOne(movie.id, movie.code, false),
+      scrape: (movie: MovieSummary) => {
+        if (movie.local_only) {
+          toast.info("请先编辑番号，再开始刮削");
+          return;
+        }
+        requestScrape({ movieId: movie.id, code: movie.code, force: false });
+      },
       revealLocation: (movie: MovieSummary) => void revealLocation(movie),
       openCover: (movie: MovieSummary, kind: CoverKind) => void openCover(movie, kind),
       remove: (movie: MovieSummary) => setDeleteTargets([movie]),
     }),
-    [editMovie, openCover, openMovie, playMovie, revealLocation, scrapeOne],
+    [editMovie, openCover, openMovie, playMovie, revealLocation, requestScrape],
   );
 
-  const coverSizeIndex = clampCoverSize(
+  const storedCoverColumns = clampCoverColumns(
     settings.cover_mode === "portrait"
-      ? settings.cover_size_portrait
-      : settings.cover_size_landscape,
+      ? settings.cover_columns_portrait
+      : settings.cover_columns_landscape,
+  );
+  const coverColumns = coverColumnPreview[settings.cover_mode] ?? storedCoverColumns;
+  const coverLayout = useCoverLayout({
+    hostRef: scrollRef,
+    mode: settings.cover_mode,
+    columns: coverColumns,
+    measurementKey: selectedId,
+  });
+
+  const previewCoverColumns = useCallback(
+    (columns: number | null) => {
+      setCoverColumnPreview((previous) => {
+        const next = { ...previous };
+        if (columns === null) {
+          delete next[settings.cover_mode];
+        } else {
+          next[settings.cover_mode] = columns;
+        }
+        return next;
+      });
+    },
+    [settings.cover_mode],
   );
 
+  const activePreset = saved.data?.find(
+    (preset) =>
+      preset.filter === collection.filter &&
+      preset.query === query &&
+      preset.group.kind === group.kind &&
+      preset.group.value === group.value,
+  );
   return (
-    <TooltipProvider>
-      <div
-        aria-busy={!shellReady}
-        className={cn(
-          "app-foundation flex h-full w-full flex-col overflow-hidden",
-          !shellReady && "invisible",
-        )}
-      >
-        <AppTitleBar />
+    <AppearanceContext.Provider value={appearance}>
+      <MotionConfig transition={appearance.reduced ? { duration: 0 } : fade}>
+        <TooltipProvider>
+          <div
+            aria-busy={!shellReady}
+            data-collapsed={collapsed}
+            className={cn(
+              "app-foundation flex h-full w-full flex-col overflow-hidden",
+              !shellReady && "invisible",
+            )}
+          >
+            <AppTitleBar collapsed={collapsed} onToggle={toggleSidebar} />
 
-        <div className="flex min-h-0 flex-1 overflow-hidden">
-          <AppSidebar
-            dbReady={dbReady === true}
-            libraries={libraries}
-            selectedId={selectedId}
-            onCreate={() => setLibraryDialogOpen(true)}
-            onDelete={setDeleteLibraryTarget}
-            onOpenSettings={() => setSettingsOpen(true)}
-            onPrefetch={prefetchLibrary}
-            onRename={setRenameLibraryTarget}
-            onReorder={(ids) => void reorderLibraries(ids)}
-            onSelect={selectLibrary}
-            pendingId={pendingLibraryId}
-          />
-
-          <main className="relative flex min-w-0 flex-1 flex-col">
-          {selected ? (
-            <div className="relative min-h-0 flex-1">
-              <LibraryHeader
-                ref={headerRef}
-                actorOptions={actorOptions}
-                group={group}
-                library={selected}
-                makerOptions={makerOptions}
-                movieCount={moviesLoading ? null : visibleMovies.length}
-                onGroupChange={setGroup}
-                onManualPath={() => setManualDialogOpen(true)}
-                onPickFiles={() => void pickFiles()}
-                onQueryChange={setQuery}
-                onScan={() => void scanLibrary()}
-                onClearSelection={() => setSelectedIds(new Set())}
-                onDeleteSelected={() =>
-                  setDeleteTargets(
-                    visibleMovies.filter((movie) => selectedIds.has(movie.id)),
-                  )
+            <div className="workspace flex min-h-0 flex-1 overflow-hidden">
+              <AppSidebar
+                collapsed={collapsed}
+                presets={saved.data ?? []}
+                activePreset={directory ? undefined : activePreset?.name}
+                section={directory ?? group.kind}
+                onManage={(tab) => selected && manage(selected.id, tab)}
+                onBrowse={(key) => (key === "all" ? collection.clearFilters() : setDirectory(key))}
+                onPreset={(preset) =>
+                  void collection.apply(preset.filter, preset.query, preset.group)
                 }
-                onScrapeSelected={() => void scrapeSelected()}
-                onSelectAllVisible={() =>
-                  setSelectedIds(new Set(visibleMovies.map((movie) => movie.id)))
-                }
-                onToggleSelectionMode={toggleSelectionMode}
-                onSettingsChange={updateSetting}
-                progress={progress}
-                scrapeProgress={scrapeProgress}
-                scrapeBusy={scrapeBusy}
-                pendingScrapeCount={pendingScrapeCount}
-                onScrapeMissing={() => void scrapeBatch(true, false)}
-                onScrapeAll={() => void scrapeBatch(false, true)}
-                onCancelScrape={cancelScrape}
-                query={query}
-                selectedCount={selectedIds.size}
-                selectionMode={selectionMode}
-                seriesOptions={seriesOptions}
-                settings={settings}
-                studioOptions={studioOptions}
-                totalCount={moviesLoading ? null : libraryMovies.length}
+                dbReady={dbReady}
+                libraries={libraries}
+                selectedId={selectedId}
+                onCreate={() => setLibraryDialogOpen(true)}
+                onDelete={setDeleteLibraryTarget}
+                onOpenSettings={() => setSettingsOpen(true)}
+                onPrefetch={prefetchLibrary}
+                onRename={setRenameLibraryTarget}
+                onReorder={(ids) => void reorderLibraries(ids)}
+                onSelect={(id) => {
+                  setManagement(null);
+                  selectLibrary(id);
+                }}
+                pendingId={pendingLibraryId}
               />
 
-              <div className="relative h-full">
-                <div className="h-full overflow-y-auto" ref={scrollRef}>
-                  <div style={{ paddingTop: headerHeight + 12 }}>
-                    {moviesError ? (
-                      <LibraryErrorState
-                        message={moviesError}
-                        onRetry={() => void refreshMovies()}
-                      />
-                    ) : visibleMovies.length === 0 && !moviesLoading ? (
-                      libraryMovies.length === 0 ? (
-                        <EmptyLibraryState
-                          libraryName={selected.name}
-                          onManualPath={() => setManualDialogOpen(true)}
-                          onPickFiles={() => void pickFiles()}
-                          onScan={() => void scanLibrary()}
-                        />
-                      ) : (
-                        <div className="flex flex-col items-center gap-3 px-6 py-16 text-center">
-                          <SearchX className="size-6 text-muted-foreground" aria-hidden />
-                          <p className="text-sm text-muted-foreground">
-                            没有符合条件的影片
-                          </p>
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => {
-                              setQuery("");
-                              setGroup({ kind: "all", value: null });
-                            }}
-                          >
-                            清除筛选
-                          </Button>
+              <motion.main
+                className="library-pane"
+                layout={appearance.reduced ? false : "position"}
+                layoutDependency={collapsed}
+                transition={appearance.reduced ? { duration: 0 } : slide}
+              >
+                {dbError && !selected ? (
+                  <LibraryErrorState message={dbError} onRetry={() => window.location.reload()} />
+                ) : selected ? (
+                  <div className="relative h-full min-h-0">
+                    <LibraryHeader
+                      ref={headerRef}
+                      scrollRef={scrollRef}
+                      searchRef={searchRef}
+                      libraryMovies={libraryMovies}
+                      processing={busyAction !== null}
+                      backingUp={scraping.backingUp}
+                      searching={collection.searching}
+                      filter={collection.filter}
+                      onFilterChange={(next) => void collection.apply(next, query, group)}
+                      onFilter={() => setFilterOpen(true)}
+                      onManage={(tab) => manage(selected.id, tab)}
+                      onRename={() => setRenameLibraryTarget(selected)}
+                      onDelete={() => setDeleteLibraryTarget(selected)}
+                      onReset={collection.clearFilters}
+                      group={group}
+                      library={selected}
+                      layout={coverLayout}
+                      movieCount={moviesLoading ? null : visibleMovies.length}
+                      onGroupChange={collection.setGroup}
+                      onColumnPreview={previewCoverColumns}
+                      onManualPath={() => setManualDialogOpen(true)}
+                      onPickFiles={() => void pickFiles()}
+                      onQueryChange={collection.setQuery}
+                      onScan={() => void scanLibrary()}
+                      onToggleSelectionMode={toggleSelectionMode}
+                      onSettingsChange={updateSetting}
+                      progress={progress}
+                      scrapeProgress={scrapeProgress}
+                      scrapeBusy={scrapeBusy}
+                      pendingScrapeCount={pendingScrapeCount}
+                      onScrapeMissing={() => requestScrape({ onlyMissing: true, force: false })}
+                      onScrapeAll={() => requestScrape({ onlyMissing: false, force: true })}
+                      onCancelScrape={scraping.cancel}
+                      query={query}
+                      selectionMode={selectionMode}
+                      settings={settings}
+                      totalCount={moviesLoading ? null : libraryMovies.length}
+                    />
+
+                    <div className="relative h-full">
+                      <div
+                        tabIndex={-1}
+                        className="collection-scroll"
+                        ref={scrollRef}
+                        style={{
+                          scrollPaddingTop: headerHeight + 12,
+                          scrollPaddingBottom: selectionMode ? 90 : 16,
+                        }}
+                      >
+                        <div
+                          style={{
+                            paddingTop: headerHeight + 12,
+                            paddingBottom: selectionMode ? 84 : 0,
+                          }}
+                        >
+                          {moviesError ? (
+                            <LibraryErrorState
+                              message={moviesError}
+                              onRetry={() => void refreshMovies()}
+                            />
+                          ) : visibleMovies.length === 0 &&
+                            (!moviesLoading || selected.movie_count === 0) ? (
+                            libraryMovies.length === 0 ? (
+                              <EmptyLibraryState
+                                libraryName={selected.name}
+                                onManualPath={() => setManualDialogOpen(true)}
+                                onPickFiles={() => void pickFiles()}
+                                onScan={() => void scanLibrary()}
+                              />
+                            ) : (
+                              <div className="flex flex-col items-center gap-3 px-6 py-16 text-center">
+                                <SearchX className="size-6 text-muted-foreground" aria-hidden />
+                                <p className="text-sm text-muted-foreground">没有符合条件的影片</p>
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  onClick={() => {
+                                    collection.clearFilters();
+                                  }}
+                                >
+                                  清除筛选
+                                </Button>
+                              </div>
+                            )
+                          ) : (
+                            <CoverWall
+                              view={settings.view_mode}
+                              libraryId={selected.id}
+                              scrollMargin={headerHeight + 12}
+                              actions={movieActions}
+
+                              loading={moviesLoading}
+                              layout={coverLayout}
+                              mode={settings.cover_mode}
+                              movies={visibleMovies}
+                              onToggleSelect={toggleSelect}
+                              scrollRef={scrollRef}
+                              selectedId={selectedMovieId}
+                              selectedIds={selectedIds}
+                              selectionMode={selectionMode}
+                            />
+                          )}
                         </div>
-                      )
-                    ) : settings.view_mode === "grid" ? (
-                      <CoverWall
-                        actions={movieActions}
-                        coverRevision={coverRevision}
-                        loading={moviesLoading}
-                        mode={settings.cover_mode}
-                        movies={visibleMovies}
-                        onToggleSelect={toggleSelect}
-                        scrollRef={scrollRef}
-                        selectedId={selectedMovieId}
-                        selectedIds={selectedIds}
-                        selectionMode={selectionMode}
-                        sizeIndex={coverSizeIndex}
-                      />
-                    ) : (
-                      <MovieList
-                        actions={movieActions}
-                        coverRevision={coverRevision}
-                        loading={moviesLoading}
-                        mode={settings.cover_mode}
-                        movies={visibleMovies}
-                        onToggleSelect={toggleSelect}
-                        scrollRef={scrollRef}
-                        selectedId={selectedMovieId}
-                        selectedIds={selectedIds}
-                        selectionMode={selectionMode}
-                        sizeIndex={coverSizeIndex}
-                      />
-                    )}
+                      </div>
+                    </div>
+                    <SelectionBar
+                      visible={selectionMode}
+                      count={selectedMovies.length}
+                      total={collection.searching ? 0 : visibleMovies.length}
+                      disabled={scrapeBusy || busyAction !== null || collection.searching}
+                      canScrape={selectedMovies.some((movie) => !movie.local_only)}
+                      onExit={toggleSelectionMode}
+                      onAll={collection.selectAll}
+                      onClear={collection.clearSelection}
+                      onDelete={() => setDeleteTargets(selectedMovies)}
+                      onScrape={() =>
+                        requestScrape({
+                          ids: selectedMovies.filter((m) => !m.local_only).map((m) => m.id),
+                          onlyMissing: false,
+                          force: false,
+                        })
+                      }
+                    />
                   </div>
-                </div>
-              </div>
+                ) : (
+                  <NoLibraryState onCreate={() => setLibraryDialogOpen(true)} />
+                )}
+              </motion.main>
             </div>
-          ) : (
-            <NoLibraryState onCreate={() => setLibraryDialogOpen(true)} />
-          )}
-          </main>
-        </div>
 
-        <DropOverlay active={dragging} />
+            <DropOverlay active={dragging} />
 
-        <MovieDetailSheet
-          busyAction={busyAction ?? (scrapeBusy ? "scrape" : null)}
-          coverRevision={coverRevision}
-          detail={detail}
-          files={files}
-          loading={detailLoading}
-          open={selectedMovieId !== null}
-          onClearCover={(kind) => void clearCover(kind)}
-          onOpenChange={(open) => {
-            if (!open) {
-              setSelectedMovieId(null);
-              setEditIntent(false);
-            }
-          }}
-          onPlay={(movie) => void playMovie(movie.id)}
-          onScrape={(movie, force) => void scrapeOne(movie.id, movie.code, force)}
-          onSaveMeta={saveMeta}
-          startEditing={editIntent}
-          onUploadCover={(kind) => void uploadCover(kind)}
-        />
+            <Suspense
+              fallback={
+                <div role="status" className="status-toast fixed right-6 bottom-6 z-50">
+                  正在打开…
+                </div>
+              }
+            >
+              <AnimatePresence>
+                {selected && management?.id === selected.id && (
+                  <ManagementDialog
+                    key={selected.id + management.tab}
+                    library={selected}
+                    movies={libraryMovies}
+                    initial={management.tab}
+                    onClose={() => setManagement(null)}
+                    refresh={refreshAll}
+                    processing={busyAction !== null}
+                    onFilter={(filter, missing) => {
+                      setManagement(null);
+                      void collection.apply(filter, "", ALL, missing);
+                    }}
+                    jobs={{
+                      libraryId: selected.id,
+                      source: settings.scrape_source,
+                      scraping: scrapeBusy,
+                      verified: settings.scrape_verified_javlibrary,
+                      onStop: scraping.cancel,
+                      onBatch: (ids) => {
+                        setManagement(null);
+                        requestScrape({ ids, onlyMissing: false, force: false });
+                      },
+                      onSingle: (item) => {
+                        setManagement(null);
+                        requestScrape({ movieId: item.movie_id, code: item.code, force: false });
+                      },
+                      onVerify: () => {
+                        setManagement(null);
+                        verifyJavLibrary();
+                      },
+                    }}
+                  />
+                )}
+                {selected && filterOpen && (
+                  <FilterDialog
+                    key={selected.id}
+                    filter={collection.filter}
+                    saved={saved}
+                    query={query}
+                    group={group}
+                    facets={facets}
+                    id={selected.id}
+                    onApply={collection.apply}
+                    onClose={() => setFilterOpen(false)}
+                  />
+                )}
+                {settingsOpen && (
+                  <SettingsDialog
+                    key="settings"
+                    busy={scrapeBusy || busyAction !== null}
+                    logPath={logPath}
+                    open
+                    settings={{ ...settings, sidebar_collapsed: collapsed }}
+                    onOpenChange={setSettingsOpen}
+                    onOpenLogFolder={openLogFolder}
+                    onSave={saveSettings}
+                    onVerify={verifySettings}
+                    onRequestReset={() => {
+                      setSettingsOpen(false);
+                      setResetOpen(true);
+                    }}
+                  />
+                )}
+              </AnimatePresence>
+            </Suspense>
+            <AnimatePresence>
+              {selected && directory && (
+                <EntityDirectory
+                  key="entities"
+                  initial={directory}
+                  facets={facets}
+                  onNavigate={navigate}
+                  onClose={() => setDirectory(null)}
+                />
+              )}
+              {selected && scraping.replace && (
+                <ConfirmReplace
+                  key="confirm-replace"
+                  source={SOURCE_NAMES[settings.scrape_source]}
+                  batch={!("movieId" in scraping.replace)}
+                  scope={
+                    "movieId" in scraping.replace
+                      ? "「" + scraping.replace.code + "」"
+                      : "「" +
+                        selected.name +
+                        "」全部 " +
+                        libraryMovies.filter((m) => !m.local_only).length +
+                        " 部可刮削影片"
+                  }
+                  onClose={() => scraping.setReplace(null)}
+                  onConfirm={scraping.confirm}
+                />
+              )}
+            </AnimatePresence>
+            <MovieDetailSheet
+              summary={
+                selectedMovieId !== null
+                  ? (libraryMovies.find((m) => m.id === selectedMovieId) ?? null)
+                  : null
+              }
+              mode={settings.cover_mode}
+              ambient={settings.ambient_color}
+              actions={movieActions}
+              libraryId={selectedId ?? -1}
+              refresh={refreshDetail}
+              onNavigate={navigate}
+              busyAction={busyAction ?? (scrapeBusy ? "scrape" : null)}
 
-        <DeleteMoviesDialog
-          busy={busyAction === "delete"}
-          movies={deleteTargets ?? []}
-          open={deleteTargets !== null}
-          onConfirm={() => void confirmDelete()}
-          onOpenChange={(open) => {
-            if (!open) {
-              setDeleteTargets(null);
-            }
-          }}
-        />
+              detail={visibleDetail}
+              files={visibleDetail ? files : []}
+              loading={detailLoading}
+              open={selectedMovieId !== null}
+              onClearCover={(kind) => void clearCover(kind)}
+              onOpenChange={(open) => {
+                if (!open) {
+                  closeDetail();
+                }
+              }}
+              onPlay={(movie) => void playMovie(movie.id)}
+              onPlayFile={(file) => void playMovieFile(file.id)}
+              onScrape={(movie, force) =>
+                requestScrape({ movieId: movie.id, code: movie.code, force })
+              }
+              onSaveMeta={saveMeta}
+              startEditing={editIntent}
+              onStartEditingConsumed={consumeEditIntent}
+              onUploadCover={(kind) => void uploadCover(kind)}
+            />
 
-        <ScrapeCandidateDialog
-          candidates={scrapeChoice?.candidates ?? []}
-          code={scrapeChoice?.code ?? ""}
-          open={scrapeChoice !== null}
-          onOpenChange={(open) => {
-            if (!open) {
-              setScrapeChoice(null);
-            }
-          }}
-          onPick={(candidate) => {
-            const choice = scrapeChoice;
-            setScrapeChoice(null);
-            if (choice) {
-              void scrapeOne(choice.movieId, choice.code, choice.force, candidate.url);
-            }
-          }}
-        />
+            <AnimatePresence>
+              {deleteTargets && (
+                <DeleteMoviesDialog
+                  key="DeleteMoviesDialog"
+                  libraryName={selected?.name ?? ""}
+                  busy={busyAction === "delete"}
+                  movies={deleteTargets}
+                  open
+                  onConfirm={() => void confirmDelete()}
+                  onOpenChange={(open) => {
+                    if (!open) {
+                      setDeleteTargets(null);
+                    }
+                  }}
+                />
+              )}
 
-        <SettingsDialog
-          busy={scrapeBusy || busyAction === "scrape-reset"}
-          logPath={logPath}
-          open={settingsOpen}
-          settings={settings}
-          onOpenChange={setSettingsOpen}
-          onOpenLogFolder={() => {
-            void api
-              .openLogFolder()
-              .then((path) => toast.success(`已打开日志目录：${path}`))
-              .catch((error) => toast.error(`打开日志目录失败：${error}`));
-          }}
-          onSave={saveScrapeSettings}
-          onVerify={verifyJavLibrary}
-          onRequestReset={() => {
-            setSettingsOpen(false);
-            setResetOpen(true);
-          }}
-        />
+              {scrapeChoice && (
+                <ScrapeCandidateDialog
+                  key="ScrapeCandidateDialog"
+                  path={scrapeChoice.path}
+                  candidates={scrapeChoice.candidates}
+                  code={scrapeChoice.code}
+                  open
+                  onOpenChange={(open) => {
+                    if (!open) {
+                      scraping.setChoice(null);
+                    }
+                  }}
+                  onPick={scraping.choose}
+                />
+              )}
+            </AnimatePresence>
+            <ResetScrapeDialog
+              busy={busyAction === "scrape-reset"}
+              open={resetOpen}
+              onConfirm={() => void resetScrapeState()}
+              onOpenChange={setResetOpen}
+            />
 
-        <ResetScrapeDialog
-          busy={busyAction === "scrape-reset"}
-          open={resetOpen}
-          onConfirm={() => void resetScrapeState()}
-          onOpenChange={setResetOpen}
-        />
+            <AnimatePresence>
+              {renameLibraryTarget && (
+                <RenameLibraryDialog
+                  key="RenameLibraryDialog"
+                  busy={busyAction === "library-rename"}
+                  library={renameLibraryTarget}
+                  onOpenChange={(open) => {
+                    if (!open) {
+                      setRenameLibraryTarget(null);
+                    }
+                  }}
+                  onSubmit={renameLibraryAndClose}
+                />
+              )}
 
-        <RenameLibraryDialog
-          busy={busyAction === "library-rename"}
-          library={renameLibraryTarget}
-          onOpenChange={(open) => {
-            if (!open) {
-              setRenameLibraryTarget(null);
-            }
-          }}
-          onSubmit={renameLibraryAndClose}
-        />
+              {deleteLibraryTarget && (
+                <DeleteLibraryDialog
+                  key="DeleteLibraryDialog"
+                  busy={busyAction === "library-delete"}
+                  library={deleteLibraryTarget}
+                  onConfirm={() => void deleteLibraryAndClose()}
+                  onOpenChange={(open) => {
+                    if (!open) {
+                      setDeleteLibraryTarget(null);
+                    }
+                  }}
+                />
+              )}
+            </AnimatePresence>
+            <LibraryDialog
+              busy={busyAction === "library"}
+              open={libraryDialogOpen}
+              onOpenChange={setLibraryDialogOpen}
+              onSubmit={createLibraryAndSelect}
+            />
 
-        <DeleteLibraryDialog
-          busy={busyAction === "library-delete"}
-          library={deleteLibraryTarget}
-          onConfirm={() => void deleteLibraryAndClose()}
-          onOpenChange={(open) => {
-            if (!open) {
-              setDeleteLibraryTarget(null);
-            }
-          }}
-        />
+            <ManualPathDialog
+              busy={busyAction === "add"}
+              open={manualDialogOpen}
+              onOpenChange={setManualDialogOpen}
+              onSubmit={async (paths) => {
+                if (await addPaths(paths)) setManualDialogOpen(false);
+              }}
+            />
 
-        <LibraryDialog
-          busy={busyAction === "library"}
-          open={libraryDialogOpen}
-          onOpenChange={setLibraryDialogOpen}
-          onSubmit={createLibraryAndSelect}
-        />
-
-        <ManualPathDialog
-          busy={busyAction === "add"}
-          open={manualDialogOpen}
-          onOpenChange={setManualDialogOpen}
-          onSubmit={async (paths) => {
-            await addPaths(paths);
-            setManualDialogOpen(false);
-          }}
-        />
-
-        <Toaster position="bottom-right" theme="dark" />
-      </div>
-    </TooltipProvider>
+            <Toaster position="bottom-right" theme="dark" />
+          </div>
+        </TooltipProvider>
+      </MotionConfig>
+    </AppearanceContext.Provider>
   );
 }
 

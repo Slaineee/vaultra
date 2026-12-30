@@ -31,8 +31,7 @@ export function DeleteLibraryDialog({
           <DialogDescription className="space-y-2">
             <span className="block">{library?.path}</span>
             <span className="block">
-              会删除影片库记录、其中影片的入库信息与封面；若影片文件只属于这个影片库，
-              对应影片记录也会一并移除。
+              会移除这个影片库和其中的文件记录。只有不再被其他库引用的作品资料和封面会被清理。
               <span className="text-foreground"> 视频文件不会被删除</span>
               ，之后仍可通过扫描重新入库。
             </span>
