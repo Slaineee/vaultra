@@ -63,30 +63,33 @@
 
 ## 石墨雾银界面与兼容性
 
-通用界面规范见根目录的 [DESIGN.md](DESIGN.md)。液态玻璃的后续设计、实现与评审只使用 `$liquid-glass`，见[接入说明](DESIGN.md#液态玻璃)。`design/graphite-glass/` 中的旧规范和本地预览仅供追溯。
+通用界面规范见根目录的 [DESIGN.md](DESIGN.md)。维护界面时按 [Apple 官方设计规范](DESIGN.md#apple-官方设计规范)核对层级、可读性和交互，玻璃组件只按 [`$liquid-glass` 接入说明](DESIGN.md#液态玻璃)选型、实现与评审。`design/graphite-glass/` 中的旧规范和本地预览仅供追溯。
 
 ### 0.7.0 的液态玻璃接入记录
 
 以下内容用于定位现有代码和排查回归。新增或调整组件时按技能重新判断用途，不把本版的菜单组合、模糊数值或兼容分支当作通用规则。
 
 - 2026-12-31 核对了[官方技能说明](https://liquidglass.onemorethink.dev/docs/ai)和[官方技能源码](https://github.com/bilalgursen/liquid-glass/blob/main/skills/liquid-glass/SKILL.md)。本地 `SKILL.md` 与上游正文一致，随附布局指南和 22 个组件章节均能在[官网文档全文](https://liquidglass.onemorethink.dev/llms-full.txt)中匹配。
-- [组件目录](src/components/liquid-glass/)保留[官方组件源](https://liquidglass.onemorethink.dev/r/liquid-glass.json)的源码和 [MIT 许可](src/components/liquid-glass/LICENSE)。`@ui-sdk/core` 与 `@ui-sdk/react` 同步锁定在 `0.1.0-beta.13`。[应用入口](src/main.tsx)用 `GlassSurfaceProvider` 指定 `liquid`。升级按技能的安装说明重新核对依赖，应用适配集中在[公共控件](src/components/ui/)和应用样式中。
+- [组件目录](src/components/liquid-glass/)保留[官方组件源](https://liquidglass.onemorethink.dev/r/liquid-glass.json)的源码和 [MIT 许可](src/components/liquid-glass/LICENSE)。`@ui-sdk/core` 与 `@ui-sdk/react` 同步锁定在 `0.1.0-beta.13`。[应用入口](src/main.tsx)用 `GlassSurfaceProvider` 统一指定 `liquid`。升级按技能的安装说明重新核对依赖，应用适配集中在[公共控件](src/components/ui/)和应用样式中。
 - [窗口控制](src/components/app/app-title-bar.tsx)用 `GlassButtonGroup`，[主页和分类搜索](src/components/app/LibrarySearch.tsx)用 `GlassInput`。[视图及表单控件](src/components/ui/LensControls.tsx)接入 `GlassTabs`、`GlassLens`、`RangeSlider` 和 `Switch`。
-- 为减少新建 WebView2 配置时首次展开菜单的等待，本版[添加、更多操作、排序和视图设置](src/components/ui/dropdown-menu.tsx)共用 `GlassMenu`，[表单下拉框](src/components/ui/select.tsx)用 `useGlassPopup` 的 `grow` 模式。[右键菜单](src/components/ui/context-menu.tsx)用 `GlassCard` 承载。复查首次展开耗时可对照[验收记录](PLAN.md#石墨雾银界面验收)。
+- [添加和影片操作](src/components/ui/dropdown-menu.tsx)用 `GlassDropdownMenu`，分组或含单选的菜单用 `GlassMenu`。两者都以带底色的工具栏按钮组作锚点，展开的面板沿用控件颜色。[下拉选择](src/components/ui/select.tsx)用 `GlassSelect`。[右键菜单](src/components/ui/context-menu.tsx)保留 Radix 的虚拟锚点，以 `GlassCard` 承载。重命名和删除在菜单释放焦点之后打开，避免两个弹层争用焦点。
 
 ### 窗口、交互与兼容性
 
 - [主窗口](src-tauri/tauri.conf.json)使用透明背景。[窗口控制](src/components/app/app-title-bar.tsx)将最大化状态同步至根元素，内容、窗口描边和挂载到 `body` 的遮罩共用 `--radius-window`。标题和留白标记为拖动区，避免把输入框和按钮当成拖动目标。
-- [材质初始化](src/hooks/use-motion-mode.ts)在读取偏好、完成首屏布局后启动，实色不创建 WebGL 上下文。液态模式提前准备工具栏和表单共用的绘制程序，开启动效时也准备开关与滑杆共用的渲染器。直接为常驻背景启用弹窗的 `frame` 会让官方引擎同步等待首次着色器编译。
-- [工具栏背景](src/components/ui/Material.tsx)的 `GlassLayer` 随工具栏常驻，采样范围是主区，排除工具栏自身。工具栏模糊值为 22px，批量栏和拖入提示为 16px。滚动只切换整块背景的可见性。[菜单](src/components/ui/dropdown-menu.tsx)的触发器和面板共用官方弹出动画。额外给父容器加透明度动画会改变 Chromium 的背景采样范围，可能造成闪烁。
-- [设置和任务对话框](src/components/ui/dialog.tsx)与其中的下拉选择、二次确认共用 UI SDK 的焦点管理。设置预览时保留表单和材质选择控件，仅切换背景与控件表现。下拉选择用自身底色，避免透出封面文字。分类目录按影片库与分类分别挂载，打开时聚焦名称搜索。详情和从详情打开的独立提示沿用 Radix。官方控件自行读取系统减少动效偏好，应用开启减少动效时另行停用动态玻璃控件。
+- [材质初始化](src/hooks/use-motion-mode.ts)按偏好启动。实色不创建 WebGL 上下文。液态模式预热菜单和控件的绘制程序。WebGL2 不可用时由组件自行降级。应用内减少动效用于页面过渡，控件自身按技能响应系统偏好。
+- [工具栏和紧凑详情标题](src/styles/toolbar.css)使用同一柔和滚动边缘。滚出区域的内容随距离逐渐模糊、淡出。边缘不挂载玻璃引擎。批量操作用一组按钮，拖入提示用独立卡片。不要在这些控件的父层再套玻璃。
+- [片名](src/components/app/movie-detail-sheet.tsx)以详情滚动区为根，用 `IntersectionObserver` 判断整个标题是否滚出，适应多行标题、展开和窗口缩放。[环境色](src/styles/detail.css)的渐变终点位于封面区底边以内，避免切出横线。在大窗口复测滚动前，先确认资料长度足以让最后一行片名滚出视口。
+- [设置和长任务面板](src/components/ui/dialog.tsx)、分类目录和详情使用普通面板底色。入场时保持底色不透明，避免子控件首次采样透出封面。外框使用 `overflow: clip`，避免搜索控件的画布留白在聚焦时引起横向滚动。设置切换材质保留表单和滚动位置。[短表单](src/components/ui/ShortFormDialog.tsx)和[独立确认](src/components/app/ActionFeedback.tsx)使用 `GlassDialog`，与下拉选择共用 UI SDK 的焦点管理。详情中的嵌套提示留在 Radix 焦点栈。
 - 列数滑块独立更新位置和读数，按 70ms 间隔合并封面墙预览。松手才提交最终列数，取消拖动时清理计时器并撤回预览。键盘调节在按键松开或失焦时提交。
 - 复测滚动时区分新建 WebView2 配置后的首次滚动和后续滚动。前者曾出现长帧。比较各材质时保持窗口大小、缩放比例和样本一致，分别记录帧间隔与空白情况。
 - [外观偏好](src-tauri/src/store/settings.rs)沿用 v7 的 `settings` 表。材质只允许写入 `liquid` 和 `solid`。读到旧值 `frosted` 时按实色显示，保留原先关闭折射的选择，读取不改库。[演示数据](src/lib/mock.ts)遵循同一规则。缺少设置时使用液态玻璃、开启环境色、记住侧栏并默认展开。布尔值由 [IPC 封装](src/lib/api.ts)统一编码成 `1` 或 `0`。[设备和系统偏好](src/hooks/use-motion-mode.ts)触发的实色回退不能回写用户选择。
 - [列表查询](src-tauri/src/store/catalog.rs)的 `primary_path` 按当前库的文件和默认顺序取值，无库范围时为空。共享作品的其他库路径不会出现在这列。播放仍由后端按库校验。
 - 每次写封面都生成新的相对键。[图片加载](src/components/app/cover-image.tsx)按路径隔离，应用重新加载时更新本次会话的图片版本。[环境色](src/lib/ambient.ts)只在详情打开后对已解码图片做 24 × 24 采样，最多缓存 96 个结果。大图无法采样时保留中性色。
-- [封面墙与列表](src/components/app/cover-wall.tsx)共用滚动容器。换列、换比例或切换视图时按原作品位置和行内偏移重算锚点。虚拟行的位移由 TanStack Virtual 控制。[详情过渡](src/hooks/use-shared-cover.ts)只使用一张临时图片，按两端实际宽度换算圆角，来源已经卸载时直接收起面板。
-- [封面交互](src/styles/collection.css)保持命中区域静止，悬停只缩放图像。普通浏览时播放按钮始终挂载，和时长统一淡入淡出，避免指针停在边缘时反复触发进出。
+- [封面墙与列表](src/components/app/cover-wall.tsx)共用滚动容器。换列、换比例或切换视图时按原作品位置和行内偏移重算锚点。虚拟行的位移由 TanStack Virtual 控制。[详情过渡](src/hooks/use-shared-cover.ts)使用一张临时图片，原位置的封面始终可见，只隐藏详情里的目标图。按两端实际宽度换算圆角，来源已经卸载时直接收起面板。
+- [封面交互](src/styles/collection.css)保持命中区域静止，悬停只缩放图像。播放按钮保留键盘焦点和命中区域，仅在鼠标进入或聚焦时挂载玻璃内容，淡出后回收。按钮下方局部压暗封面，避免浅色底图吞掉图标。
+- [侧栏提示](src/components/app/app-sidebar.tsx)按收起和展开状态区分。布局切换时清空旧提示，保留触发按钮及其焦点，避免悬停标签留在新位置。
+- [桌面验收](e2e/portable.mjs)在新建影片库表单卸载、库名可见后点击添加。UI SDK 在退场开始时归还焦点，随后才释放弹层。提前点击会被拦截。初次绘制的耗时单独记录，避免把弹窗退场算进菜单展开时间。
 - [入口页](index.html)从本地样式表加载首屏配色。曾在入口加入内联样式，发布构建生成的样式 nonce 导致组件无法注入样式。复测时检查发布版 WebView2 的工具栏高度、样式表和 CSP 错误，保持现有安全策略及封面目录范围。
 
 ## 调试入口
